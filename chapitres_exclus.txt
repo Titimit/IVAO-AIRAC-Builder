@@ -1,0 +1,16 @@
+# Chapitres AIP écartés automatiquement par défaut (envoyés dans l'onglet 5. Écartés / Supprimés).
+# Format : PREFIXE | Raison affichée (la raison après '|' est optionnelle).
+# Exemple : écrire 'GEN 3' exclut GEN 3.1, GEN 3.2, GEN 3.3, GEN 3.4, etc.
+# Ajoute un '#' devant une ligne pour la désactiver.
+
+GEN 1 | Règlements / Adresses (GEN 1)
+GEN 3 | Services / Administratif (GEN 3)
+ENR 1 | Regles et Procedures generales (ENR 1)
+ENR 1.10 | Planification des vols (ENR 1.10)
+ENR 1.11 | Adressage des plans de vol (ENR 1.11)
+ENR 5.4 | Obstacles (ENR 5.4)
+ENR 5.5 | Parachutage / Voltige / Activités (ENR 5.5)
+ENR 5.6 | Faune / Rapaces (ENR 5.6)
+AD 1.0 | EQUIPEMENT DE SURVEILLANCE DU TRAFIC SUR LES AERODROMES (AD 1.0)
+AD 1.1 | DISPONIBILITE ET CONDITIONS D’UTILISATION DES AERODROMES (AD 1.1)
+AD 3 | Héliports (AD 3)

@@ -17,6 +17,11 @@ ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 EAIP_NOISE_RE = re.compile(r"~~~(?:LEFT|RIGHT|END)~~~")
 BATCH_SIZE = 35
 
+
+# =============================================================================
+# FICHIERS DE PARAMÉTRAGE UTILISATEUR (éditables sans toucher au code)
+# =============================================================================
+
 DEFAULT_MILITARY_OACI = """# Liste des aérodromes militaires gérés par le département SO (un code OACI par ligne).
 # Tu peux ajouter, supprimer ou commenter (avec #) n'importe quel terrain puis relancer une analyse.
 
@@ -26,8 +31,9 @@ LFQE
 LFMC
 LFQP
 
-# ALAVIA
+# ALAVIA (vérifie si LFTH / LFRH sont gérés par ATC Ops ou SO chez IVAO France)
 LFTF
+LFTH
 LFRJ
 LFRL
 LFRH
@@ -43,10 +49,28 @@ LFBM
 LFSO
 LFMO
 LFOJ
+LFDN
 LFSI
 LFMY
 LFKS
 LFPV
+"""
+
+DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement par défaut (envoyés dans l'onglet 5. Écartés / Supprimés).
+# Format : PREFIXE | Raison affichée (la raison après '|' est optionnelle).
+# Exemple : écrire 'GEN 3' exclut GEN 3.1, GEN 3.2, GEN 3.3, GEN 3.4, etc.
+# Ajoute un '#' devant une ligne pour la désactiver.
+
+GEN 3 | Services / Administratif (GEN 3)
+ENR 5.4 | Obstacles (ENR 5.4)
+ENR 5.5 | Parachutage / Voltige / Activités (ENR 5.5)
+ENR 5.6 | Faune / Rapaces (ENR 5.6)
+AD 3 | Héliports (AD 3)
+
+# --- Exemples optionnels (décommente en retirant le '#' si tu n'en as pas besoin) ---
+# GEN 1 | Règlements / Adresses (GEN 1)
+# ENR 1.10 | Planification des vols (ENR 1.10)
+# ENR 1.11 | Adressage des plans de vol (ENR 1.11)
 """
 
 
@@ -61,6 +85,36 @@ def load_military_oaci(project_dir: Path) -> set[str]:
         for m in re.findall(r"\b(LF[A-Z]{2})\b", clean):
             codes.add(m)
     return codes
+
+
+def load_excluded_chapters(project_dir: Path) -> list[tuple[str, str]]:
+    """Lit chapitres_exclus.txt (et le crée avec les règles par défaut s'il n'existe pas)."""
+    cfg = project_dir / "chapitres_exclus.txt"
+    if not cfg.exists():
+        cfg.write_text(DEFAULT_EXCLUDED_CHAPTERS, encoding="utf-8")
+    rules = []
+    for line in cfg.read_text(encoding="utf-8").splitlines():
+        clean = line.split("#", 1)[0].strip()
+        if not clean:
+            continue
+        if "|" in clean:
+            prefix, reason = [p.strip() for p in clean.split("|", 1)]
+        else:
+            prefix, reason = clean, f"Chapitre exclu ({clean.upper()})"
+        norm_p = norm_ref(prefix)
+        if norm_p:
+            rules.append((norm_p, reason or f"Chapitre exclu ({norm_p})"))
+    return rules
+
+
+def matches_chapter_prefix(ref: str, prefix: str) -> bool:
+    """Vérifie si une référence AIP appartient au chapitre donné (ex: 'GEN 3' matche 'GEN 3.3-1' mais pas 'GEN 30')."""
+    if not prefix:
+        return False
+    if ref == prefix:
+        return True
+    return ref.startswith(prefix) and len(ref) > len(prefix) and ref[len(prefix)] in (".", "-", " ")
+
 
 class BlockAISummary(BaseModel):
     id: int
@@ -273,6 +327,7 @@ def clean_chg_note(raw_chg: str) -> str:
     s = re.sub(r"\s*(?:\||©|SIA\s*$|DIA\s*$).*$", "", s)
     return " ".join(s.split()).strip().rstrip(".")
 
+
 ROUTINE_CHG_WORDS = {
     "var", "variation magnétique", "variation magnetique",
     "magnetic variation", "déclinaison magnétique", "declinaison magnetique",
@@ -309,7 +364,6 @@ def classify_chg_redundancy(note: str) -> str | None:
         if re.match(r"^(?:freq(?:uenc(?:e|es|y|ies))?|fr[ée]quences?)\b", clause, re.I) and not NON_FREQ_SAFETY_RE.search(clause):
             has_freq = True
             continue
-        # Autre type de modification détecté -> ne JAMAIS exclure automatiquement
         return None
 
     return "freq_report" if has_freq else "var_norm"
@@ -333,6 +387,7 @@ def get_enroute_category(ref: str) -> str:
         return "Espaces ATS"
     return "Autres"
 
+
 def get_auto_exclude_reason(
     ref: str,
     scope: str,
@@ -340,19 +395,15 @@ def get_auto_exclude_reason(
     note_chg: str = "",
     text_sample: str = "",
     is_pagination: bool = False,
+    excluded_chapters: list[tuple[str, str]] | None = None,
 ) -> str | None:
     r = norm_ref(ref)
     if is_pagination:
         return "Décalage de pagination (sans marqueur)"
-    if r.startswith(("GEN 3.", "GEN 3-")) or r == "GEN 3":
-        return "Services / Administratif (GEN 3)"
-    if r.startswith("ENR 5.4"):
-        return "Obstacles (ENR 5.4)"
-    if r.startswith("ENR 5.5"):
-        return "Parachutage / Voltige / Activités (ENR 5.5)"
-    if r.startswith("ENR 5.6"):
-        return "Faune / Rapaces (ENR 5.6)"
-    if r.startswith("AD 3") or re.search(r"H[EÉ]LIPORT|H[EÉ]LISTATION|H[EÉ]LISURFACE", f"{r} {ad_name} {text_sample[:250]}", re.I):
+    for prefix, reason in (excluded_chapters or []):
+        if matches_chapter_prefix(r, prefix):
+            return reason
+    if re.search(r"H[EÉ]LIPORT|H[EÉ]LISTATION|H[EÉ]LISURFACE", f"{r} {ad_name} {text_sample[:250]}", re.I):
         return "Héliport / Hélistation"
     if scope in ("airport", "military") and note_chg:
         redundancy = classify_chg_redundancy(note_chg)
@@ -418,12 +469,12 @@ def classify_text_section(ref: str, has_markers: bool, statut: str) -> tuple[str
         (("ENR 5.1", "ENR 5.2", "ENR 5.3"), "Zone P / R / D", "Important"),
         (("ENR 5.5",), "Parachutage / Voltige", "Routine"),
         (("AD 2",), "Données aérodrome (AD 2)", "Important"),
-        (("GEN 3.3", "GEN 3.4"), "Services ATS / Télécoms", "À vérifier"),
+        (("GEN 3.3", "GEN 3.4"), "Services ATS / Télécoms", "Routine"),
         (("AD 1.3", "AD 1.6", "AD 1.7"), "Index / Statut aérodromes", "À vérifier"),
         (("ENR 5.7",), "Zones diverses (ENR 5.7)", "À vérifier"),
         (("ENR 5.4",), "Obstacles", "Routine"),
         (("ENR 5.6",), "Zones faune / rapaces", "Routine"),
-        (("GEN 1.", "GEN 2.1", "GEN 2.4", "GEN 3.1", "GEN 3.2", "GEN 4.",
+        (("GEN 1.", "GEN 2.1", "GEN 2.4", "GEN 3.", "GEN 4.",
           "ENR 1.1", "ENR 1.9", "ENR 1.10", "ENR 1.11", "AD 1.1", "AD 1.2"), "Administratif / Procédures", "Routine"),
     ]
     for prefixes, nature, imp in rules:
@@ -860,6 +911,7 @@ def extract_prose_blocks(page, markers):
 
 ENROUTE_CAT_ORDER = ["FIXs", "VOR / NDB", "Airways", "Zones P / R / D", "Espaces ATS", "Autres"]
 
+
 def recompute_summaries(session: dict) -> dict:
     items = session["items"]
     meta = session["meta"]
@@ -927,6 +979,7 @@ def recompute_summaries(session: dict) -> dict:
     session["enroute_summary"] = enroute_summary
     return session
 
+
 def extract_airac_pdf(
     pdf_path: Path,
     session_id: str,
@@ -937,7 +990,10 @@ def extract_airac_pdf(
         if on_progress:
             on_progress(pct, msg)
 
-    mil_oaci = load_military_oaci(project_dir or Path(__file__).parent)
+    base = project_dir or Path(__file__).parent
+    mil_oaci = load_military_oaci(base)
+    excluded_chapters = load_excluded_chapters(base)
+
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     mt_cache = {}
@@ -964,6 +1020,7 @@ def extract_airac_pdf(
             note_chg=item.get("summary", "") if item["category"] == "Carte" else "",
             text_sample=item.get("extrait_brut", ""),
             is_pagination=item.get("is_pagination", False),
+            excluded_chapters=excluded_chapters,
         )
         if reason:
             item["excluded"] = True
@@ -1216,7 +1273,8 @@ def extract_airac_pdf(
     report(
         42,
         f"Extraction terminée : {session['kpis']['enroute_total']} En-Route, "
-        f"{session['kpis']['airports_total']} Aéroports ({session['kpis']['excluded_auto']} écartés par défaut).",
+        f"{session['kpis']['airports_total']} Civils, {session['kpis']['military_total']} Militaires "
+        f"({session['kpis']['excluded_auto']} écartés par défaut).",
     )
     return session
 
