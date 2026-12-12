@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IVAO France — AIRAC Analyzer</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <strong>IVAO France</strong>
+      <span class="brand-sep">•</span>
+      <span>AIRAC Analyzer (Aurora)</span>
+      <span id="cycleBadge" class="cycle-badge hidden"></span>
+    </div>
+    <div class="topbar-actions">
+      <button id="retryAiBtn" class="btn btn-warn hidden">↻ Relancer l'IA (<span id="failedCount">0</span>)</button>
+      <button id="newPdfBtn" class="btn btn-ghost hidden">+ Charger un autre PDF</button>
+    </div>
+  </header>
+
+  <!-- ÉCRAN D'ACCUEIL / IMPORT -->
+  <main id="uploadView" class="upload-view">
+    <div class="upload-card">
+      <h1>Analyser un amendement AIRAC du SIA</h1>
+      <p class="subtitle">Dépose le PDF mensuel d'amendement de l'AIP France pour extraire les cartes, les modifications et leurs synthèses IA.</p>
+
+      <div id="dropZone" class="drop-zone">
+        <input id="fileInput" type="file" accept=".pdf" hidden />
+        <div class="drop-icon">📄</div>
+        <div id="dropLabel" class="drop-label">Glisse-dépose ton fichier PDF ici<br /><span>ou clique pour parcourir ton Mac</span></div>
+      </div>
+
+      <label class="toggle-ai">
+        <input id="useAiCheckbox" type="checkbox" checked />
+        Activer la synthèse IA Gemini sur l'onglet Textes (GEN / ENR / AD)
+      </label>
+
+      <div class="upload-actions">
+        <button id="startBtn" class="btn btn-primary" disabled>Lancer l'analyse</button>
+        <button id="backToSessionBtn" class="btn btn-ghost hidden">Revenir au dernier cycle chargé</button>
+      </div>
+
+      <div id="progressBox" class="progress-box hidden">
+        <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+        <div id="progressMsg" class="progress-msg">Initialisation...</div>
+      </div>
+      <div id="errorBanner" class="error-banner hidden"></div>
+    </div>
+  </main>
+
+  <!-- ESPACE DE TRAVAIL PRINCIPAL -->
+  <main id="workspaceView" class="workspace hidden">
+    <nav class="tabs-bar">
+      <button class="tab active" data-tab="overview">1. Vue d'ensemble</button>
+      <button class="tab" data-tab="charts">2. Cartes AD 2 <span id="tabChartsCount" class="pill">0</span></button>
+      <button class="tab" data-tab="texts">3. Textes GEN / ENR / AD <span id="tabTextsCount" class="pill">0</span></button>
+      <div id="liveBanner" class="live-banner hidden">
+        <span class="spinner"></span>
+        <span id="liveBannerMsg">Traitement IA...</span>
+      </div>
+    </nav>
+
+    <!-- ONGLET 1 : VUE D'ENSEMBLE -->
+    <section id="panel-overview" class="panel overview-panel">
+      <div id="kpiGrid" class="kpi-grid"></div>
+      <div class="overview-tables">
+        <div class="card">
+          <h3>Focus Aérodromes (AD 2) <small>— clique sur un terrain pour filtrer ses cartes</small></h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th>OACI</th><th>Aérodrome</th><th>Créées</th><th>Modif.</th><th>Suppr.</th><th>Texte</th><th>Diagnostic</th></tr>
+              </thead>
+              <tbody id="adSummaryBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Répartition par chapitre AIP</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th>Chapitre</th><th>Insérées</th><th>Suppr. (NIL)</th><th>Extraits</th><th>Pagination</th></tr>
+              </thead>
+              <tbody id="chapSummaryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ONGLET 2 & 3 : ÉCRAN SCINDÉ (TABLEAU À GAUCHE / APERÇU PDF FIXE À DROITE) -->
+    <section id="panel-split" class="panel split-panel hidden">
+      <div class="left-pane">
+        <div class="filters-bar">
+          <input id="searchInput" type="search" placeholder="Rechercher (OACI, fréquence, zone, mot-clé...)" />
+          <select id="groupFilter"><option value="">Tous</option></select>
+          <select id="impFilter">
+            <option value="">Toutes importances</option>
+            <option value="Important">Important</option>
+            <option value="À vérifier">À vérifier</option>
+            <option value="Routine">Routine</option>
+            <option value="Pagination">Pagination</option>
+          </select>
+          <label id="hidePagLabel" class="chk-inline hidden">
+            <input id="hidePagCheck" type="checkbox" checked /> Masquer pagination
+          </label>
+          <span id="visibleCount" class="visible-count"></span>
+        </div>
+
+        <div class="left-table-wrap">
+          <table class="data-table clickable">
+            <thead id="splitTableHead"></thead>
+            <tbody id="splitTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside class="right-pane">
+        <div class="preview-header">
+          <div id="previewTitle" class="preview-title">Sélectionne une ligne à gauche pour afficher la page PDF</div>
+          <div class="zoom-controls">
+            <button id="zoomOutBtn" class="btn-icon" title="Dézoomer">−</button>
+            <button id="zoomFitBtn" class="btn-icon" title="Ajuster à la largeur">Ajuster</button>
+            <button id="zoomInBtn" class="btn-icon" title="Zoomer">+</button>
+          </div>
+        </div>
+
+        <div id="previewDetail" class="preview-detail hidden"></div>
+
+        <div id="previewCanvas" class="preview-canvas">
+          <div id="previewPlaceholder" class="preview-placeholder">
+            Clique sur n'importe quelle modification à gauche (ou utilise les flèches ↑ ↓ du clavier) pour inspecter la page SIA correspondante.
+          </div>
+          <img id="previewImg" class="hidden" alt="Aperçu page PDF" />
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
