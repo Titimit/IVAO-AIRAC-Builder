@@ -1,0 +1,32 @@
+# Liste des aérodromes militaires gérés par le département SO (un code OACI par ligne).
+# Tu peux ajouter, supprimer ou commenter (avec #) n'importe quel terrain puis relancer une analyse.
+
+# Demander a Hugo et au département SO si la liste est correct ??
+
+# COMALAT
+LFBY
+LFQE
+LFMC
+LFQP
+
+# ALAVIA
+LFTF
+LFRJ
+LFRL
+LFRH
+
+# EMAAE
+LFOA
+LFBC
+LFBG
+LFOE
+LFMI
+LFSX
+LFBM
+LFSO
+LFMO
+LFOJ
+LFSI
+LFMY
+LFKS
+LFPV

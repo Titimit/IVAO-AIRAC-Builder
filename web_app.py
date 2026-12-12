@@ -18,7 +18,7 @@ SESSIONS_DIR = BASE_DIR / ".sessions"
 SESSIONS_DIR.mkdir(exist_ok=True)
 LAST_SESSION_FILE = SESSIONS_DIR / "last_session.json"
 
-app = FastAPI(title="IVAO — AIRAC Builder")
+app = FastAPI(title="IVAO France — AIRAC Analyzer")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 STATE_LOCK = threading.Lock()
@@ -35,7 +35,6 @@ def load_last_session():
     if LAST_SESSION_FILE.exists():
         try:
             data = json.loads(LAST_SESSION_FILE.read_text(encoding="utf-8"))
-            # Ignorer une éventuelle ancienne session V1 (format incompatible)
             if "items" in data and Path(data.get("pdf_path", "")).exists():
                 CURRENT_SESSION = data
         except Exception:
@@ -102,6 +101,7 @@ async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
                 saved_pdf,
                 session_id=session_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
+                project_dir=BASE_DIR,
             )
             save_session(session)
             if use_ai:
@@ -167,8 +167,7 @@ def set_item_excluded(uid: str, body: ExcludePayload):
             target["excluded"] = False
             target["exclude_source"] = None
             target["exclude_reason"] = ""
-            # Si c'était un texte écarté automatiquement sans résumé IA, le rendre relançable si souhaité
-            if not target["summary"] and target["category"] != "Carte" and not target.get("is_pagination"):
+            if target["scope"] != "military" and not target["summary"] and target["category"] != "Carte" and not target.get("is_pagination"):
                 target["ai_status"] = "pending"
 
         recompute_summaries(CURRENT_SESSION)
@@ -202,9 +201,10 @@ def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)
     png = render_page_png(pdf_path, page_num=page_num, highlight_box=highlight)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
+
 if __name__ == "__main__":
     url = "http://127.0.0.1:8000"
-    print(f"\n>>> IVAO AIRAC Builder lancé sur : {url}")
+    print(f"\n>>> IVAO AIRAC Analyzer lancé sur : {url}")
     print(">>> Ferme ce terminal (ou Ctrl+C) pour arrêter l'application.\n")
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")

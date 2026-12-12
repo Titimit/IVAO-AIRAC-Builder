@@ -24,9 +24,6 @@ function badgeHtml(label) {
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
-// ============================================================================
-// INITIALISATION & DRAG-AND-DROP
-// ============================================================================
 async function init() {
   setupUploadEvents();
   setupWorkspaceEvents();
@@ -161,9 +158,6 @@ function showWorkspaceView() {
 function showError(msg) { $("errorBanner").textContent = msg; $("errorBanner").classList.remove("hidden"); }
 function hideError() { $("errorBanner").classList.add("hidden"); }
 
-// ============================================================================
-// CHARGEMENT SESSION & VUE D'ENSEMBLE
-// ============================================================================
 async function loadSession() {
   sessionData = await fetch("/api/session").then((r) => r.json());
   refreshHeaderAndCounters();
@@ -177,6 +171,7 @@ function refreshHeaderAndCounters() {
   $("cycleBadge").classList.remove("hidden");
   $("tabEnrouteCount").textContent = kpis.enroute_total;
   $("tabAirportsCount").textContent = kpis.airports_total;
+  $("tabMilitaryCount").textContent = kpis.military_total || 0;
   $("tabExcludedCount").textContent = kpis.excluded_total;
 
   const failed = kpis.ai_failed || 0;
@@ -190,9 +185,9 @@ function renderOverview() {
     ["Cycle AIRAC", meta.full_cycle, `Entrée en vigueur : ${meta.eff_date || "Voir p.1"}`],
     ["Volume PDF", `${kpis.total_pages} p.`, `Bulletin : p. 1 à ${meta.bulletin_end_page}`],
     ["En-Route (FRAO)", kpis.enroute_total, `dont ${kpis.enroute_important} important(s)`],
-    ["Aéroports (AD 2)", kpis.airports_total, `${kpis.airports_count} terrain(s) • ${kpis.airports_important} important(s)`],
+    ["Aéroports Civils", kpis.airports_total, `${kpis.airports_count} terrain(s) • ${kpis.airports_important} important(s)`],
+    ["Militaire (SO)", kpis.military_total || 0, `${kpis.military_airports_count || 0} base(s) • voir onglet 4`],
     ["Écartés / Supprimés", kpis.excluded_total, `${kpis.excluded_auto} auto • ${kpis.excluded_manual} manuel(s)`],
-    ["Blocs IA en attente", kpis.ai_failed, kpis.ai_failed ? "Relançables en 1 clic" : "Synthèse complète"],
   ].map(([l, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(l)}</div><div class="kpi-val">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`).join("");
 
   $("adSummaryBody").innerHTML = ad_summary.length
@@ -201,7 +196,7 @@ function renderOverview() {
           <td><span class="ad-link" data-oaci="${esc(a.oaci)}">${esc(a.oaci)}</span></td>
           <td>${esc(a.name)}</td><td>${a.new}</td><td>${a.mod}</td><td>${a.del}</td><td>${a.data}</td><td>${a.txt}</td><td>${esc(a.diag)}</td>
         </tr>`).join("")
-    : `<tr><td colspan="8" style="color:#64748b">Aucun changement d'aérodrome actif.</td></tr>`;
+    : `<tr><td colspan="8" style="color:#64748b">Aucun changement d'aérodrome civil actif.</td></tr>`;
 
   $("adSummaryBody").querySelectorAll(".ad-link").forEach((el) => {
     el.addEventListener("click", () => {
@@ -229,9 +224,6 @@ function renderOverview() {
   });
 }
 
-// ============================================================================
-// ONGLETS, FILTRES, SUPPRESSION / RESTAURATION
-// ============================================================================
 function setupWorkspaceEvents() {
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -272,9 +264,11 @@ function switchTab(tab) {
     $("groupFilter").innerHTML = `<option value="">Toutes catégories En-Route</option>` + cats.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
     $("subFilter").classList.add("hidden");
     $("impFilter").classList.remove("hidden");
-  } else if (tab === "airports") {
-    const oacis = [...new Set(sessionData.items.filter((r) => !r.excluded && r.scope === "airport").map((r) => r.oaci).filter(Boolean))].sort();
-    $("groupFilter").innerHTML = `<option value="">Tous les aérodromes</option>` + oacis.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  } else if (tab === "airports" || tab === "military") {
+    const targetScope = tab === "military" ? "military" : "airport";
+    const oacis = [...new Set(sessionData.items.filter((r) => !r.excluded && r.scope === targetScope).map((r) => r.oaci).filter(Boolean))].sort();
+    const labelAll = tab === "military" ? "Toutes bases militaires" : "Tous les aérodromes civils";
+    $("groupFilter").innerHTML = `<option value="">${labelAll}</option>` + oacis.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
     $("subFilter").innerHTML = `<option value="">Tous types (Cartes + DATA + Texte)</option><option value="Carte">Cartes</option><option value="Tableau DATA">Tableaux DATA</option><option value="Texte AD 2">Textes AD 2</option>`;
     $("subFilter").classList.remove("hidden");
     $("impFilter").classList.remove("hidden");
@@ -319,10 +313,11 @@ function renderSplitTable() {
           <td><button class="btn-del" data-del="${r.uid}" title="Écarter / supprimer ce changement">✕</button></td>
         </tr>`;
     }).join("");
-  } else if (activeTab === "airports") {
+  } else if (activeTab === "airports" || activeTab === "military") {
+    const targetScope = activeTab === "military" ? "military" : "airport";
     $("splitTableHead").innerHTML = `<tr><th>OACI</th><th>Type</th><th>Carte / Page</th><th>Page</th><th>Action</th><th>Importance</th><th>Détail / Synthèse</th><th style="width:36px"></th></tr>`;
     visibleRows = sessionData.items.filter((r) => {
-      if (r.excluded || r.scope !== "airport") return false;
+      if (r.excluded || r.scope !== targetScope) return false;
       if (grp && r.oaci !== grp) return false;
       if (sub && r.category !== sub) return false;
       if (imp && r.importance !== imp) return false;
@@ -349,16 +344,19 @@ function renderSplitTable() {
       if (grp && r.exclude_source !== grp) return false;
       return matchQuery(r);
     });
-    $("splitTableBody").innerHTML = visibleRows.map((r) => `
-      <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
-        <td>${badgeHtml(r.exclude_source === "manual" ? "Manuel" : "Auto")}</td>
-        <td><strong>${esc(r.exclude_reason)}</strong></td>
-        <td>${esc(r.scope === "airport" ? `Aéroport (${r.oaci})` : `En-Route (${r.category})`)}</td>
-        <td>${esc(r.ref_aip)}</td>
-        <td style="white-space:nowrap">${esc(r.page_label)}</td>
-        <td>${esc((r.summary || r.extrait_brut).slice(0, 130))}</td>
-        <td><button class="btn-restore" data-restore="${r.uid}" title="Remettre dans son onglet d'origine">↩ Restaurer</button></td>
-      </tr>`).join("");
+    $("splitTableBody").innerHTML = visibleRows.map((r) => {
+      const secLabel = r.scope === "airport" ? `Civil (${r.oaci})` : (r.scope === "military" ? `Militaire (${r.oaci})` : `En-Route (${r.category})`);
+      return `
+        <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
+          <td>${badgeHtml(r.exclude_source === "manual" ? "Manuel" : "Auto")}</td>
+          <td><strong>${esc(r.exclude_reason)}</strong></td>
+          <td>${esc(secLabel)}</td>
+          <td>${esc(r.ref_aip)}</td>
+          <td style="white-space:nowrap">${esc(r.page_label)}</td>
+          <td>${esc((r.summary || r.extrait_brut).slice(0, 130))}</td>
+          <td><button class="btn-restore" data-restore="${r.uid}" title="Remettre dans son onglet d'origine">↩ Restaurer</button></td>
+        </tr>`;
+    }).join("");
   }
 
   $("visibleCount").textContent = `${visibleRows.length} élément(s)`;
@@ -404,9 +402,6 @@ async function toggleExclude(uid, excluded) {
   renderSplitTable();
 }
 
-// ============================================================================
-// APERÇU PDF + CENTRAGE AUTOMATIQUE SUR LA ZONE ENCADRÉE
-// ============================================================================
 function selectRow(row) {
   selectedUid = row.uid;
   currentSelectedRow = row;
@@ -417,7 +412,7 @@ function selectRow(row) {
     if (active) tr.scrollIntoView({ block: "nearest" });
   });
 
-  const title = row.scope === "airport"
+  const title = (row.scope === "airport" || row.scope === "military")
     ? `${row.oaci} (${row.category}) — ${row.ref_aip} (${row.page_label})`
     : `${row.category} — ${row.ref_aip} (${row.page_label})`;
   $("previewTitle").textContent = title;

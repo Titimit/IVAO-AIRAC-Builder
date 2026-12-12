@@ -17,6 +17,50 @@ ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 EAIP_NOISE_RE = re.compile(r"~~~(?:LEFT|RIGHT|END)~~~")
 BATCH_SIZE = 35
 
+DEFAULT_MILITARY_OACI = """# Liste des aérodromes militaires gérés par le département SO (un code OACI par ligne).
+# Tu peux ajouter, supprimer ou commenter (avec #) n'importe quel terrain puis relancer une analyse.
+
+# COMALAT
+LFBY
+LFQE
+LFMC
+LFQP
+
+# ALAVIA
+LFTF
+LFRJ
+LFRL
+LFRH
+
+# EMAAE
+LFOA
+LFBC
+LFBG
+LFOE
+LFMI
+LFSX
+LFBM
+LFSO
+LFMO
+LFOJ
+LFSI
+LFMY
+LFKS
+LFPV
+"""
+
+
+def load_military_oaci(project_dir: Path) -> set[str]:
+    """Lit aerodromes_militaires.txt (et le crée avec la liste par défaut s'il n'existe pas)."""
+    cfg = project_dir / "aerodromes_militaires.txt"
+    if not cfg.exists():
+        cfg.write_text(DEFAULT_MILITARY_OACI, encoding="utf-8")
+    codes = set()
+    for line in cfg.read_text(encoding="utf-8").splitlines():
+        clean = line.split("#", 1)[0].strip().upper()
+        for m in re.findall(r"\b(LF[A-Z]{2})\b", clean):
+            codes.add(m)
+    return codes
 
 class BlockAISummary(BaseModel):
     id: int
@@ -289,7 +333,6 @@ def get_enroute_category(ref: str) -> str:
         return "Espaces ATS"
     return "Autres"
 
-
 def get_auto_exclude_reason(
     ref: str,
     scope: str,
@@ -301,6 +344,8 @@ def get_auto_exclude_reason(
     r = norm_ref(ref)
     if is_pagination:
         return "Décalage de pagination (sans marqueur)"
+    if r.startswith(("GEN 3.", "GEN 3-")) or r == "GEN 3":
+        return "Services / Administratif (GEN 3)"
     if r.startswith("ENR 5.4"):
         return "Obstacles (ENR 5.4)"
     if r.startswith("ENR 5.5"):
@@ -309,14 +354,14 @@ def get_auto_exclude_reason(
         return "Faune / Rapaces (ENR 5.6)"
     if r.startswith("AD 3") or re.search(r"H[EÉ]LIPORT|H[EÉ]LISTATION|H[EÉ]LISURFACE", f"{r} {ad_name} {text_sample[:250]}", re.I):
         return "Héliport / Hélistation"
-    if scope == "airport" and note_chg:
+    if scope in ("airport", "military") and note_chg:
         redundancy = classify_chg_redundancy(note_chg)
         if redundancy == "var_norm":
             return "VAR / Normalisation uniquement"
-        # Écarter les cartes SID/STAR/IAC/etc. qui ne font que reporter une fréquence (mais garder les cartes COM)
         if redundancy == "freq_report" and not re.search(r"\bCOM\b", r):
             return "Fréquence sur carte (déjà dans AD 2.18 / COM)"
     return None
+
 
 def classify_chart_change(action: str, note: str, chart_name: str) -> tuple[str, str]:
     if action == "Supprimée (NIL)":
@@ -815,13 +860,13 @@ def extract_prose_blocks(page, markers):
 
 ENROUTE_CAT_ORDER = ["FIXs", "VOR / NDB", "Airways", "Zones P / R / D", "Espaces ATS", "Autres"]
 
-
 def recompute_summaries(session: dict) -> dict:
     items = session["items"]
     meta = session["meta"]
 
     active_enroute = [it for it in items if not it["excluded"] and it["scope"] == "enroute"]
     active_airports = [it for it in items if not it["excluded"] and it["scope"] == "airport"]
+    active_military = [it for it in items if not it["excluded"] and it["scope"] == "military"]
     excluded_items = [it for it in items if it["excluded"]]
 
     ad_stats = defaultdict(lambda: {"new": 0, "mod": 0, "del": 0, "data": 0, "txt": 0})
@@ -862,6 +907,8 @@ def recompute_summaries(session: dict) -> dict:
             enr_stats[cat]["important"] += 1
     enroute_summary = [{"category": cat, **enr_stats[cat]} for cat in ENROUTE_CAT_ORDER if enr_stats[cat]["total"] > 0]
 
+    mil_oacis = {it["oaci"] for it in active_military if it["oaci"]}
+
     session["kpis"] = {
         "total_pages": session["total_pages"],
         "enroute_total": len(active_enroute),
@@ -869,21 +916,28 @@ def recompute_summaries(session: dict) -> dict:
         "airports_total": len(active_airports),
         "airports_important": sum(1 for it in active_airports if it["importance"] == "Important"),
         "airports_count": len(ad_stats),
+        "military_total": len(active_military),
+        "military_airports_count": len(mil_oacis),
         "excluded_total": len(excluded_items),
         "excluded_auto": sum(1 for it in excluded_items if it["exclude_source"] == "auto"),
         "excluded_manual": sum(1 for it in excluded_items if it["exclude_source"] == "manual"),
-        "ai_failed": sum(1 for it in items if not it["excluded"] and it["ai_status"] in ("pending", "failed")),
+        "ai_failed": sum(1 for it in items if not it["excluded"] and it["scope"] != "military" and it["ai_status"] in ("pending", "failed")),
     }
     session["ad_summary"] = ad_summary
     session["enroute_summary"] = enroute_summary
     return session
 
-
-def extract_airac_pdf(pdf_path: Path, session_id: str, on_progress: Callable[[int, str], None] | None = None) -> dict:
+def extract_airac_pdf(
+    pdf_path: Path,
+    session_id: str,
+    on_progress: Callable[[int, str], None] | None = None,
+    project_dir: Path | None = None,
+) -> dict:
     def report(pct: int, msg: str):
         if on_progress:
             on_progress(pct, msg)
 
+    mil_oaci = load_military_oaci(project_dir or Path(__file__).parent)
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     mt_cache = {}
@@ -899,6 +953,10 @@ def extract_airac_pdf(pdf_path: Path, session_id: str, on_progress: Callable[[in
         nonlocal uid_seq
         uid_seq += 1
         item["uid"] = f"i{uid_seq}"
+        if item["scope"] == "airport" and item.get("oaci") in mil_oaci:
+            item["scope"] = "military"
+            if item["ai_status"] == "pending":
+                item["ai_status"] = "skipped"
         reason = get_auto_exclude_reason(
             ref=item["ref_aip"],
             scope=item["scope"],
@@ -1143,7 +1201,8 @@ def extract_airac_pdf(pdf_path: Path, session_id: str, on_progress: Callable[[in
             })
 
     doc.close()
-    items.sort(key=lambda r: (0 if r["scope"] == "enroute" else 1, r["sort_key"]))
+    scope_order = {"enroute": 0, "airport": 1, "military": 2}
+    items.sort(key=lambda r: (scope_order.get(r["scope"], 9), r["sort_key"]))
 
     session = {
         "session_id": session_id,
@@ -1229,7 +1288,7 @@ def run_ai_enrichment(
         if on_progress:
             on_progress(pct, msg)
 
-    targets = [r for r in session["items"] if not r["excluded"] and r.get("ai_status") in ("pending", "failed")]
+    targets = [r for r in session["items"] if not r["excluded"] and r["scope"] != "military" and r.get("ai_status") in ("pending", "failed")]
     if not targets:
         recompute_summaries(session)
         report(100, "Tous les blocs actifs sont déjà résumés.")
