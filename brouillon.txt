@@ -15,13 +15,13 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - On peut ajouter le fait que quand tu cliques sur une modif, le centrage sur la zone encadrée soit automatique
 
+// - Ajouter un petit bouton pour cocher et dire que la modif a été prise en compte et relevé et quand on clique dessus, la modif est ajouté dans une catégorie a part avec les modifs cocher relevées. En fait, j'aimerais faire un peu le meme systeme que celui que j'ai dans mon fichier relever airac actuel. Quand je coche une modif, elle se met en vert. Ici, j'aimerais faire la meme chose mais en plus de ca, j'aimerais que la modif ce répertori dans un onglet avec les autres modifs qui ont été relevée. 
 
 
-- S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
-
-- Ajouter un petit bouton pour cocher et dire que la modif a été prise en compte et relevé et quand on clique dessus, la modif est mise dans une catégorie a part avec les modifs cocher relevées.
 
 - Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
+
+- S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
 
 - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
@@ -32,3 +32,6 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 - Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
 
 - Mettre un petit bouton qui permet de fermer la fenetre d'affichage de l'analyse du pdf et un autre pour fermer la web app.
+
+- Ajouter le fait que actuellement, a force de lancer l'app, les pdf s'accumule dans le dossier sessions. Comment faire pour mieux organiser ca.
+

@@ -6,6 +6,10 @@
   --border: #dce2ec;
   --text: #1c2430;
   --muted: #64748b;
+  /* Couleur verte des cases cochées de ton fichier Excel */
+  --checked-bg: #c6efce;
+  --checked-hover: #b2e5bc;
+  --checked-text: #006100;
 }
 
 * { box-sizing: border-box; }
@@ -46,6 +50,14 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
   padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .btn-icon:hover { background: #f1f5f9; }
+
+.row-actions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.btn-check {
+  border: 1px solid #cbd5e1; background: #fff; color: #64748b; border-radius: 6px;
+  width: 26px; height: 26px; font-size: 13px; font-weight: 700; cursor: pointer; transition: 0.15s;
+}
+.btn-check:hover { background: var(--checked-bg); border-color: #79c888; color: var(--checked-text); }
+.btn-check.is-checked { background: var(--checked-text); border-color: var(--checked-text); color: #fff; }
 
 .btn-del {
   border: 1px solid #e2e8f0; background: #fff; color: #94a3b8; border-radius: 6px;
@@ -98,6 +110,8 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
 .pill { background: #e2e8f0; color: var(--navy); padding: 1px 7px; border-radius: 999px; font-size: 11px; }
 .tab.active .pill { background: #dbeafe; color: var(--accent); }
+.pill-green { background: var(--checked-bg); color: var(--checked-text); }
+.tab.active .pill-green { background: var(--checked-bg); color: var(--checked-text); }
 
 .live-banner {
   margin-left: auto; display: flex; align-items: center; gap: 8px;
@@ -136,6 +150,7 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
   padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: #fff;
 }
 .filters-bar input[type="search"] { flex: 1; min-width: 170px; }
+.chk-inline { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .visible-count { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 600; }
 .left-table-wrap { flex: 1; overflow-y: auto; }
 
@@ -149,6 +164,15 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 .data-table.clickable tbody tr { cursor: pointer; }
 .data-table.clickable tbody tr:hover { background: #f8fafc; }
 .data-table.clickable tbody tr.selected { background: #e0f2fe !important; }
+
+/* LIGNES COCHÉES (RELEVÉES) — VERT EXCEL */
+.data-table.clickable tbody tr.checked { background: var(--checked-bg); }
+.data-table.clickable tbody tr.checked:hover { background: var(--checked-hover); }
+.data-table.clickable tbody tr.checked.selected {
+  background: #a4dfb0 !important;
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
 .ad-link { color: var(--accent); font-weight: 700; cursor: pointer; text-decoration: underline; }
 
 /* BADGES */
@@ -186,7 +210,6 @@ html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystem
 .preview-detail details { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .preview-detail summary { cursor: pointer; font-weight: 600; color: var(--navy); }
 
-/* display: block + margin: auto évite la coupure à gauche quand zoom > 100% */
 .preview-canvas { flex: 1; overflow: auto; padding: 16px; position: relative; }
 .preview-placeholder {
   margin: 80px auto; max-width: 340px; text-align: center; color: #475569; font-size: 14px; line-height: 1.5;

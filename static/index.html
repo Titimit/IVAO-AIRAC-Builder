@@ -56,7 +56,8 @@
       <button class="tab" data-tab="enroute">2. En-Route &amp; National (FRAO) <span id="tabEnrouteCount" class="pill">0</span></button>
       <button class="tab" data-tab="airports">3. Aéroports Civils (AD 2) <span id="tabAirportsCount" class="pill">0</span></button>
       <button class="tab" data-tab="military">4. Militaire (SO) <span id="tabMilitaryCount" class="pill">0</span></button>
-      <button class="tab" data-tab="excluded">5. Écartés / Supprimés <span id="tabExcludedCount" class="pill">0</span></button>
+      <button class="tab" data-tab="checked">5. Relevées ✓ <span id="tabCheckedCount" class="pill pill-green">0</span></button>
+      <button class="tab" data-tab="excluded">6. Écartés / Supprimés <span id="tabExcludedCount" class="pill">0</span></button>
       <div id="liveBanner" class="live-banner hidden">
         <span class="spinner"></span>
         <span id="liveBannerMsg">Traitement IA...</span>
@@ -104,6 +105,9 @@
             <option value="Routine">Routine</option>
             <option value="Pagination">Pagination</option>
           </select>
+          <label id="hideCheckedLabel" class="chk-inline hidden">
+            <input id="hideCheckedCheck" type="checkbox" /> Masquer relevées
+          </label>
           <span id="visibleCount" class="visible-count"></span>
         </div>
 

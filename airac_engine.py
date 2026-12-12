@@ -56,7 +56,7 @@ LFKS
 LFPV
 """
 
-DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement par défaut (envoyés dans l'onglet 5. Écartés / Supprimés).
+DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement par défaut (envoyés dans l'onglet 6. Écartés / Supprimés).
 # Format : PREFIXE | Raison affichée (la raison après '|' est optionnelle).
 # Exemple : écrire 'GEN 3' exclut GEN 3.1, GEN 3.2, GEN 3.3, GEN 3.4, etc.
 # Ajoute un '#' devant une ligne pour la désactiver.
@@ -919,6 +919,7 @@ def recompute_summaries(session: dict) -> dict:
     active_enroute = [it for it in items if not it["excluded"] and it["scope"] == "enroute"]
     active_airports = [it for it in items if not it["excluded"] and it["scope"] == "airport"]
     active_military = [it for it in items if not it["excluded"] and it["scope"] == "military"]
+    checked_items = [it for it in items if not it["excluded"] and it.get("checked")]
     excluded_items = [it for it in items if it["excluded"]]
 
     ad_stats = defaultdict(lambda: {"new": 0, "mod": 0, "del": 0, "data": 0, "txt": 0})
@@ -970,6 +971,7 @@ def recompute_summaries(session: dict) -> dict:
         "airports_count": len(ad_stats),
         "military_total": len(active_military),
         "military_airports_count": len(mil_oacis),
+        "checked_total": len(checked_items),
         "excluded_total": len(excluded_items),
         "excluded_auto": sum(1 for it in excluded_items if it["exclude_source"] == "auto"),
         "excluded_manual": sum(1 for it in excluded_items if it["exclude_source"] == "manual"),
@@ -1009,6 +1011,7 @@ def extract_airac_pdf(
         nonlocal uid_seq
         uid_seq += 1
         item["uid"] = f"i{uid_seq}"
+        item["checked"] = False
         if item["scope"] == "airport" and item.get("oaci") in mil_oaci:
             item["scope"] = "military"
             if item["ai_status"] == "pending":

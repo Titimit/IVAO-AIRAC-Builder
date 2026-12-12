@@ -30,12 +30,19 @@ class ExcludePayload(BaseModel):
     excluded: bool
 
 
+class CheckPayload(BaseModel):
+    checked: bool
+
+
 def load_last_session():
     global CURRENT_SESSION
     if LAST_SESSION_FILE.exists():
         try:
             data = json.loads(LAST_SESSION_FILE.read_text(encoding="utf-8"))
             if "items" in data and Path(data.get("pdf_path", "")).exists():
+                for it in data["items"]:
+                    it.setdefault("checked", False)
+                recompute_summaries(data)
                 CURRENT_SESSION = data
         except Exception:
             CURRENT_SESSION = None
@@ -149,6 +156,26 @@ def retry_ai():
     return {"ok": True}
 
 
+@app.post("/api/item/{uid}/check")
+def set_item_checked(uid: str, body: CheckPayload):
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        target = next((it for it in CURRENT_SESSION["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+
+        target["checked"] = body.checked
+        recompute_summaries(CURRENT_SESSION)
+        save_session(CURRENT_SESSION)
+        return {
+            "ok": True,
+            "item": target,
+            "kpis": CURRENT_SESSION["kpis"],
+        }
+
+
 @app.post("/api/item/{uid}/exclude")
 def set_item_excluded(uid: str, body: ExcludePayload):
     if not CURRENT_SESSION:
@@ -161,6 +188,7 @@ def set_item_excluded(uid: str, body: ExcludePayload):
 
         if body.excluded:
             target["excluded"] = True
+            target["checked"] = False
             target["exclude_source"] = "manual"
             target["exclude_reason"] = "Supprimé manuellement"
         else:
