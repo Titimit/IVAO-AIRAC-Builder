@@ -3,6 +3,7 @@ let selectedFile = null;
 let activeTab = "overview";
 let visibleRows = [];
 let selectedUid = null;
+let currentSelectedRow = null;
 let zoomPct = 100;
 let pollTimer = null;
 
@@ -11,10 +12,16 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 function badgeHtml(label) {
   const map = {
-    "Important": "b-imp", "À vérifier": "b-verif", "Routine": "b-rout",
-    "Pagination": "b-pag", "Supprimée (NIL)": "b-nil", "Nouvelle": "b-new",
+    "Important": "b-imp", "À vérifier": "b-verif", "Routine": "b-rout", "Pagination": "b-pag",
+    "Supprimée (NIL)": "b-nil", "Nouvelle": "b-new",
+    "Carte": "b-new", "Tableau DATA": "b-data", "Texte AD 2": "b-txt",
+    "FIXs": "b-cat", "VOR / NDB": "b-cat", "Airways": "b-cat", "Zones P / R / D": "b-cat", "Espaces ATS": "b-cat", "Autres": "b-pag",
+    "Auto": "b-auto", "Manuel": "b-man",
   };
-  return `<span class="badge ${map[label] || "b-pag"}">${esc(label)}</span>`;
+  let cls = map[label] || "b-pag";
+  if (label.includes("Ajout")) cls = "b-add";
+  else if (label.includes("Suppression")) cls = "b-del";
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
 // ============================================================================
@@ -159,70 +166,85 @@ function hideError() { $("errorBanner").classList.add("hidden"); }
 // ============================================================================
 async function loadSession() {
   sessionData = await fetch("/api/session").then((r) => r.json());
-  const { meta, kpis } = sessionData;
-
-  $("cycleBadge").textContent = `AIRAC ${meta.full_cycle} • ${meta.eff_date || ""}`;
-  $("cycleBadge").classList.remove("hidden");
-  $("tabChartsCount").textContent = sessionData.charts.length;
-  $("tabTextsCount").textContent = sessionData.texts.length;
-
-  const failed = kpis.ai_failed || 0;
-  $("failedCount").textContent = failed;
-  $("retryAiBtn").classList.toggle("hidden", failed === 0);
-
+  refreshHeaderAndCounters();
   renderOverview();
   switchTab(activeTab);
 }
 
+function refreshHeaderAndCounters() {
+  const { meta, kpis } = sessionData;
+  $("cycleBadge").textContent = `AIRAC ${meta.full_cycle} • ${meta.eff_date || ""}`;
+  $("cycleBadge").classList.remove("hidden");
+  $("tabEnrouteCount").textContent = kpis.enroute_total;
+  $("tabAirportsCount").textContent = kpis.airports_total;
+  $("tabExcludedCount").textContent = kpis.excluded_total;
+
+  const failed = kpis.ai_failed || 0;
+  $("failedCount").textContent = failed;
+  $("retryAiBtn").classList.toggle("hidden", failed === 0);
+}
+
 function renderOverview() {
-  const { kpis, meta, ad_summary, chapter_summary } = sessionData;
+  const { kpis, meta, ad_summary, enroute_summary } = sessionData;
   $("kpiGrid").innerHTML = [
     ["Cycle AIRAC", meta.full_cycle, `Entrée en vigueur : ${meta.eff_date || "Voir p.1"}`],
     ["Volume PDF", `${kpis.total_pages} p.`, `Bulletin : p. 1 à ${meta.bulletin_end_page}`],
-    ["Cartes AD 2", kpis.charts_total, `dont ${kpis.charts_important} importante(s)`],
-    ["Blocs GEN / ENR / AD", kpis.texts_total, `dont ${kpis.texts_important} important(s)`],
-    ["Pages pagination", kpis.pagination_pages, "Rééditées sans marqueur"],
-    ["Blocs IA en échec", kpis.ai_failed, kpis.ai_failed ? "Relançables via le bouton orange" : "Synthèse 100 % complète"],
+    ["En-Route (FRAO)", kpis.enroute_total, `dont ${kpis.enroute_important} important(s)`],
+    ["Aéroports (AD 2)", kpis.airports_total, `${kpis.airports_count} terrain(s) • ${kpis.airports_important} important(s)`],
+    ["Écartés / Supprimés", kpis.excluded_total, `${kpis.excluded_auto} auto • ${kpis.excluded_manual} manuel(s)`],
+    ["Blocs IA en attente", kpis.ai_failed, kpis.ai_failed ? "Relançables en 1 clic" : "Synthèse complète"],
   ].map(([l, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(l)}</div><div class="kpi-val">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`).join("");
 
   $("adSummaryBody").innerHTML = ad_summary.length
     ? ad_summary.map((a) => `
         <tr>
           <td><span class="ad-link" data-oaci="${esc(a.oaci)}">${esc(a.oaci)}</span></td>
-          <td>${esc(a.name)}</td><td>${a.new}</td><td>${a.mod}</td><td>${a.del}</td><td>${a.txt}</td><td>${esc(a.diag)}</td>
+          <td>${esc(a.name)}</td><td>${a.new}</td><td>${a.mod}</td><td>${a.del}</td><td>${a.data}</td><td>${a.txt}</td><td>${esc(a.diag)}</td>
         </tr>`).join("")
-    : `<tr><td colspan="7" style="color:#64748b">Aucun aérodrome AD 2 détecté.</td></tr>`;
+    : `<tr><td colspan="8" style="color:#64748b">Aucun changement d'aérodrome actif.</td></tr>`;
 
   $("adSummaryBody").querySelectorAll(".ad-link").forEach((el) => {
     el.addEventListener("click", () => {
-      switchTab("charts");
+      switchTab("airports");
       $("groupFilter").value = el.dataset.oaci;
       renderSplitTable();
     });
   });
 
-  $("chapSummaryBody").innerHTML = chapter_summary.map((c) => `
-    <tr><td><strong>${esc(c.chapitre)}</strong></td><td>${c.ins}</td><td>${c.del}</td><td>${c.chg}</td><td>${c.pag}</td></tr>
-  `).join("");
+  $("enrouteSummaryBody").innerHTML = enroute_summary.length
+    ? enroute_summary.map((c) => `
+        <tr>
+          <td><span class="ad-link" data-cat="${esc(c.category)}">${esc(c.category)}</span></td>
+          <td><strong>${c.total}</strong></td>
+          <td>${c.important}</td>
+        </tr>`).join("")
+    : `<tr><td colspan="3" style="color:#64748b">Aucun changement En-Route actif.</td></tr>`;
+
+  $("enrouteSummaryBody").querySelectorAll(".ad-link").forEach((el) => {
+    el.addEventListener("click", () => {
+      switchTab("enroute");
+      $("groupFilter").value = el.dataset.cat;
+      renderSplitTable();
+    });
+  });
 }
 
 // ============================================================================
-// ONGLETS, FILTRES ET APERÇU PDF
+// ONGLETS, FILTRES, SUPPRESSION / RESTAURATION
 // ============================================================================
 function setupWorkspaceEvents() {
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
-  ["searchInput", "groupFilter", "impFilter", "hidePagCheck"].forEach((id) => {
+  ["searchInput", "groupFilter", "subFilter", "impFilter"].forEach((id) => {
     $(id).addEventListener("input", renderSplitTable);
     $(id).addEventListener("change", renderSplitTable);
   });
 
-  $("zoomInBtn").addEventListener("click", () => applyZoom(Math.min(240, zoomPct + 20)));
-  $("zoomOutBtn").addEventListener("click", () => applyZoom(Math.max(50, zoomPct - 20)));
-  $("zoomFitBtn").addEventListener("click", () => applyZoom(100));
+  $("zoomInBtn").addEventListener("click", () => applyZoom(Math.min(240, zoomPct + 20), false));
+  $("zoomOutBtn").addEventListener("click", () => applyZoom(Math.max(50, zoomPct - 20), false));
+  $("zoomFitBtn").addEventListener("click", () => applyZoom(100, true));
 
-  // Navigation rapide aux flèches haut/bas du clavier
   document.addEventListener("keydown", (e) => {
     if (activeTab === "overview" || document.activeElement.tagName === "INPUT") return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -243,16 +265,27 @@ function switchTab(tab) {
 
   $("searchInput").value = "";
   $("impFilter").value = "";
-  $("hidePagLabel").classList.toggle("hidden", tab !== "texts");
+  $("subFilter").value = "";
 
-  const values = tab === "charts"
-    ? [...new Set(sessionData.charts.map((r) => r.oaci).filter(Boolean))].sort()
-    : [...new Set(sessionData.texts.map((r) => r.chapitre).filter(Boolean))].sort();
-
-  const labelAll = tab === "charts" ? "Tous les aérodromes" : "Tous les chapitres";
-  $("groupFilter").innerHTML = `<option value="">${labelAll}</option>` + values.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (tab === "enroute") {
+    const cats = [...new Set(sessionData.items.filter((r) => !r.excluded && r.scope === "enroute").map((r) => r.category))];
+    $("groupFilter").innerHTML = `<option value="">Toutes catégories En-Route</option>` + cats.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    $("subFilter").classList.add("hidden");
+    $("impFilter").classList.remove("hidden");
+  } else if (tab === "airports") {
+    const oacis = [...new Set(sessionData.items.filter((r) => !r.excluded && r.scope === "airport").map((r) => r.oaci).filter(Boolean))].sort();
+    $("groupFilter").innerHTML = `<option value="">Tous les aérodromes</option>` + oacis.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    $("subFilter").innerHTML = `<option value="">Tous types (Cartes + DATA + Texte)</option><option value="Carte">Cartes</option><option value="Tableau DATA">Tableaux DATA</option><option value="Texte AD 2">Textes AD 2</option>`;
+    $("subFilter").classList.remove("hidden");
+    $("impFilter").classList.remove("hidden");
+  } else {
+    $("groupFilter").innerHTML = `<option value="">Tous les écartés</option><option value="manual">Supprimés manuellement</option><option value="auto">Écartés automatiquement</option>`;
+    $("subFilter").classList.add("hidden");
+    $("impFilter").classList.add("hidden");
+  }
 
   selectedUid = null;
+  currentSelectedRow = null;
   resetPreview();
   renderSplitTable();
 }
@@ -260,88 +293,164 @@ function switchTab(tab) {
 function renderSplitTable() {
   const q = $("searchInput").value.trim().toLowerCase();
   const grp = $("groupFilter").value;
+  const sub = $("subFilter").value;
   const imp = $("impFilter").value;
-  const hidePag = $("hidePagCheck").checked;
 
-  if (activeTab === "charts") {
-    $("splitTableHead").innerHTML = `<tr><th>OACI</th><th>Page</th><th>Carte</th><th>Action</th><th>Note CHG</th><th>Importance</th></tr>`;
-    visibleRows = sessionData.charts.filter((r) => {
-      if (grp && r.oaci !== grp) return false;
+  const matchQuery = (r) => !q || `${r.oaci} ${r.ad_name} ${r.category} ${r.chapitre} ${r.ref_aip} ${r.action} ${r.nature} ${r.summary} ${r.extrait_brut} ${r.exclude_reason}`.toLowerCase().includes(q);
+
+  if (activeTab === "enroute") {
+    $("splitTableHead").innerHTML = `<tr><th>Catégorie</th><th>Référence</th><th>Page</th><th>Action</th><th>Importance</th><th>Synthèse du changement</th><th style="width:36px"></th></tr>`;
+    visibleRows = sessionData.items.filter((r) => {
+      if (r.excluded || r.scope !== "enroute") return false;
+      if (grp && r.category !== grp) return false;
       if (imp && r.importance !== imp) return false;
-      if (q && !`${r.oaci} ${r.ad_name} ${r.carte} ${r.note_chg} ${r.nature}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    $("splitTableBody").innerHTML = visibleRows.map((r) => `
-      <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
-        <td><strong>${esc(r.oaci)}</strong><br /><small style="color:#64748b">${esc(r.ad_name)}</small></td>
-        <td style="white-space:nowrap">${esc(r.page_label)}</td>
-        <td><strong>${esc(r.carte)}</strong></td>
-        <td>${badgeHtml(r.action)}</td>
-        <td>${esc(r.note_chg)}</td>
-        <td>${badgeHtml(r.importance)}</td>
-      </tr>`).join("");
-  } else {
-    $("splitTableHead").innerHTML = `<tr><th>Référence</th><th>Page</th><th>Nature</th><th>Importance</th><th>Synthèse IA du changement</th></tr>`;
-    visibleRows = sessionData.texts.filter((r) => {
-      if (hidePag && r.is_pagination) return false;
-      if (grp && r.chapitre !== grp) return false;
-      if (imp && r.importance !== imp) return false;
-      if (q && !`${r.chapitre} ${r.ref_aip} ${r.oaci} ${r.nature} ${r.synthese_ia} ${r.extrait_brut}`.toLowerCase().includes(q)) return false;
-      return true;
+      return matchQuery(r);
     });
     $("splitTableBody").innerHTML = visibleRows.map((r) => {
       const errTag = r.ai_status === "failed" ? `<span class="badge b-err">IA à relancer</span> ` : "";
       return `
         <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
-          <td style="white-space:nowrap"><strong>${esc(r.ref_aip)}</strong>${r.oaci ? `<br /><small>${esc(r.oaci)}</small>` : ""}</td>
+          <td>${badgeHtml(r.category)}</td>
+          <td style="white-space:nowrap"><strong>${esc(r.ref_aip)}</strong></td>
           <td style="white-space:nowrap">${esc(r.page_label)}</td>
-          <td>${esc(r.nature)}</td>
+          <td>${badgeHtml(r.action)}</td>
           <td>${badgeHtml(r.importance)}</td>
-          <td>${errTag}${esc(r.synthese_ia || r.extrait_brut.slice(0, 140))}</td>
+          <td>${errTag}${esc(r.summary || r.extrait_brut.slice(0, 150))}</td>
+          <td><button class="btn-del" data-del="${r.uid}" title="Écarter / supprimer ce changement">✕</button></td>
         </tr>`;
     }).join("");
+  } else if (activeTab === "airports") {
+    $("splitTableHead").innerHTML = `<tr><th>OACI</th><th>Type</th><th>Carte / Page</th><th>Page</th><th>Action</th><th>Importance</th><th>Détail / Synthèse</th><th style="width:36px"></th></tr>`;
+    visibleRows = sessionData.items.filter((r) => {
+      if (r.excluded || r.scope !== "airport") return false;
+      if (grp && r.oaci !== grp) return false;
+      if (sub && r.category !== sub) return false;
+      if (imp && r.importance !== imp) return false;
+      return matchQuery(r);
+    });
+    $("splitTableBody").innerHTML = visibleRows.map((r) => {
+      const errTag = r.ai_status === "failed" ? `<span class="badge b-err">IA à relancer</span> ` : "";
+      return `
+        <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
+          <td><strong>${esc(r.oaci)}</strong><br /><small style="color:#64748b">${esc(r.ad_name)}</small></td>
+          <td>${badgeHtml(r.category)}</td>
+          <td><strong>${esc(r.ref_aip)}</strong></td>
+          <td style="white-space:nowrap">${esc(r.page_label)}</td>
+          <td>${badgeHtml(r.action)}</td>
+          <td>${badgeHtml(r.importance)}</td>
+          <td>${errTag}${esc(r.summary || r.extrait_brut.slice(0, 150))}</td>
+          <td><button class="btn-del" data-del="${r.uid}" title="Écarter / supprimer ce changement">✕</button></td>
+        </tr>`;
+    }).join("");
+  } else {
+    $("splitTableHead").innerHTML = `<tr><th>Origine</th><th>Raison</th><th>Section</th><th>Référence</th><th>Page</th><th>Détail</th><th style="width:95px"></th></tr>`;
+    visibleRows = sessionData.items.filter((r) => {
+      if (!r.excluded) return false;
+      if (grp && r.exclude_source !== grp) return false;
+      return matchQuery(r);
+    });
+    $("splitTableBody").innerHTML = visibleRows.map((r) => `
+      <tr data-uid="${r.uid}" class="${r.uid === selectedUid ? "selected" : ""}">
+        <td>${badgeHtml(r.exclude_source === "manual" ? "Manuel" : "Auto")}</td>
+        <td><strong>${esc(r.exclude_reason)}</strong></td>
+        <td>${esc(r.scope === "airport" ? `Aéroport (${r.oaci})` : `En-Route (${r.category})`)}</td>
+        <td>${esc(r.ref_aip)}</td>
+        <td style="white-space:nowrap">${esc(r.page_label)}</td>
+        <td>${esc((r.summary || r.extrait_brut).slice(0, 130))}</td>
+        <td><button class="btn-restore" data-restore="${r.uid}" title="Remettre dans son onglet d'origine">↩ Restaurer</button></td>
+      </tr>`).join("");
   }
 
   $("visibleCount").textContent = `${visibleRows.length} élément(s)`;
+
   $("splitTableBody").querySelectorAll("tr").forEach((tr) => {
-    tr.addEventListener("click", () => {
+    tr.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
       const row = visibleRows.find((r) => r.uid === tr.dataset.uid);
       if (row) selectRow(row);
     });
   });
+
+  $("splitTableBody").querySelectorAll("[data-del]").forEach((btn) => {
+    btn.addEventListener("click", (e) => { e.stopPropagation(); toggleExclude(btn.dataset.del, true); });
+  });
+  $("splitTableBody").querySelectorAll("[data-restore]").forEach((btn) => {
+    btn.addEventListener("click", (e) => { e.stopPropagation(); toggleExclude(btn.dataset.restore, false); });
+  });
 }
 
+async function toggleExclude(uid, excluded) {
+  const res = await fetch(`/api/item/${uid}/exclude`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ excluded }),
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+
+  const idx = sessionData.items.findIndex((it) => it.uid === uid);
+  if (idx >= 0) sessionData.items[idx] = data.item;
+  sessionData.kpis = data.kpis;
+  sessionData.ad_summary = data.ad_summary;
+  sessionData.enroute_summary = data.enroute_summary;
+
+  refreshHeaderAndCounters();
+  renderOverview();
+  if (selectedUid === uid) {
+    selectedUid = null;
+    currentSelectedRow = null;
+    resetPreview();
+  }
+  renderSplitTable();
+}
+
+// ============================================================================
+// APERÇU PDF + CENTRAGE AUTOMATIQUE SUR LA ZONE ENCADRÉE
+// ============================================================================
 function selectRow(row) {
   selectedUid = row.uid;
+  currentSelectedRow = row;
+
   $("splitTableBody").querySelectorAll("tr").forEach((tr) => {
     const active = tr.dataset.uid === row.uid;
     tr.classList.toggle("selected", active);
     if (active) tr.scrollIntoView({ block: "nearest" });
   });
 
-  const title = activeTab === "charts"
-    ? `${row.oaci} — ${row.carte} (${row.page_label})`
-    : `${row.ref_aip} (${row.page_label}) — ${row.action}`;
+  const title = row.scope === "airport"
+    ? `${row.oaci} (${row.category}) — ${row.ref_aip} (${row.page_label})`
+    : `${row.category} — ${row.ref_aip} (${row.page_label})`;
   $("previewTitle").textContent = title;
 
   const detail = $("previewDetail");
   detail.classList.remove("hidden");
-  if (activeTab === "charts") {
-    detail.innerHTML = `<strong>Note CHG :</strong> ${esc(row.note_chg)} &nbsp;|&nbsp; <strong>Nature :</strong> ${esc(row.nature)}`;
-  } else {
-    detail.innerHTML = `
-      <div><strong>Synthèse IA :</strong> ${esc(row.synthese_ia || "(Non résumée)")}</div>
-      <details><summary>Voir l'extrait brut du PDF</summary><div style="margin-top:4px;white-space:pre-wrap">${esc(row.extrait_brut)}</div></details>
-    `;
-  }
+  detail.innerHTML = `
+    <div><strong>${row.category === "Carte" ? "Note CHG" : "Synthèse"} :</strong> ${esc(row.summary || "(Pas encore résumée)")}</div>
+    <details><summary>Voir l'extrait brut du PDF</summary><div style="margin-top:4px;white-space:pre-wrap">${esc(row.extrait_brut)}</div></details>
+  `;
 
   const boxParam = row.bbox ? `?box=${row.bbox.join(",")}` : "";
   const url = `/api/page/${sessionData.session_id}/${row.pdf_page_num}${boxParam}`;
   const img = $("previewImg");
   $("previewPlaceholder").classList.add("hidden");
   img.classList.remove("hidden");
+
+  img.onload = () => centerPreviewOnBox(row);
   img.src = url;
-  applyZoom(zoomPct);
+  img.style.width = `${zoomPct}%`;
+}
+
+function centerPreviewOnBox(row) {
+  const canvas = $("previewCanvas");
+  const img = $("previewImg");
+  if (!row || !row.bbox || !row.page_h || !img.offsetHeight) {
+    canvas.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  const midY = (row.bbox[1] + row.bbox[3]) / 2;
+  const ratioY = Math.max(0, Math.min(1, midY / row.page_h));
+  const targetTop = Math.max(0, img.offsetHeight * ratioY - canvas.clientHeight / 2 + 16);
+  canvas.scrollTo({ top: targetTop, behavior: "smooth" });
 }
 
 function resetPreview() {
@@ -351,9 +460,12 @@ function resetPreview() {
   $("previewPlaceholder").classList.remove("hidden");
 }
 
-function applyZoom(pct) {
+function applyZoom(pct, recenter) {
   zoomPct = pct;
   $("previewImg").style.width = `${pct}%`;
+  if (recenter && currentSelectedRow) {
+    requestAnimationFrame(() => centerPreviewOnBox(currentSelectedRow));
+  }
 }
 
 init();

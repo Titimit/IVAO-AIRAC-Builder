@@ -7,9 +7,10 @@ import webbrowser
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 import uvicorn
 
-from airac_engine import extract_airac_pdf, render_page_png, run_ai_enrichment
+from airac_engine import extract_airac_pdf, recompute_summaries, render_page_png, run_ai_enrichment
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -21,13 +22,12 @@ app = FastAPI(title="IVAO — AIRAC Builder")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 STATE_LOCK = threading.Lock()
-JOB_STATE = {
-    "running": False,
-    "progress": 0,
-    "message": "Prêt",
-    "error": None,
-}
+JOB_STATE = {"running": False, "progress": 0, "message": "Prêt", "error": None}
 CURRENT_SESSION: dict | None = None
+
+
+class ExcludePayload(BaseModel):
+    excluded: bool
 
 
 def load_last_session():
@@ -35,7 +35,8 @@ def load_last_session():
     if LAST_SESSION_FILE.exists():
         try:
             data = json.loads(LAST_SESSION_FILE.read_text(encoding="utf-8"))
-            if Path(data.get("pdf_path", "")).exists():
+            # Ignorer une éventuelle ancienne session V1 (format incompatible)
+            if "items" in data and Path(data.get("pdf_path", "")).exists():
                 CURRENT_SESSION = data
         except Exception:
             CURRENT_SESSION = None
@@ -76,8 +77,7 @@ def get_status():
 def get_session():
     if not CURRENT_SESSION:
         raise HTTPException(status_code=404, detail="Aucune analyse chargée.")
-    # Ne pas renvoyer le bulletin brut ni le chemin absolu côté navigateur
-    return {k: v for k, v in CURRENT_SESSION.items() if k not in ("bulletin", "pdf_path")}
+    return {k: v for k, v in CURRENT_SESSION.items() if k != "pdf_path"}
 
 
 @app.post("/api/analyze")
@@ -130,7 +130,7 @@ def retry_ai():
     if not CURRENT_SESSION:
         raise HTTPException(status_code=404, detail="Aucune session active.")
 
-    set_job(running=True, progress=5, message="Relance de Gemini sur les blocs en échec...", error=None)
+    set_job(running=True, progress=5, message="Relance de Gemini sur les blocs en attente/échec...", error=None)
 
     def worker():
         try:
@@ -147,6 +147,39 @@ def retry_ai():
 
     threading.Thread(target=worker, daemon=True).start()
     return {"ok": True}
+
+
+@app.post("/api/item/{uid}/exclude")
+def set_item_excluded(uid: str, body: ExcludePayload):
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        target = next((it for it in CURRENT_SESSION["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+
+        if body.excluded:
+            target["excluded"] = True
+            target["exclude_source"] = "manual"
+            target["exclude_reason"] = "Supprimé manuellement"
+        else:
+            target["excluded"] = False
+            target["exclude_source"] = None
+            target["exclude_reason"] = ""
+            # Si c'était un texte écarté automatiquement sans résumé IA, le rendre relançable si souhaité
+            if not target["summary"] and target["category"] != "Carte" and not target.get("is_pagination"):
+                target["ai_status"] = "pending"
+
+        recompute_summaries(CURRENT_SESSION)
+        save_session(CURRENT_SESSION)
+        return {
+            "ok": True,
+            "item": target,
+            "kpis": CURRENT_SESSION["kpis"],
+            "ad_summary": CURRENT_SESSION["ad_summary"],
+            "enroute_summary": CURRENT_SESSION["enroute_summary"],
+        }
 
 
 @app.get("/api/page/{session_id}/{page_num}")
@@ -169,10 +202,9 @@ def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)
     png = render_page_png(pdf_path, page_num=page_num, highlight_box=highlight)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
-
 if __name__ == "__main__":
     url = "http://127.0.0.1:8000"
-    print(f"\n>>> IVAO AIRAC Analyzer lancé sur : {url}")
+    print(f"\n>>> IVAO AIRAC Builder lancé sur : {url}")
     print(">>> Ferme ce terminal (ou Ctrl+C) pour arrêter l'application.\n")
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")

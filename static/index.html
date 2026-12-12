@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IVAO France — AIRAC Analyzer</title>
+  <title>IVAO AIRAC Builder</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot"></span>
-      <strong>IVAO France</strong>
+      <strong>IVAO</strong>
       <span class="brand-sep">•</span>
-      <span>AIRAC Analyzer (Aurora)</span>
+      <span>AIRAC Builder</span>
       <span id="cycleBadge" class="cycle-badge hidden"></span>
     </div>
     <div class="topbar-actions">
@@ -25,7 +25,7 @@
   <main id="uploadView" class="upload-view">
     <div class="upload-card">
       <h1>Analyser un amendement AIRAC du SIA</h1>
-      <p class="subtitle">Dépose le PDF mensuel d'amendement de l'AIP France pour extraire les cartes, les modifications et leurs synthèses IA.</p>
+      <p class="subtitle">Dépose le PDF mensuel d'amendement de l'AIP France pour trier En-Route (FRAO), Aéroports (AD 2) et écarter automatiquement le bruit.</p>
 
       <div id="dropZone" class="drop-zone">
         <input id="fileInput" type="file" accept=".pdf" hidden />
@@ -35,7 +35,7 @@
 
       <label class="toggle-ai">
         <input id="useAiCheckbox" type="checkbox" checked />
-        Activer la synthèse IA Gemini sur l'onglet Textes (GEN / ENR / AD)
+        Activer la synthèse IA Gemini sur les tableaux DATA et textes
       </label>
 
       <div class="upload-actions">
@@ -55,8 +55,9 @@
   <main id="workspaceView" class="workspace hidden">
     <nav class="tabs-bar">
       <button class="tab active" data-tab="overview">1. Vue d'ensemble</button>
-      <button class="tab" data-tab="charts">2. Cartes AD 2 <span id="tabChartsCount" class="pill">0</span></button>
-      <button class="tab" data-tab="texts">3. Textes GEN / ENR / AD <span id="tabTextsCount" class="pill">0</span></button>
+      <button class="tab" data-tab="enroute">2. En-Route &amp; National (FRAO) <span id="tabEnrouteCount" class="pill">0</span></button>
+      <button class="tab" data-tab="airports">3. Aéroports &amp; Aérodromes (AD 2) <span id="tabAirportsCount" class="pill">0</span></button>
+      <button class="tab" data-tab="excluded">4. Écartés / Supprimés <span id="tabExcludedCount" class="pill">0</span></button>
       <div id="liveBanner" class="live-banner hidden">
         <span class="spinner"></span>
         <span id="liveBannerMsg">Traitement IA...</span>
@@ -68,36 +69,37 @@
       <div id="kpiGrid" class="kpi-grid"></div>
       <div class="overview-tables">
         <div class="card">
-          <h3>Focus Aérodromes (AD 2) <small>— clique sur un terrain pour filtrer ses cartes</small></h3>
+          <h3>Focus Aéroports &amp; Aérodromes (AD 2) <small>— clique sur un OACI pour ouvrir ses cartes &amp; tableaux</small></h3>
           <div class="table-scroll">
             <table class="data-table">
               <thead>
-                <tr><th>OACI</th><th>Aérodrome</th><th>Créées</th><th>Modif.</th><th>Suppr.</th><th>Texte</th><th>Diagnostic</th></tr>
+                <tr><th>OACI</th><th>Aérodrome</th><th>Créées</th><th>Modif.</th><th>Suppr.</th><th>DATA</th><th>Texte</th><th>Diagnostic</th></tr>
               </thead>
               <tbody id="adSummaryBody"></tbody>
             </table>
           </div>
         </div>
         <div class="card">
-          <h3>Répartition par chapitre AIP</h3>
+          <h3>En-Route &amp; National (FRAO) <small>— clique sur une catégorie</small></h3>
           <div class="table-scroll">
             <table class="data-table">
               <thead>
-                <tr><th>Chapitre</th><th>Insérées</th><th>Suppr. (NIL)</th><th>Extraits</th><th>Pagination</th></tr>
+                <tr><th>Catégorie</th><th>Changements actifs</th><th>Dont importants</th></tr>
               </thead>
-              <tbody id="chapSummaryBody"></tbody>
+              <tbody id="enrouteSummaryBody"></tbody>
             </table>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ONGLET 2 & 3 : ÉCRAN SCINDÉ (TABLEAU À GAUCHE / APERÇU PDF FIXE À DROITE) -->
+    <!-- ONGLETS 2, 3 & 4 : ÉCRAN SCINDÉ (LISTE À GAUCHE / APERÇU PDF CENTRÉ À DROITE) -->
     <section id="panel-split" class="panel split-panel hidden">
       <div class="left-pane">
         <div class="filters-bar">
-          <input id="searchInput" type="search" placeholder="Rechercher (OACI, fréquence, zone, mot-clé...)" />
+          <input id="searchInput" type="search" placeholder="Rechercher (OACI, FIX, fréquence, zone, mot-clé...)" />
           <select id="groupFilter"><option value="">Tous</option></select>
+          <select id="subFilter" class="hidden"><option value="">Tous les types</option></select>
           <select id="impFilter">
             <option value="">Toutes importances</option>
             <option value="Important">Important</option>
@@ -105,9 +107,6 @@
             <option value="Routine">Routine</option>
             <option value="Pagination">Pagination</option>
           </select>
-          <label id="hidePagLabel" class="chk-inline hidden">
-            <input id="hidePagCheck" type="checkbox" checked /> Masquer pagination
-          </label>
           <span id="visibleCount" class="visible-count"></span>
         </div>
 
@@ -133,7 +132,7 @@
 
         <div id="previewCanvas" class="preview-canvas">
           <div id="previewPlaceholder" class="preview-placeholder">
-            Clique sur n'importe quelle modification à gauche (ou utilise les flèches ↑ ↓ du clavier) pour inspecter la page SIA correspondante.
+            Clique sur n'importe quelle modification à gauche (ou utilise les flèches ↑ ↓ du clavier) pour centrer automatiquement la page PDF sur la zone concernée.
           </div>
           <img id="previewImg" class="hidden" alt="Aperçu page PDF" />
         </div>

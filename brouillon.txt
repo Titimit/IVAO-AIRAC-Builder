@@ -2,24 +2,28 @@
 
 # Amélioration possible :
 
-- Dans l'onglet 2, Cartes AD 2, le script comprend mal ce qu'on doit récupérer, en fait, la ou il y a une modification, il y a écrit en bas de la page "AMDT XX/XX CHG : nom du changement". Ainsi, le modèle selectionne beaucoup de page qui ont une barre horizontale en fin de page mais parmit elles, certaines n'ont pas de modif en réalité.
+// - Dans l'onglet 2, Cartes AD 2, le script comprend mal ce qu'on doit récupérer, en fait, la ou il y a une modification, il y a écrit en bas de la page "AMDT XX/XX CHG : nom du changement". Ainsi, le modèle selectionne beaucoup de page qui ont une barre horizontale en fin de page mais parmit elles, certaines n'ont pas de modif en réalité.
 de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles contiennent des changements. Par exemple, les pages avec des tableaux comme la page 485 n'a pas été relevée. Dans ces pages, les changements sont mentionnée par une petite flèche qui pointe vers la ligne ou il y a un changement, si elle point vers l'intérieur du tableau, c'est un ajout d'une ligne et sinon c'est une suppression d'une ligne.
-    * 
 
-- Pour la présentation, j'aime bien l'idée de montrer la page concerné et c'est parfait. Juste, au niveau de l'organisation des résultats, j'aimerais avoir, en plus de la présentation général, une catégorie qui regroupe tous les changements lié à des (FIX, VOR, NDB, airways, zones dangereuse, zones interdites et au reste des modifs non classée) et une catégorie avec les modifs qui concernent uniquement les Aéroport et aérodrome pour avoir dans cette catégorie a la fois les cartes et les tableaux pour un meme aéroport.
+// - Pour la présentation, j'aime bien l'idée de montrer la page concerné et c'est parfait. Juste, au niveau de l'organisation des résultats, j'aimerais avoir, en plus de la présentation général, une catégorie qui regroupe tous les changements lié à des (FIX, VOR, NDB, airways, zones dangereuse, zones interdites et au reste des modifs non classée) et une catégorie avec les modifs qui concernent uniquement les Aéroport et aérodrome pour avoir dans cette catégorie a la fois les cartes et les tableaux pour un meme aéroport.
 
-- Aussi, j'aimerais que par défaut, l'analyse de l'airac supprime ou du moins met de coté certains changements qui sont pas utiles pour moi et qui surcharge pour rien : (par exemple, ce qui est lié ou obstacles et au héliport, ou encore les zones de parachutage qui sont dans l'ENR 5.5-6, j'en ai pas besoin)
+// - Aussi, j'aimerais que par défaut, l'analyse de l'airac supprime ou du moins met de coté certains changements qui sont pas utiles pour moi et qui surcharge pour rien : (par exemple, ce qui est lié ou obstacles et au héliport, ou encore les zones de parachutage qui sont dans l'ENR 5.5-6, j'en ai pas besoin)
 
-- Dans la parties, textes de l'analyse, le relevée est plutot fiable ce qui est une bonne chose.
+// - Dans la parties, textes de l'analyse, le relevée est plutot fiable ce qui est une bonne chose.
 
-- Egalement, j'aimerais pouvoir avoir la possibilité de pouvoir supprimer un changement relevée si par exemple il a été mit en double par erreur. Cependant, le changement supprimé doivent pouvoir etre accessible au besoin en étant mis dans une catégorie a part.
+// - Egalement, j'aimerais pouvoir avoir la possibilité de pouvoir supprimer un changement relevée si par exemple il a été mit en double par erreur. Cependant, le changement supprimé doivent pouvoir etre accessible au besoin en étant mis dans une catégorie a part.
 
-- On peut ajouter le fait que quand tu cliques sur une modif, le centrage sur la zone encadrée soit automatique
-
+// - On peut ajouter le fait que quand tu cliques sur une modif, le centrage sur la zone encadrée soit automatique
 
 
-//
 
+- S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
+
+- Ajouter un petit bouton pour cocher et dire que la modif a été prise en compte et relevé et quand on clique dessus, la modif est mise dans une catégorie a part avec les modifs cocher relevées.
+
+- Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
+
+- Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
 - Fluidité sur les gros PDF (776 pages) : actuellement, chaque clic rouvre le fichier PDF côté Python pour générer l’image. Mettre un petit cache mémoire sur les dernières pages rendues rendrait la navigation aux flèches quasi instantanée.
 
