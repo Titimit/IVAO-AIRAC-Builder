@@ -17,12 +17,19 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - Ajouter un petit bouton pour cocher et dire que la modif a été prise en compte et relevé et quand on clique dessus, la modif est ajouté dans une catégorie a part avec les modifs cocher relevées. En fait, j'aimerais faire un peu le meme systeme que celui que j'ai dans mon fichier relever airac actuel. Quand je coche une modif, elle se met en vert. Ici, j'aimerais faire la meme chose mais en plus de ca, j'aimerais que la modif ce répertori dans un onglet avec les autres modifs qui ont été relevée. 
 
-- Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
+// - Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
+
+//  + A regarder pourquoi le script n'a pas relever l'ajout de airway L16 page 108 dans le tableaux ? (Pour la ligne avec LACUN)
+
+// - S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
 
 
- + A regarder pourquoi le script n'a pas relever l'ajout de airway L16 page 108 dans le tableaux ? (Pour la ligne avec LACUN)
 
-- S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
+- Recherche globale (Cartes + Textes) : dans ton guide du 12/2026 (étape 4), tu parlais du recoupement (ex. le point KANIG qui apparaît à la fois dans une STAR de Perpignan et dans ENR 3.2). Une barre de recherche transversale sur tout le cycle permettrait de repérer ces échos immédiatement. Concretement, il s'agirait d'avoir une barre de recherche en haut de la page pour permettre de faire ces recherches. Avec ce fonction, il faut qu'on puisse retrouver les pages d'une parties spécifique ou par rapport à un mot clé spécifique. Cette barre de recherche prendrais en compte aussi les changements qui ont été mit dans la catégorie 5. Ecartés et la catégorie SO.
+
+- Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
+
+- Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 
 
@@ -30,12 +37,6 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
 - Fluidité sur les gros PDF (776 pages) : actuellement, chaque clic rouvre le fichier PDF côté Python pour générer l’image. Mettre un petit cache mémoire sur les dernières pages rendues rendrait la navigation aux flèches quasi instantanée.
-
-- Recherche globale (Cartes + Textes) : dans ton guide du 12/2026 (étape 4), tu parlais du recoupement (ex. le point KANIG qui apparaît à la fois dans une STAR de Perpignan et dans ENR 3.2). Une barre de recherche transversale sur tout le cycle permettrait de repérer ces échos immédiatement. Concretement, il s'agirait d'avoir une barre de recherche en haut de la page pour permettre de faire ces recherches. Avec ce fonction, il faut qu'on puisse retrouver les pages d'une parties spécifique ou par rapport à un mot clé spécifique. Cette barre de recherche prendrais en compte aussi les changements qui ont été mit dans la catégorie 5. Ecartés et la catégorie SO.
-
-- Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
-
-- Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 - Ajouter un onglet a part qui permet de faire la meme chose mais avec cet fois le pdf de l'amdt mais des cartes vac des terrains non répertorié dans l'eaip france
 

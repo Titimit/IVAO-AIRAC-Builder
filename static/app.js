@@ -1,26 +1,26 @@
+"use strict";
+
+
+/* ==========================================================================
+   ÉTAT GLOBAL
+   ========================================================================== */
+
 let sessionData = null;
 let selectedFile = null;
 let activeTab = "overview";
+let pollTimer = null;
+
+/* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
 let currentSelectedRow = null;
 let zoomPct = 100;
-let pollTimer = null;
 
-
-/* ==========================================================================
-   PARAMÈTRES DE L'ÉCRAN SCINDÉ
-   ========================================================================== */
-
-const SPLIT_STORAGE_KEY = "ivao-airac-left-pane-width";
-const SPLIT_DEFAULT_PERCENT = 59;
-const SPLIT_MIN_PERCENT = 30;
-const SPLIT_MAX_PERCENT = 75;
-const SPLIT_KEYBOARD_STEP = 2;
-
-let currentSplitPercent = SPLIT_DEFAULT_PERCENT;
-let splitIsDragging = false;
-let activePointerId = null;
+/* Bulletin */
+let bulletinVisibleRows = [];
+let selectedBulletinUid = null;
+let currentBulletinPage = null;
+let bulletinZoomPct = 100;
 
 
 /* ==========================================================================
@@ -28,6 +28,7 @@ let activePointerId = null;
    ========================================================================== */
 
 const $ = (id) => document.getElementById(id);
+
 
 const esc = (value) =>
   String(value ?? "").replace(
@@ -44,244 +45,247 @@ const esc = (value) =>
 
 
 function clamp(value, minimum, maximum) {
-  return Math.min(maximum, Math.max(minimum, value));
-}
-
-
-/* ==========================================================================
-   BADGES
-   ========================================================================== */
-
-function badgeHtml(label) {
-  const safeLabel = String(label ?? "");
-
-  const map = {
-    "Important": "b-imp",
-    "À vérifier": "b-verif",
-    "Routine": "b-rout",
-    "Pagination": "b-pag",
-    "Supprimée (NIL)": "b-nil",
-    "Nouvelle": "b-new",
-    "Carte": "b-new",
-    "Tableau DATA": "b-data",
-    "Texte AD 2": "b-txt",
-    "FIXs": "b-cat",
-    "VOR / NDB": "b-cat",
-    "Airways": "b-cat",
-    "Zones P / R / D": "b-cat",
-    "Espaces ATS": "b-cat",
-    "Autres": "b-pag",
-    "Auto": "b-auto",
-    "Manuel": "b-man",
-  };
-
-  let cssClass = map[safeLabel] || "b-pag";
-
-  if (safeLabel.includes("Ajout")) {
-    cssClass = "b-add";
-  } else if (safeLabel.includes("Suppression")) {
-    cssClass = "b-del";
-  }
-
-  return `<span class="badge ${cssClass}">${esc(safeLabel)}</span>`;
-}
-
-
-/* ==========================================================================
-   INITIALISATION
-   ========================================================================== */
-
-async function init() {
-  setupUploadEvents();
-  setupWorkspaceEvents();
-  setupSplitResizer();
-
-  const status = await fetch("/api/status").then((response) =>
-    response.json()
+  return Math.min(
+    maximum,
+    Math.max(minimum, value)
   );
-
-  if (status.running) {
-    showUploadView(false);
-    startPolling();
-  } else if (status.has_session) {
-    await loadSession();
-    showWorkspaceView();
-  } else {
-    showUploadView(false);
-  }
 }
 
 
-/* ==========================================================================
-   ÉCRAN SCINDÉ REDIMENSIONNABLE
-   ========================================================================== */
-
-function loadSavedSplitPercent() {
-  try {
-    const storedValue = window.localStorage.getItem(
-      SPLIT_STORAGE_KEY
-    );
-
-    const parsedValue = Number.parseFloat(storedValue);
-
-    if (Number.isFinite(parsedValue)) {
-      return clamp(
-        parsedValue,
-        SPLIT_MIN_PERCENT,
-        SPLIT_MAX_PERCENT
-      );
-    }
-  } catch (error) {
-    console.warn(
-      "Impossible de lire la position enregistrée de la séparation.",
-      error
-    );
-  }
-
-  return SPLIT_DEFAULT_PERCENT;
-}
-
-
-function saveSplitPercent(percent) {
-  try {
-    window.localStorage.setItem(
-      SPLIT_STORAGE_KEY,
-      String(percent)
-    );
-  } catch (error) {
-    console.warn(
-      "Impossible d'enregistrer la position de la séparation.",
-      error
-    );
-  }
-}
-
-
-function applySplitPercent(
-  percent,
-  {
-    save = false,
-    recenter = false,
-  } = {}
+function addListener(
+  elementId,
+  eventName,
+  handler
 ) {
-  const panel = $("panel-split");
-  const resizer = $("splitResizer");
+  const element = $(elementId);
 
-  if (!panel || !resizer) {
+  if (!element) {
+    console.error(
+      `Élément HTML absent : #${elementId}`
+    );
     return;
   }
 
-  currentSplitPercent = clamp(
-    percent,
-    SPLIT_MIN_PERCENT,
-    SPLIT_MAX_PERCENT
-  );
-
-  panel.style.setProperty(
-    "--left-pane-width",
-    `${currentSplitPercent}%`
-  );
-
-  resizer.setAttribute(
-    "aria-valuenow",
-    String(Math.round(currentSplitPercent))
-  );
-
-  resizer.setAttribute(
-    "aria-valuetext",
-    `Liste : ${Math.round(currentSplitPercent)} %, aperçu PDF : ${Math.round(
-      100 - currentSplitPercent
-    )} %`
-  );
-
-  if (save) {
-    saveSplitPercent(currentSplitPercent);
-  }
-
-  if (recenter) {
-    recenterPreviewAfterSplitResize();
-  }
-}
-
-
-function splitPercentFromPointer(clientX) {
-  const panel = $("panel-split");
-
-  if (!panel) {
-    return currentSplitPercent;
-  }
-
-  const rectangle = panel.getBoundingClientRect();
-
-  if (rectangle.width <= 0) {
-    return currentSplitPercent;
-  }
-
-  const relativeX = clientX - rectangle.left;
-  const percentage = (relativeX / rectangle.width) * 100;
-
-  return clamp(
-    percentage,
-    SPLIT_MIN_PERCENT,
-    SPLIT_MAX_PERCENT
+  element.addEventListener(
+    eventName,
+    handler
   );
 }
 
 
-function recenterPreviewAfterSplitResize() {
-  if (!currentSelectedRow) {
-    return;
-  }
+function scrollRowIntoView(
+  selector,
+  attributeName,
+  uid
+) {
+  const rows = document.querySelectorAll(
+    selector
+  );
 
-  const image = $("previewImg");
+  rows.forEach((row) => {
+    const isSelected =
+      row.dataset[attributeName] === uid;
 
-  if (!image || image.classList.contains("hidden")) {
-    return;
-  }
+    row.classList.toggle(
+      "selected",
+      isSelected
+    );
 
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      centerPreviewOnBox(currentSelectedRow);
-    });
+    if (isSelected) {
+      row.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "auto",
+      });
+    }
   });
 }
 
 
-function stopSplitResize(pointerId = null) {
-  if (!splitIsDragging) {
-    return;
-  }
+/* ==========================================================================
+   ÉCRANS SCINDÉS REDIMENSIONNABLES
+   ========================================================================== */
 
-  const resizer = $("splitResizer");
+const mainSplitConfig = {
+  containerId: "panel-split",
+  resizerId: "splitResizer",
+  cssVariable: "--left-pane-width",
+  storageKey: "ivao-airac-main-split",
+  defaultPercent: 59,
+  minimumPercent: 30,
+  maximumPercent: 75,
+  keyboardStep: 2,
+  currentPercent: 59,
+  dragging: false,
+  pointerId: null,
 
-  splitIsDragging = false;
-  document.body.classList.remove("split-resizing");
-
-  if (resizer) {
-    resizer.classList.remove("is-dragging");
-
-    if (
-      pointerId !== null &&
-      typeof resizer.hasPointerCapture === "function" &&
-      resizer.hasPointerCapture(pointerId)
-    ) {
-      try {
-        resizer.releasePointerCapture(pointerId);
-      } catch (error) {
-        // Le navigateur peut avoir déjà libéré le pointeur.
-      }
+  recenter: () => {
+    if (currentSelectedRow) {
+      centerMainPreview(
+        currentSelectedRow
+      );
     }
+  },
+};
+
+
+const bulletinSplitConfig = {
+  containerId: "bulletinSplit",
+  resizerId: "bulletinResizer",
+  cssVariable:
+    "--bulletin-left-pane-width",
+  storageKey:
+    "ivao-airac-bulletin-split",
+  defaultPercent: 58,
+  minimumPercent: 30,
+  maximumPercent: 75,
+  keyboardStep: 2,
+  currentPercent: 58,
+  dragging: false,
+  pointerId: null,
+
+  recenter: () => {
+    if (currentBulletinPage) {
+      centerBulletinPreview(
+        currentBulletinPage
+      );
+    }
+  },
+};
+
+
+function getSavedSplit(config) {
+  try {
+    const storedValue =
+      window.localStorage.getItem(
+        config.storageKey
+      );
+
+    const parsedValue =
+      Number.parseFloat(storedValue);
+
+    if (Number.isFinite(parsedValue)) {
+      return clamp(
+        parsedValue,
+        config.minimumPercent,
+        config.maximumPercent
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "Impossible de lire la disposition enregistrée.",
+      error
+    );
   }
 
-  activePointerId = null;
-
-  saveSplitPercent(currentSplitPercent);
-  recenterPreviewAfterSplitResize();
+  return config.defaultPercent;
 }
 
 
-function focusSplitResizer() {
-  const resizer = $("splitResizer");
+function saveSplit(config) {
+  try {
+    window.localStorage.setItem(
+      config.storageKey,
+      String(config.currentPercent)
+    );
+  } catch (error) {
+    console.warn(
+      "Impossible d’enregistrer la disposition.",
+      error
+    );
+  }
+}
+
+
+function applySplit(
+  config,
+  percent,
+  save = false,
+  recenter = false
+) {
+  const container = $(config.containerId);
+  const resizer = $(config.resizerId);
+
+  if (!container || !resizer) {
+    return;
+  }
+
+  config.currentPercent = clamp(
+    percent,
+    config.minimumPercent,
+    config.maximumPercent
+  );
+
+  container.style.setProperty(
+    config.cssVariable,
+    `${config.currentPercent}%`
+  );
+
+  resizer.setAttribute(
+    "aria-valuenow",
+    String(
+      Math.round(
+        config.currentPercent
+      )
+    )
+  );
+
+  resizer.setAttribute(
+    "aria-valuetext",
+    `Liste : ${Math.round(
+      config.currentPercent
+    )} %, aperçu : ${Math.round(
+      100 - config.currentPercent
+    )} %`
+  );
+
+  if (save) {
+    saveSplit(config);
+  }
+
+  if (recenter) {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        config.recenter();
+      });
+    });
+  }
+}
+
+
+function getPointerSplitPercent(
+  config,
+  clientX
+) {
+  const container = $(config.containerId);
+
+  if (!container) {
+    return config.currentPercent;
+  }
+
+  const rectangle =
+    container.getBoundingClientRect();
+
+  if (!rectangle.width) {
+    return config.currentPercent;
+  }
+
+  const relativePosition =
+    clientX - rectangle.left;
+
+  return clamp(
+    (
+      relativePosition /
+      rectangle.width
+    ) * 100,
+    config.minimumPercent,
+    config.maximumPercent
+  );
+}
+
+
+function focusResizer(config) {
+  const resizer = $(config.resizerId);
 
   if (!resizer) {
     return;
@@ -297,190 +301,360 @@ function focusSplitResizer() {
 }
 
 
-function setupSplitResizer() {
-  const panel = $("panel-split");
-  const resizer = $("splitResizer");
-
-  if (!panel || !resizer) {
+function stopResize(
+  config,
+  pointerId = null
+) {
+  if (!config.dragging) {
     return;
   }
 
-  const savedPercent = loadSavedSplitPercent();
+  const resizer = $(config.resizerId);
 
-  applySplitPercent(savedPercent, {
-    save: false,
-    recenter: false,
-  });
+  config.dragging = false;
+  config.pointerId = null;
 
-  /*
-   * Début du déplacement à la souris.
-   *
-   * Le focus explicite est important : sans lui, Safari ne permet pas
-   * toujours d'utiliser les flèches du clavier après un clic.
-   */
-  resizer.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) {
-      return;
-    }
+  document.body.classList.remove(
+    "split-resizing"
+  );
 
-    event.preventDefault();
-
-    focusSplitResizer();
-
-    splitIsDragging = true;
-    activePointerId = event.pointerId;
-
-    document.body.classList.add("split-resizing");
-    resizer.classList.add("is-dragging");
-
-    try {
-      resizer.setPointerCapture(event.pointerId);
-    } catch (error) {
-      // La capture améliore le glissement mais n'est pas indispensable.
-    }
-
-    applySplitPercent(
-      splitPercentFromPointer(event.clientX),
-      {
-        save: false,
-        recenter: false,
-      }
+  if (resizer) {
+    resizer.classList.remove(
+      "is-dragging"
     );
-  });
 
-  /*
-   * Ce gestionnaire garantit également le focus lors d'un simple clic.
-   */
-  resizer.addEventListener("click", () => {
-    focusSplitResizer();
-  });
-
-  resizer.addEventListener("pointermove", (event) => {
     if (
-      !splitIsDragging ||
-      event.pointerId !== activePointerId
+      pointerId !== null &&
+      typeof resizer.hasPointerCapture ===
+        "function" &&
+      resizer.hasPointerCapture(pointerId)
     ) {
-      return;
-    }
-
-    event.preventDefault();
-
-    applySplitPercent(
-      splitPercentFromPointer(event.clientX),
-      {
-        save: false,
-        recenter: false,
+      try {
+        resizer.releasePointerCapture(
+          pointerId
+        );
+      } catch (error) {
+        /* Le pointeur peut déjà avoir été libéré. */
       }
+    }
+  }
+
+  applySplit(
+    config,
+    config.currentPercent,
+    true,
+    true
+  );
+}
+
+
+function setupResizableSplit(config) {
+  const container = $(config.containerId);
+  const resizer = $(config.resizerId);
+
+  if (!container || !resizer) {
+    console.error(
+      "Écran scindé incomplet :",
+      config
     );
-  });
+    return;
+  }
 
-  resizer.addEventListener("pointerup", (event) => {
-    if (event.pointerId !== activePointerId) {
-      return;
-    }
+  applySplit(
+    config,
+    getSavedSplit(config)
+  );
 
-    event.preventDefault();
-    stopSplitResize(event.pointerId);
-
-    /*
-     * Conserve le focus après le glissement pour permettre
-     * un ajustement fin immédiat avec ← et →.
-     */
-    focusSplitResizer();
-  });
-
-  resizer.addEventListener("pointercancel", (event) => {
-    stopSplitResize(event.pointerId);
-  });
-
-  resizer.addEventListener("lostpointercapture", () => {
-    if (splitIsDragging) {
-      stopSplitResize(activePointerId);
-    }
-  });
-
-  /*
-   * Double-clic : retour à 59 %.
-   */
-  resizer.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-
-    focusSplitResizer();
-
-    applySplitPercent(
-      SPLIT_DEFAULT_PERCENT,
-      {
-        save: true,
-        recenter: true,
+  resizer.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0) {
+        return;
       }
-    );
-  });
 
-  /*
-   * Commandes clavier :
-   *
-   * ← : réduire le panneau gauche
-   * → : agrandir le panneau gauche
-   * Home : 30 %
-   * End : 75 %
-   * Entrée / Espace : 59 %
-   */
-  resizer.addEventListener("keydown", (event) => {
-    let newPercent = currentSplitPercent;
-    let handled = true;
+      event.preventDefault();
 
-    switch (event.key) {
-      case "ArrowLeft":
-        newPercent -= SPLIT_KEYBOARD_STEP;
-        break;
+      focusResizer(config);
 
-      case "ArrowRight":
-        newPercent += SPLIT_KEYBOARD_STEP;
-        break;
+      config.dragging = true;
+      config.pointerId =
+        event.pointerId;
 
-      case "Home":
-        newPercent = SPLIT_MIN_PERCENT;
-        break;
+      document.body.classList.add(
+        "split-resizing"
+      );
 
-      case "End":
-        newPercent = SPLIT_MAX_PERCENT;
-        break;
+      resizer.classList.add(
+        "is-dragging"
+      );
 
-      case "Enter":
-      case " ":
-        newPercent = SPLIT_DEFAULT_PERCENT;
-        break;
-
-      default:
-        handled = false;
-        break;
-    }
-
-    if (!handled) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    applySplitPercent(
-      newPercent,
-      {
-        save: true,
-        recenter: true,
+      try {
+        resizer.setPointerCapture(
+          event.pointerId
+        );
+      } catch (error) {
+        /* La capture n’est pas obligatoire. */
       }
-    );
-  });
 
-  window.addEventListener("resize", () => {
-    applySplitPercent(
-      currentSplitPercent,
-      {
-        save: false,
-        recenter: true,
+      applySplit(
+        config,
+        getPointerSplitPercent(
+          config,
+          event.clientX
+        )
+      );
+    }
+  );
+
+  resizer.addEventListener(
+    "pointermove",
+    (event) => {
+      if (
+        !config.dragging ||
+        event.pointerId !==
+          config.pointerId
+      ) {
+        return;
       }
+
+      event.preventDefault();
+
+      applySplit(
+        config,
+        getPointerSplitPercent(
+          config,
+          event.clientX
+        )
+      );
+    }
+  );
+
+  resizer.addEventListener(
+    "pointerup",
+    (event) => {
+      if (
+        event.pointerId !==
+        config.pointerId
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+
+      stopResize(
+        config,
+        event.pointerId
+      );
+
+      focusResizer(config);
+    }
+  );
+
+  resizer.addEventListener(
+    "pointercancel",
+    (event) => {
+      stopResize(
+        config,
+        event.pointerId
+      );
+    }
+  );
+
+  resizer.addEventListener(
+    "lostpointercapture",
+    () => {
+      if (config.dragging) {
+        stopResize(
+          config,
+          config.pointerId
+        );
+      }
+    }
+  );
+
+  resizer.addEventListener(
+    "click",
+    () => {
+      focusResizer(config);
+    }
+  );
+
+  resizer.addEventListener(
+    "dblclick",
+    (event) => {
+      event.preventDefault();
+
+      applySplit(
+        config,
+        config.defaultPercent,
+        true,
+        true
+      );
+    }
+  );
+
+  resizer.addEventListener(
+    "keydown",
+    (event) => {
+      let targetPercent =
+        config.currentPercent;
+
+      switch (event.key) {
+        case "ArrowLeft":
+          targetPercent -=
+            config.keyboardStep;
+          break;
+
+        case "ArrowRight":
+          targetPercent +=
+            config.keyboardStep;
+          break;
+
+        case "Home":
+          targetPercent =
+            config.minimumPercent;
+          break;
+
+        case "End":
+          targetPercent =
+            config.maximumPercent;
+          break;
+
+        case "Enter":
+        case " ":
+          targetPercent =
+            config.defaultPercent;
+          break;
+
+        default:
+          return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      applySplit(
+        config,
+        targetPercent,
+        true,
+        true
+      );
+    }
+  );
+}
+
+
+/* ==========================================================================
+   BADGES
+   ========================================================================== */
+
+function badgeHtml(label) {
+  const safeLabel =
+    String(label ?? "");
+
+  const classes = {
+    Important: "b-imp",
+    "À vérifier": "b-verif",
+    Routine: "b-rout",
+    Pagination: "b-pag",
+    "Supprimée (NIL)": "b-nil",
+    Nouvelle: "b-new",
+    Carte: "b-new",
+    "Tableau DATA": "b-data",
+    "Texte AD 2": "b-txt",
+    FIXs: "b-cat",
+    "VOR / NDB": "b-cat",
+    Airways: "b-cat",
+    "Zones P / R / D": "b-cat",
+    "Espaces ATS": "b-cat",
+    Autres: "b-pag",
+    Auto: "b-auto",
+    Manuel: "b-man",
+  };
+
+  let cssClass =
+    classes[safeLabel] || "b-pag";
+
+  if (
+    safeLabel.includes("Ajout")
+  ) {
+    cssClass = "b-add";
+  } else if (
+    safeLabel.includes("Suppression")
+  ) {
+    cssClass = "b-del";
+  }
+
+  return `
+    <span class="badge ${cssClass}">
+      ${esc(safeLabel)}
+    </span>
+  `;
+}
+
+
+/* ==========================================================================
+   INITIALISATION
+   ========================================================================== */
+
+async function init() {
+  setupUploadEvents();
+  setupWorkspaceEvents();
+  setupBulletinEvents();
+
+  setupResizableSplit(
+    mainSplitConfig
+  );
+
+  setupResizableSplit(
+    bulletinSplitConfig
+  );
+
+  window.addEventListener(
+    "resize",
+    () => {
+      applySplit(
+        mainSplitConfig,
+        mainSplitConfig.currentPercent,
+        false,
+        true
+      );
+
+      applySplit(
+        bulletinSplitConfig,
+        bulletinSplitConfig.currentPercent,
+        false,
+        true
+      );
+    }
+  );
+
+  try {
+    const response = await fetch(
+      "/api/status"
     );
-  });
+
+    const status =
+      await response.json();
+
+    if (status.running) {
+      showUploadView(false);
+      startPolling();
+    } else if (
+      status.has_session
+    ) {
+      await loadSession();
+      showWorkspaceView();
+    } else {
+      showUploadView(false);
+    }
+  } catch (error) {
+    console.error(error);
+
+    showError(
+      "Impossible de contacter le serveur local."
+    );
+  }
 }
 
 
@@ -492,50 +666,92 @@ function setupUploadEvents() {
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
 
-  dropZone.addEventListener("click", () => {
-    fileInput.click();
-  });
+  if (!dropZone || !fileInput) {
+    console.error(
+      "Zone d’import absente."
+    );
+    return;
+  }
 
-  dropZone.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    dropZone.classList.add("dragover");
-  });
+  dropZone.addEventListener(
+    "click",
+    () => fileInput.click()
+  );
 
-  dropZone.addEventListener("dragleave", () => {
-    dropZone.classList.remove("dragover");
-  });
+  dropZone.addEventListener(
+    "dragover",
+    (event) => {
+      event.preventDefault();
 
-  dropZone.addEventListener("drop", (event) => {
-    event.preventDefault();
-    dropZone.classList.remove("dragover");
-
-    if (event.dataTransfer.files[0]) {
-      setSelectedFile(event.dataTransfer.files[0]);
+      dropZone.classList.add(
+        "dragover"
+      );
     }
-  });
+  );
 
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files[0]) {
-      setSelectedFile(fileInput.files[0]);
+  dropZone.addEventListener(
+    "dragleave",
+    () => {
+      dropZone.classList.remove(
+        "dragover"
+      );
     }
-  });
+  );
 
-  $("startBtn").addEventListener(
+  dropZone.addEventListener(
+    "drop",
+    (event) => {
+      event.preventDefault();
+
+      dropZone.classList.remove(
+        "dragover"
+      );
+
+      if (
+        event.dataTransfer.files[0]
+      ) {
+        setSelectedFile(
+          event.dataTransfer.files[0]
+        );
+      }
+    }
+  );
+
+  fileInput.addEventListener(
+    "change",
+    () => {
+      if (fileInput.files[0]) {
+        setSelectedFile(
+          fileInput.files[0]
+        );
+      }
+    }
+  );
+
+  addListener(
+    "startBtn",
     "click",
     uploadAndAnalyze
   );
 
-  $("backToSessionBtn").addEventListener(
+  addListener(
+    "backToSessionBtn",
     "click",
     showWorkspaceView
   );
 
-  $("newPdfBtn").addEventListener(
+  addListener(
+    "newPdfBtn",
     "click",
-    () => showUploadView(Boolean(sessionData))
+    () => {
+      showUploadView(
+        Boolean(sessionData)
+      );
+    }
   );
 
-  $("retryAiBtn").addEventListener(
+  addListener(
+    "retryAiBtn",
     "click",
     retryFailedAi
   );
@@ -543,17 +759,22 @@ function setupUploadEvents() {
 
 
 function setSelectedFile(file) {
-  if (!file.name.toLowerCase().endsWith(".pdf")) {
+  if (
+    !file.name
+      .toLowerCase()
+      .endsWith(".pdf")
+  ) {
     showError(
-      "Merci de sélectionner un fichier au format .pdf."
+      "Merci de sélectionner un fichier PDF."
     );
     return;
   }
 
   hideError();
+
   selectedFile = file;
 
-  const megabytes = (
+  const sizeMb = (
     file.size /
     (1024 * 1024)
   ).toFixed(1);
@@ -561,7 +782,9 @@ function setSelectedFile(file) {
   $("dropLabel").innerHTML = `
     <strong>${esc(file.name)}</strong>
     <br />
-    <span>${megabytes} Mo — prêt à analyser</span>
+    <span>
+      ${sizeMb} Mo — prêt à analyser
+    </span>
   `;
 
   $("startBtn").disabled = false;
@@ -576,8 +799,14 @@ async function uploadAndAnalyze() {
   hideError();
 
   $("startBtn").disabled = true;
-  $("progressBox").classList.remove("hidden");
-  $("progressFill").style.width = "3%";
+
+  $("progressBox").classList.remove(
+    "hidden"
+  );
+
+  $("progressFill").style.width =
+    "3%";
+
   $("progressMsg").textContent =
     "Envoi du PDF vers le moteur local...";
 
@@ -590,32 +819,37 @@ async function uploadAndAnalyze() {
 
   formData.append(
     "use_ai",
-    $("useAiCheckbox").checked ? "true" : "false"
+    $("useAiCheckbox").checked
+      ? "true"
+      : "false"
   );
 
-  const response = await fetch(
-    "/api/analyze",
-    {
-      method: "POST",
-      body: formData,
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({}));
-
-    showError(
-      error.detail ||
-      "Erreur lors de l'envoi du PDF."
+  try {
+    const response = await fetch(
+      "/api/analyze",
+      {
+        method: "POST",
+        body: formData,
+      }
     );
 
-    $("startBtn").disabled = false;
-    return;
-  }
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
 
-  startPolling();
+      throw new Error(
+        body.detail ||
+          "Erreur pendant l’analyse."
+      );
+    }
+
+    startPolling();
+  } catch (error) {
+    showError(error.message);
+
+    $("startBtn").disabled = false;
+  }
 }
 
 
@@ -630,11 +864,15 @@ async function retryFailedAi() {
   );
 
   if (!response.ok) {
-    $("retryAiBtn").disabled = false;
+    $("retryAiBtn").disabled =
+      false;
     return;
   }
 
-  $("liveBanner").classList.remove("hidden");
+  $("liveBanner").classList.remove(
+    "hidden"
+  );
+
   startPolling(true);
 }
 
@@ -643,50 +881,74 @@ async function retryFailedAi() {
    SUIVI DU TRAITEMENT
    ========================================================================== */
 
-function startPolling(inWorkspace = false) {
+function startPolling(
+  inWorkspace = false
+) {
   clearInterval(pollTimer);
 
-  pollTimer = setInterval(async () => {
-    const status = await fetch(
-      "/api/status"
-    ).then((response) => response.json());
+  pollTimer = window.setInterval(
+    async () => {
+      try {
+        const response = await fetch(
+          "/api/status"
+        );
 
-    if (inWorkspace) {
-      $("liveBannerMsg").textContent =
-        `${status.message} (${status.progress}%)`;
-    } else {
-      $("progressBox").classList.remove("hidden");
-      $("progressFill").style.width =
-        `${status.progress}%`;
-      $("progressMsg").textContent =
-        status.message;
-    }
+        const status =
+          await response.json();
 
-    if (!status.running) {
-      clearInterval(pollTimer);
-
-      $("liveBanner").classList.add("hidden");
-      $("retryAiBtn").disabled = false;
-
-      if (status.error) {
-        if (!inWorkspace) {
-          showError(status.error);
-          $("startBtn").disabled = false;
+        if (inWorkspace) {
+          $("liveBannerMsg").textContent =
+            `${status.message} (${status.progress}%)`;
         } else {
-          alert(
-            `Erreur IA : ${status.error}`
+          $("progressBox").classList.remove(
+            "hidden"
           );
+
+          $("progressFill").style.width =
+            `${status.progress}%`;
+
+          $("progressMsg").textContent =
+            status.message;
         }
 
-        return;
-      }
+        if (!status.running) {
+          clearInterval(pollTimer);
 
-      if (status.has_session) {
-        await loadSession();
-        showWorkspaceView();
+          $("liveBanner").classList.add(
+            "hidden"
+          );
+
+          $("retryAiBtn").disabled =
+            false;
+
+          if (status.error) {
+            showError(status.error);
+
+            $("startBtn").disabled =
+              false;
+
+            return;
+          }
+
+          if (
+            status.has_session
+          ) {
+            await loadSession();
+            showWorkspaceView();
+          }
+        }
+      } catch (error) {
+        clearInterval(pollTimer);
+
+        console.error(error);
+
+        showError(
+          `Erreur de chargement : ${error.message}`
+        );
       }
-    }
-  }, 800);
+    },
+    800
+  );
 }
 
 
@@ -695,43 +957,69 @@ function startPolling(inWorkspace = false) {
    ========================================================================== */
 
 function showUploadView(canReturn) {
-  $("uploadView").classList.remove("hidden");
-  $("workspaceView").classList.add("hidden");
-  $("newPdfBtn").classList.add("hidden");
-
-  $("backToSessionBtn").classList.toggle(
-    "hidden",
-    !canReturn
+  $("uploadView").classList.remove(
+    "hidden"
   );
+
+  $("workspaceView").classList.add(
+    "hidden"
+  );
+
+  $("newPdfBtn").classList.add(
+    "hidden"
+  );
+
+  $("backToSessionBtn")
+    .classList.toggle(
+      "hidden",
+      !canReturn
+    );
 }
 
 
 function showWorkspaceView() {
-  $("uploadView").classList.add("hidden");
-  $("workspaceView").classList.remove("hidden");
-  $("newPdfBtn").classList.remove("hidden");
-  $("progressBox").classList.add("hidden");
+  $("uploadView").classList.add(
+    "hidden"
+  );
 
-  $("startBtn").disabled = !selectedFile;
+  $("workspaceView").classList.remove(
+    "hidden"
+  );
 
-  applySplitPercent(
-    currentSplitPercent,
-    {
-      save: false,
-      recenter: false,
-    }
+  $("newPdfBtn").classList.remove(
+    "hidden"
+  );
+
+  $("progressBox").classList.add(
+    "hidden"
+  );
+
+  applySplit(
+    mainSplitConfig,
+    mainSplitConfig.currentPercent
+  );
+
+  applySplit(
+    bulletinSplitConfig,
+    bulletinSplitConfig.currentPercent
   );
 }
 
 
 function showError(message) {
-  $("errorBanner").textContent = message;
-  $("errorBanner").classList.remove("hidden");
+  $("errorBanner").textContent =
+    message;
+
+  $("errorBanner").classList.remove(
+    "hidden"
+  );
 }
 
 
 function hideError() {
-  $("errorBanner").classList.add("hidden");
+  $("errorBanner").classList.add(
+    "hidden"
+  );
 }
 
 
@@ -740,29 +1028,64 @@ function hideError() {
    ========================================================================== */
 
 async function loadSession() {
-  sessionData = await fetch(
+  const response = await fetch(
     "/api/session"
-  ).then((response) => response.json());
+  );
 
-  refreshHeaderAndCounters();
+  if (!response.ok) {
+    const body = await response.text();
+
+    throw new Error(
+      `Session inaccessible : ${body}`
+    );
+  }
+
+  sessionData =
+    await response.json();
+
+  sessionData.items =
+    sessionData.items || [];
+
+  sessionData.bulletin_events =
+    sessionData.bulletin_events ||
+    [];
+
+  sessionData.bulletin_pages =
+    sessionData.bulletin_pages ||
+    [];
+
+  refreshCounters();
   renderOverview();
+  renderBulletinInventory();
   switchTab(activeTab);
 }
 
 
-function refreshHeaderAndCounters() {
-  const { meta, kpis } = sessionData;
+/* ==========================================================================
+   COMPTEURS ET VUE D’ENSEMBLE
+   ========================================================================== */
+
+function refreshCounters() {
+  const metadata =
+    sessionData.meta || {};
+
+  const kpis =
+    sessionData.kpis || {};
 
   $("cycleBadge").textContent =
-    `AIRAC ${meta.full_cycle} • ${meta.eff_date || ""}`;
+    `AIRAC ${
+      metadata.full_cycle || "—"
+    } • ${metadata.eff_date || ""}`;
 
-  $("cycleBadge").classList.remove("hidden");
+  $("cycleBadge").classList.remove(
+    "hidden"
+  );
 
   $("tabEnrouteCount").textContent =
-    kpis.enroute_total;
+    kpis.enroute_total || 0;
 
   $("tabAirportsCount").textContent =
-    kpis.airports_total;
+    kpis.airports_total || 0;
 
   $("tabMilitaryCount").textContent =
     kpis.military_total || 0;
@@ -771,11 +1094,18 @@ function refreshHeaderAndCounters() {
     kpis.checked_total || 0;
 
   $("tabExcludedCount").textContent =
-    kpis.excluded_total;
+    kpis.excluded_total || 0;
 
-  const failed = kpis.ai_failed || 0;
+  $("bulletinOverviewCount")
+    .textContent =
+      sessionData.bulletin_pages
+        .length;
 
-  $("failedCount").textContent = failed;
+  const failed =
+    kpis.ai_failed || 0;
+
+  $("failedCount").textContent =
+    failed;
 
   $("retryAiBtn").classList.toggle(
     "hidden",
@@ -784,170 +1114,559 @@ function refreshHeaderAndCounters() {
 }
 
 
-/* ==========================================================================
-   VUE D'ENSEMBLE
-   ========================================================================== */
-
 function renderOverview() {
-  const {
-    kpis,
-    meta,
-    ad_summary,
-    enroute_summary,
-  } = sessionData;
+  const metadata =
+    sessionData.meta || {};
+
+  const kpis =
+    sessionData.kpis || {};
+
+  const airportSummary =
+    sessionData.ad_summary || [];
+
+  const enrouteSummary =
+    sessionData.enroute_summary ||
+    [];
 
   const totalActive =
     (kpis.enroute_total || 0) +
     (kpis.airports_total || 0) +
     (kpis.military_total || 0);
 
-  const values = [
+  const indicators = [
     [
       "Cycle AIRAC",
-      meta.full_cycle,
-      `Entrée en vigueur : ${meta.eff_date || "Voir p.1"}`,
+      metadata.full_cycle || "—",
+      `Entrée en vigueur : ${
+        metadata.eff_date || "—"
+      }`,
     ],
     [
       "Volume PDF",
-      `${kpis.total_pages} p.`,
-      `Bulletin : p. 1 à ${meta.bulletin_end_page}`,
+      `${kpis.total_pages || 0} p.`,
+      `${
+        kpis.bulletin_pages_total ||
+        sessionData.bulletin_pages.length
+      } page(s) de bulletin`,
     ],
     [
-      "En-Route (FRAO)",
-      kpis.enroute_total,
-      `dont ${kpis.enroute_important} important(s)`,
+      "En-Route",
+      kpis.enroute_total || 0,
+      `${
+        kpis.enroute_important || 0
+      } important(s)`,
     ],
     [
-      "Aéroports Civils",
-      kpis.airports_total,
-      `${kpis.airports_count} terrain(s) • ${kpis.airports_important} important(s)`,
+      "Aéroports civils",
+      kpis.airports_total || 0,
+      `${
+        kpis.airports_count || 0
+      } terrain(s)`,
+    ],
+    [
+      "Militaire",
+      kpis.military_total || 0,
+      `${
+        kpis.military_airports_count ||
+        0
+      } base(s)`,
     ],
     [
       "Relevées ✓",
       kpis.checked_total || 0,
-      `sur ${totalActive} modification(s) active(s)`,
-    ],
-    [
-      "Militaire (SO)",
-      kpis.military_total || 0,
-      `${kpis.military_airports_count || 0} base(s) • onglet 4`,
+      `sur ${totalActive} active(s)`,
     ],
   ];
 
-  $("kpiGrid").innerHTML = values
-    .map(
-      ([label, value, subtitle]) => `
-        <div class="kpi-card">
-          <div class="kpi-label">${esc(label)}</div>
-          <div class="kpi-val">${esc(value)}</div>
-          <div class="kpi-sub">${esc(subtitle)}</div>
-        </div>
-      `
-    )
-    .join("");
+  $("kpiGrid").innerHTML =
+    indicators
+      .map(
+        ([
+          label,
+          value,
+          subtitle,
+        ]) => `
+          <div class="kpi-card">
+            <div class="kpi-label">
+              ${esc(label)}
+            </div>
+
+            <div class="kpi-val">
+              ${esc(value)}
+            </div>
+
+            <div class="kpi-sub">
+              ${esc(subtitle)}
+            </div>
+          </div>
+        `
+      )
+      .join("");
 
   $("adSummaryBody").innerHTML =
-    ad_summary.length
-      ? ad_summary
+    airportSummary.length
+      ? airportSummary
           .map(
             (airport) => `
               <tr>
                 <td>
                   <span
                     class="ad-link"
-                    data-oaci="${esc(airport.oaci)}"
+                    data-oaci="${esc(
+                      airport.oaci
+                    )}"
                   >
                     ${esc(airport.oaci)}
                   </span>
                 </td>
-                <td>${esc(airport.name)}</td>
+
+                <td>
+                  ${esc(airport.name)}
+                </td>
+
                 <td>${airport.new}</td>
                 <td>${airport.mod}</td>
                 <td>${airport.del}</td>
                 <td>${airport.data}</td>
                 <td>${airport.txt}</td>
-                <td>${esc(airport.diag)}</td>
+
+                <td>
+                  ${esc(airport.diag)}
+                </td>
               </tr>
             `
           )
           .join("")
       : `
           <tr>
-            <td colspan="8" style="color:#64748b">
-              Aucun changement d'aérodrome civil actif.
+            <td
+              colspan="8"
+              class="empty-table-message"
+            >
+              Aucun changement civil.
             </td>
           </tr>
         `;
 
-  $("adSummaryBody")
-    .querySelectorAll(".ad-link")
-    .forEach((element) => {
-      element.addEventListener("click", () => {
-        switchTab("airports");
-
-        $("groupFilter").value =
-          element.dataset.oaci;
-
-        renderSplitTable();
-      });
-    });
-
   $("enrouteSummaryBody").innerHTML =
-    enroute_summary.length
-      ? enroute_summary
+    enrouteSummary.length
+      ? enrouteSummary
           .map(
             (category) => `
               <tr>
                 <td>
                   <span
                     class="ad-link"
-                    data-cat="${esc(category.category)}"
+                    data-category="${esc(
+                      category.category
+                    )}"
                   >
-                    ${esc(category.category)}
+                    ${esc(
+                      category.category
+                    )}
                   </span>
                 </td>
+
                 <td>
-                  <strong>${category.total}</strong>
+                  ${category.total}
                 </td>
-                <td>${category.important}</td>
+
+                <td>
+                  ${category.important}
+                </td>
               </tr>
             `
           )
           .join("")
       : `
           <tr>
-            <td colspan="3" style="color:#64748b">
-              Aucun changement En-Route actif.
+            <td
+              colspan="3"
+              class="empty-table-message"
+            >
+              Aucun changement En-Route.
             </td>
           </tr>
         `;
 
-  $("enrouteSummaryBody")
-    .querySelectorAll(".ad-link")
+  document
+    .querySelectorAll(
+      "[data-oaci]"
+    )
     .forEach((element) => {
-      element.addEventListener("click", () => {
-        switchTab("enroute");
+      element.addEventListener(
+        "click",
+        () => {
+          switchTab("airports");
 
-        $("groupFilter").value =
-          element.dataset.cat;
+          $("groupFilter").value =
+            element.dataset.oaci;
 
-        renderSplitTable();
-      });
+          renderMainTable();
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-category]"
+    )
+    .forEach((element) => {
+      element.addEventListener(
+        "click",
+        () => {
+          switchTab("enroute");
+
+          $("groupFilter").value =
+            element.dataset.category;
+
+          renderMainTable();
+        }
+      );
     });
 }
 
 
 /* ==========================================================================
-   ÉVÉNEMENTS DE L'ESPACE DE TRAVAIL
+   PAGES DU BULLETIN
+   ========================================================================== */
+
+function setupBulletinEvents() {
+  addListener(
+    "bulletinSearchInput",
+    "input",
+    renderBulletinInventory
+  );
+
+  addListener(
+    "bulletinZoomInBtn",
+    "click",
+    () => {
+      applyBulletinZoom(
+        Math.min(
+          240,
+          bulletinZoomPct + 20
+        ),
+        false
+      );
+    }
+  );
+
+  addListener(
+    "bulletinZoomOutBtn",
+    "click",
+    () => {
+      applyBulletinZoom(
+        Math.max(
+          50,
+          bulletinZoomPct - 20
+        ),
+        false
+      );
+    }
+  );
+
+  addListener(
+    "bulletinZoomFitBtn",
+    "click",
+    () => {
+      applyBulletinZoom(
+        100,
+        true
+      );
+    }
+  );
+}
+
+
+function renderBulletinInventory() {
+  if (!sessionData) {
+    return;
+  }
+
+  const query =
+    $("bulletinSearchInput")
+      .value
+      .trim()
+      .toLowerCase();
+
+  bulletinVisibleRows =
+    sessionData.bulletin_pages.filter(
+      (page) => {
+        if (!query) {
+          return true;
+        }
+
+        return (
+          page.search_text || ""
+        ).includes(query);
+      }
+    );
+
+  $("bulletinVisibleCount")
+    .textContent =
+      `${bulletinVisibleRows.length} page(s)`;
+
+  if (!bulletinVisibleRows.length) {
+    $("bulletinTableBody")
+      .innerHTML = `
+        <tr>
+          <td
+            colspan="6"
+            class="empty-table-message"
+          >
+            Aucune page du bulletin ne
+            correspond à la recherche.
+          </td>
+        </tr>
+      `;
+
+    return;
+  }
+
+  $("bulletinTableBody")
+    .innerHTML =
+      bulletinVisibleRows
+        .map(
+          (page) => `
+            <tr
+              data-bulletin-uid="${
+                page.uid
+              }"
+              class="${
+                page.uid ===
+                selectedBulletinUid
+                  ? "selected"
+                  : ""
+              }"
+            >
+              <td class="page-cell">
+                <strong>
+                  ${esc(page.page_label)}
+                </strong>
+              </td>
+
+              <td>
+                ${page.total_entries}
+              </td>
+
+              <td>
+                ${page.replacements}
+              </td>
+
+              <td>
+                ${page.new_pages}
+              </td>
+
+              <td>
+                ${page.deletions}
+              </td>
+
+              <td>
+                ${esc(page.content_label)}
+              </td>
+            </tr>
+          `
+        )
+        .join("");
+
+  $("bulletinTableBody")
+    .querySelectorAll(
+      "tr[data-bulletin-uid]"
+    )
+    .forEach((tableRow) => {
+      tableRow.addEventListener(
+        "click",
+        () => {
+          const page =
+            bulletinVisibleRows.find(
+              (candidate) =>
+                candidate.uid ===
+                tableRow.dataset
+                  .bulletinUid
+            );
+
+          if (page) {
+            selectBulletinPage(
+              page
+            );
+          }
+        }
+      );
+    });
+}
+
+
+function selectBulletinPage(page) {
+  selectedBulletinUid =
+    page.uid;
+
+  currentBulletinPage =
+    page;
+
+  scrollRowIntoView(
+    "#bulletinTableBody tr[data-bulletin-uid]",
+    "bulletinUid",
+    page.uid
+  );
+
+  $("bulletinPreviewTitle")
+    .textContent =
+      `${page.page_label} — ${
+        page.total_entries
+      } ligne(s)`;
+
+  $("bulletinPreviewDetail")
+    .classList.remove("hidden");
+
+  $("bulletinPreviewDetail")
+    .innerHTML = `
+      <div>
+        <strong>Contenu :</strong>
+        ${esc(page.content_label)}
+      </div>
+
+      <div>
+        <strong>Remplacements :</strong>
+        ${page.replacements}
+
+        &nbsp; | &nbsp;
+
+        <strong>Nouvelles :</strong>
+        ${page.new_pages}
+
+        &nbsp; | &nbsp;
+
+        <strong>Suppressions :</strong>
+        ${page.deletions}
+      </div>
+    `;
+
+  /*
+   * L’aperçu du bulletin est volontairement chargé sans paramètre box.
+   * La page est donc affichée sans cadre ni fond mauve.
+   *
+   * page.bbox est conservée uniquement pour le centrage automatique.
+   */
+  const image =
+    $("bulletinPreviewImg");
+
+  image.onload = () => {
+    centerBulletinPreview(
+      page
+    );
+  };
+
+  image.src =
+    `/api/page/${
+      sessionData.session_id
+    }/${
+      page.pdf_page_num
+    }`;
+
+  image.style.width =
+    `${bulletinZoomPct}%`;
+
+  image.classList.remove(
+    "hidden"
+  );
+
+  $("bulletinPreviewPlaceholder")
+    .classList.add("hidden");
+}
+
+
+function centerBulletinPreview(page) {
+  const canvas =
+    $("bulletinPreviewCanvas");
+
+  const image =
+    $("bulletinPreviewImg");
+
+  if (
+    !page?.bbox ||
+    !image.offsetHeight
+  ) {
+    canvas.scrollTo({
+      top: 0,
+      behavior: "auto",
+    });
+
+    return;
+  }
+
+  const pageHeight =
+    page.page_h || 842;
+
+  const middleY =
+    (
+      page.bbox[1] +
+      page.bbox[3]
+    ) / 2;
+
+  const ratio =
+    clamp(
+      middleY / pageHeight,
+      0,
+      1
+    );
+
+  const target = Math.max(
+    0,
+    image.offsetHeight * ratio -
+      canvas.clientHeight / 2 +
+      16
+  );
+
+  canvas.scrollTo({
+    top: target,
+    behavior: "auto",
+  });
+}
+
+
+function applyBulletinZoom(
+  percentage,
+  recenter
+) {
+  bulletinZoomPct =
+    percentage;
+
+  $("bulletinPreviewImg")
+    .style.width =
+      `${percentage}%`;
+
+  if (
+    recenter &&
+    currentBulletinPage
+  ) {
+    window.requestAnimationFrame(
+      () => {
+        centerBulletinPreview(
+          currentBulletinPage
+        );
+      }
+    );
+  }
+}
+
+
+/* ==========================================================================
+   ONGLETS MÉTIER
    ========================================================================== */
 
 function setupWorkspaceEvents() {
   document
     .querySelectorAll(".tab")
     .forEach((button) => {
-      button.addEventListener("click", () => {
-        switchTab(button.dataset.tab);
-      });
+      button.addEventListener(
+        "click",
+        () => {
+          switchTab(
+            button.dataset.tab
+          );
+        }
+      );
     });
 
   [
@@ -957,108 +1676,64 @@ function setupWorkspaceEvents() {
     "impFilter",
     "hideCheckedCheck",
   ].forEach((id) => {
-    $(id).addEventListener(
+    addListener(
+      id,
       "input",
-      renderSplitTable
+      renderMainTable
     );
 
-    $(id).addEventListener(
+    addListener(
+      id,
       "change",
-      renderSplitTable
+      renderMainTable
     );
   });
 
-  $("zoomInBtn").addEventListener(
+  addListener(
+    "zoomInBtn",
     "click",
-    () =>
+    () => {
       applyZoom(
-        Math.min(240, zoomPct + 20),
+        Math.min(
+          240,
+          zoomPct + 20
+        ),
         false
-      )
-  );
-
-  $("zoomOutBtn").addEventListener(
-    "click",
-    () =>
-      applyZoom(
-        Math.max(50, zoomPct - 20),
-        false
-      )
-  );
-
-  $("zoomFitBtn").addEventListener(
-    "click",
-    () => applyZoom(100, true)
-  );
-
-  document.addEventListener("keydown", (event) => {
-    /*
-     * Si la poignée est active, son propre gestionnaire
-     * doit recevoir les flèches du clavier.
-     */
-    if (
-      event.target === $("splitResizer") ||
-      document.activeElement === $("splitResizer")
-    ) {
-      return;
-    }
-
-    const activeTag =
-      document.activeElement?.tagName || "";
-
-    if (
-      activeTab === "overview" ||
-      ["INPUT", "SELECT", "TEXTAREA"].includes(activeTag)
-    ) {
-      return;
-    }
-
-    if (
-      event.key !== "ArrowDown" &&
-      event.key !== "ArrowUp"
-    ) {
-      return;
-    }
-
-    if (!visibleRows.length) {
-      return;
-    }
-
-    event.preventDefault();
-
-    const currentIndex =
-      visibleRows.findIndex(
-        (row) => row.uid === selectedUid
       );
-
-    let nextIndex;
-
-    if (event.key === "ArrowDown") {
-      nextIndex =
-        currentIndex < 0
-          ? 0
-          : Math.min(
-              visibleRows.length - 1,
-              currentIndex + 1
-            );
-    } else {
-      nextIndex =
-        currentIndex < 0
-          ? 0
-          : Math.max(
-              0,
-              currentIndex - 1
-            );
     }
+  );
 
-    selectRow(visibleRows[nextIndex]);
-  });
+  addListener(
+    "zoomOutBtn",
+    "click",
+    () => {
+      applyZoom(
+        Math.max(
+          50,
+          zoomPct - 20
+        ),
+        false
+      );
+    }
+  );
+
+  addListener(
+    "zoomFitBtn",
+    "click",
+    () => {
+      applyZoom(
+        100,
+        true
+      );
+    }
+  );
+
+  document.addEventListener(
+    "keydown",
+    handleKeyboardNavigation
+  );
 }
 
-
-/* ==========================================================================
-   GESTION DES ONGLETS
-   ========================================================================== */
 
 function switchTab(tab) {
   activeTab = tab;
@@ -1072,64 +1747,96 @@ function switchTab(tab) {
       );
     });
 
-  $("panel-overview").classList.toggle(
-    "hidden",
-    tab !== "overview"
-  );
+  $("panel-overview")
+    .classList.toggle(
+      "hidden",
+      tab !== "overview"
+    );
 
-  $("panel-split").classList.toggle(
-    "hidden",
-    tab === "overview"
-  );
+  $("panel-split")
+    .classList.toggle(
+      "hidden",
+      tab === "overview"
+    );
 
-  if (tab === "overview" || !sessionData) {
+  if (
+    tab === "overview" ||
+    !sessionData
+  ) {
+    applySplit(
+      bulletinSplitConfig,
+      bulletinSplitConfig
+        .currentPercent
+    );
+
     return;
   }
 
   $("searchInput").value = "";
-  $("impFilter").value = "";
   $("subFilter").value = "";
-  $("hideCheckedCheck").checked = false;
+  $("impFilter").value = "";
 
-  const isWorkTab =
-    tab === "enroute" ||
-    tab === "airports" ||
-    tab === "military";
+  $("hideCheckedCheck")
+    .checked = false;
 
-  $("hideCheckedLabel").classList.toggle(
-    "hidden",
-    !isWorkTab
-  );
+  const workTab = [
+    "enroute",
+    "airports",
+    "military",
+  ].includes(tab);
+
+  $("hideCheckedLabel")
+    .classList.toggle(
+      "hidden",
+      !workTab
+    );
 
   if (tab === "enroute") {
     const categories = [
       ...new Set(
         sessionData.items
           .filter(
-            (row) =>
-              !row.excluded &&
-              row.scope === "enroute"
+            (item) =>
+              !item.excluded &&
+              item.scope ===
+                "enroute"
           )
-          .map((row) => row.category)
+          .map(
+            (item) =>
+              item.category
+          )
       ),
     ];
 
     $("groupFilter").innerHTML =
-      `<option value="">Toutes catégories En-Route</option>` +
+      `
+        <option value="">
+          Toutes catégories
+        </option>
+      ` +
       categories
         .map(
-          (value) =>
-            `<option value="${esc(value)}">${esc(value)}</option>`
+          (category) => `
+            <option value="${
+              esc(category)
+            }">
+              ${esc(category)}
+            </option>
+          `
         )
         .join("");
 
-    $("subFilter").classList.add("hidden");
-    $("impFilter").classList.remove("hidden");
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
   } else if (
     tab === "airports" ||
     tab === "military"
   ) {
-    const targetScope =
+    const scope =
       tab === "military"
         ? "military"
         : "airport";
@@ -1138,79 +1845,123 @@ function switchTab(tab) {
       ...new Set(
         sessionData.items
           .filter(
-            (row) =>
-              !row.excluded &&
-              row.scope === targetScope
+            (item) =>
+              !item.excluded &&
+              item.scope === scope
           )
-          .map((row) => row.oaci)
+          .map(
+            (item) => item.oaci
+          )
           .filter(Boolean)
       ),
     ].sort();
 
-    const labelAll =
-      tab === "military"
-        ? "Toutes bases militaires"
-        : "Tous les aérodromes civils";
-
     $("groupFilter").innerHTML =
-      `<option value="">${labelAll}</option>` +
+      `
+        <option value="">
+          Tous les aérodromes
+        </option>
+      ` +
       oacis
         .map(
-          (value) =>
-            `<option value="${esc(value)}">${esc(value)}</option>`
+          (oaci) => `
+            <option value="${
+              esc(oaci)
+            }">
+              ${esc(oaci)}
+            </option>
+          `
         )
         .join("");
 
     $("subFilter").innerHTML = `
       <option value="">
-        Tous types (Cartes + DATA + Texte)
+        Tous les types
       </option>
-      <option value="Carte">Cartes</option>
-      <option value="Tableau DATA">Tableaux DATA</option>
-      <option value="Texte AD 2">Textes AD 2</option>
+
+      <option value="Carte">
+        Cartes
+      </option>
+
+      <option value="Tableau DATA">
+        Tableaux DATA
+      </option>
+
+      <option value="Texte AD 2">
+        Textes AD 2
+      </option>
     `;
 
-    $("subFilter").classList.remove("hidden");
-    $("impFilter").classList.remove("hidden");
-  } else if (tab === "checked") {
+    $("subFilter")
+      .classList.remove("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
+  } else if (
+    tab === "checked"
+  ) {
     $("groupFilter").innerHTML = `
-      <option value="">Toutes sections relevées</option>
-      <option value="enroute">En-Route (FRAO)</option>
-      <option value="airport">Aéroports Civils</option>
-      <option value="military">Militaire (SO)</option>
+      <option value="">
+        Toutes les sections
+      </option>
+
+      <option value="enroute">
+        En-Route
+      </option>
+
+      <option value="airport">
+        Aéroports civils
+      </option>
+
+      <option value="military">
+        Militaire
+      </option>
     `;
 
-    $("subFilter").classList.add("hidden");
-    $("impFilter").classList.remove("hidden");
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
   } else {
     $("groupFilter").innerHTML = `
-      <option value="">Tous les écartés</option>
-      <option value="manual">Supprimés manuellement</option>
-      <option value="auto">Écartés automatiquement</option>
+      <option value="">
+        Tous les écartés
+      </option>
+
+      <option value="auto">
+        Automatiques
+      </option>
+
+      <option value="manual">
+        Manuels
+      </option>
     `;
 
-    $("subFilter").classList.add("hidden");
-    $("impFilter").classList.add("hidden");
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.add("hidden");
   }
 
   selectedUid = null;
   currentSelectedRow = null;
 
   resetPreview();
-  renderSplitTable();
+  renderMainTable();
 
-  applySplitPercent(
-    currentSplitPercent,
-    {
-      save: false,
-      recenter: false,
-    }
+  applySplit(
+    mainSplitConfig,
+    mainSplitConfig.currentPercent
   );
 }
 
 
 /* ==========================================================================
-   CLASSES ET BOUTONS DES LIGNES
+   TABLEAU PRINCIPAL
    ========================================================================== */
 
 function rowClasses(row) {
@@ -1223,7 +1974,9 @@ function rowClasses(row) {
     classes.push("checked");
   }
 
-  if (row.uid === selectedUid) {
+  if (
+    row.uid === selectedUid
+  ) {
     classes.push("selected");
   }
 
@@ -1231,29 +1984,29 @@ function rowClasses(row) {
 }
 
 
-function actionButtonsHtml(row) {
-  const checkClass = row.checked
-    ? "btn-check is-checked"
-    : "btn-check";
-
-  const checkTitle = row.checked
-    ? "Retirer des relevées"
-    : "Marquer comme relevée (vert)";
-
+function actionButtons(row) {
   return `
     <div class="row-actions">
       <button
-        class="${checkClass}"
+        class="btn-check ${
+          row.checked
+            ? "is-checked"
+            : ""
+        }"
         data-check="${row.uid}"
-        title="${checkTitle}"
+        title="${
+          row.checked
+            ? "Retirer des relevées"
+            : "Marquer comme relevée"
+        }"
       >
         ✓
       </button>
 
       <button
         class="btn-del"
-        data-del="${row.uid}"
-        title="Écarter / supprimer ce changement"
+        data-delete="${row.uid}"
+        title="Écarter ce changement"
       >
         ✕
       </button>
@@ -1262,93 +2015,181 @@ function actionButtonsHtml(row) {
 }
 
 
-/* ==========================================================================
-   RENDU DU TABLEAU PRINCIPAL
-   ========================================================================== */
+function matchesMainFilters(
+  row,
+  query,
+  group,
+  subtype,
+  importance,
+  hideChecked
+) {
+  if (
+    hideChecked &&
+    row.checked
+  ) {
+    return false;
+  }
 
-function renderSplitTable() {
+  if (
+    importance &&
+    row.importance !== importance
+  ) {
+    return false;
+  }
+
+  if (
+    subtype &&
+    row.category !== subtype
+  ) {
+    return false;
+  }
+
+  if (group) {
+    if (
+      activeTab === "enroute" &&
+      row.category !== group
+    ) {
+      return false;
+    }
+
+    if (
+      [
+        "airports",
+        "military",
+      ].includes(activeTab) &&
+      row.oaci !== group
+    ) {
+      return false;
+    }
+
+    if (
+      activeTab === "checked" &&
+      row.scope !== group
+    ) {
+      return false;
+    }
+
+    if (
+      activeTab === "excluded" &&
+      row.exclude_source !== group
+    ) {
+      return false;
+    }
+  }
+
+  if (!query) {
+    return true;
+  }
+
+  return `
+    ${row.oaci}
+    ${row.ad_name}
+    ${row.category}
+    ${row.ref_aip}
+    ${row.action}
+    ${row.importance}
+    ${row.summary}
+    ${row.extrait_brut}
+    ${row.exclude_reason}
+  `
+    .toLowerCase()
+    .includes(query);
+}
+
+
+function renderMainTable() {
+  if (
+    !sessionData ||
+    activeTab === "overview"
+  ) {
+    return;
+  }
+
   const query =
-    $("searchInput").value
+    $("searchInput")
+      .value
       .trim()
       .toLowerCase();
 
   const group =
     $("groupFilter").value;
 
-  const subGroup =
+  const subtype =
     $("subFilter").value;
 
   const importance =
     $("impFilter").value;
 
   const hideChecked =
-    $("hideCheckedCheck").checked;
-
-  const matchQuery = (row) => {
-    if (!query) {
-      return true;
-    }
-
-    const haystack = `
-      ${row.oaci}
-      ${row.ad_name}
-      ${row.category}
-      ${row.chapitre}
-      ${row.ref_aip}
-      ${row.action}
-      ${row.nature}
-      ${row.summary}
-      ${row.extrait_brut}
-      ${row.exclude_reason}
-    `.toLowerCase();
-
-    return haystack.includes(query);
-  };
+    $("hideCheckedCheck")
+      .checked;
 
   if (activeTab === "enroute") {
     renderEnrouteTable(
+      query,
       group,
       importance,
-      hideChecked,
-      matchQuery
+      hideChecked
     );
+
   } else if (
-    activeTab === "airports" ||
-    activeTab === "military"
+    [
+      "airports",
+      "military",
+    ].includes(activeTab)
   ) {
     renderAirportTable(
+      query,
       group,
-      subGroup,
+      subtype,
       importance,
-      hideChecked,
-      matchQuery
+      hideChecked
     );
-  } else if (activeTab === "checked") {
+
+  } else if (
+    activeTab === "checked"
+  ) {
     renderCheckedTable(
+      query,
       group,
-      importance,
-      matchQuery
+      importance
     );
+
   } else {
     renderExcludedTable(
-      group,
-      matchQuery
+      query,
+      group
     );
   }
 
   $("visibleCount").textContent =
     `${visibleRows.length} élément(s)`;
 
-  attachTableEvents();
+  attachMainTableEvents();
 }
 
 
 function renderEnrouteTable(
+  query,
   group,
   importance,
-  hideChecked,
-  matchQuery
+  hideChecked
 ) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.scope === "enroute" &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          importance,
+          hideChecked
+        )
+    );
+
   $("splitTableHead").innerHTML = `
     <tr>
       <th>Catégorie</th>
@@ -1356,97 +2197,87 @@ function renderEnrouteTable(
       <th>Page</th>
       <th>Action</th>
       <th>Importance</th>
-      <th>Synthèse du changement</th>
-      <th style="width:66px"></th>
+      <th>Synthèse</th>
+      <th></th>
     </tr>
   `;
 
-  visibleRows =
-    sessionData.items.filter((row) => {
-      if (
-        row.excluded ||
-        row.scope !== "enroute"
-      ) {
-        return false;
-      }
-
-      if (
-        hideChecked &&
-        row.checked
-      ) {
-        return false;
-      }
-
-      if (
-        group &&
-        row.category !== group
-      ) {
-        return false;
-      }
-
-      if (
-        importance &&
-        row.importance !== importance
-      ) {
-        return false;
-      }
-
-      return matchQuery(row);
-    });
-
   $("splitTableBody").innerHTML =
     visibleRows
-      .map((row) => {
-        const errorTag =
-          row.ai_status === "failed"
-            ? `<span class="badge b-err">IA à relancer</span> `
-            : "";
-
-        return `
+      .map(
+        (row) => `
           <tr
             data-uid="${row.uid}"
             class="${rowClasses(row)}"
           >
-            <td>${badgeHtml(row.category)}</td>
-
-            <td style="white-space:nowrap">
-              <strong>${esc(row.ref_aip)}</strong>
+            <td>
+              ${badgeHtml(row.category)}
             </td>
 
-            <td style="white-space:nowrap">
+            <td>
+              <strong>
+                ${esc(row.ref_aip)}
+              </strong>
+            </td>
+
+            <td>
               ${esc(row.page_label)}
             </td>
 
-            <td>${badgeHtml(row.action)}</td>
-            <td>${badgeHtml(row.importance)}</td>
+            <td>
+              ${badgeHtml(row.action)}
+            </td>
 
             <td>
-              ${errorTag}
-              ${esc(
-                row.summary ||
-                row.extrait_brut.slice(0, 150)
+              ${badgeHtml(
+                row.importance
               )}
             </td>
 
-            <td>${actionButtonsHtml(row)}</td>
+            <td>
+              ${esc(
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
+              )}
+            </td>
+
+            <td>
+              ${actionButtons(row)}
+            </td>
           </tr>
-        `;
-      })
+        `
+      )
       .join("");
 }
 
 
 function renderAirportTable(
+  query,
   group,
-  subGroup,
+  subtype,
   importance,
-  hideChecked,
-  matchQuery
+  hideChecked
 ) {
-  const targetScope =
+  const scope =
     activeTab === "military"
       ? "military"
       : "airport";
+
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.scope === scope &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          subtype,
+          importance,
+          hideChecked
+        )
+    );
 
   $("splitTableHead").innerHTML = `
     <tr>
@@ -1456,204 +2287,170 @@ function renderAirportTable(
       <th>Page</th>
       <th>Action</th>
       <th>Importance</th>
-      <th>Détail / Synthèse</th>
-      <th style="width:66px"></th>
+      <th>Détail</th>
+      <th></th>
     </tr>
   `;
 
-  visibleRows =
-    sessionData.items.filter((row) => {
-      if (
-        row.excluded ||
-        row.scope !== targetScope
-      ) {
-        return false;
-      }
-
-      if (
-        hideChecked &&
-        row.checked
-      ) {
-        return false;
-      }
-
-      if (
-        group &&
-        row.oaci !== group
-      ) {
-        return false;
-      }
-
-      if (
-        subGroup &&
-        row.category !== subGroup
-      ) {
-        return false;
-      }
-
-      if (
-        importance &&
-        row.importance !== importance
-      ) {
-        return false;
-      }
-
-      return matchQuery(row);
-    });
-
   $("splitTableBody").innerHTML =
     visibleRows
-      .map((row) => {
-        const errorTag =
-          row.ai_status === "failed"
-            ? `<span class="badge b-err">IA à relancer</span> `
-            : "";
-
-        return `
+      .map(
+        (row) => `
           <tr
             data-uid="${row.uid}"
             class="${rowClasses(row)}"
           >
             <td>
-              <strong>${esc(row.oaci)}</strong>
+              <strong>
+                ${esc(row.oaci)}
+              </strong>
+
               <br />
-              <small style="color:#64748b">
+
+              <small>
                 ${esc(row.ad_name)}
               </small>
             </td>
 
-            <td>${badgeHtml(row.category)}</td>
-
             <td>
-              <strong>${esc(row.ref_aip)}</strong>
+              ${badgeHtml(row.category)}
             </td>
 
-            <td style="white-space:nowrap">
+            <td>
+              <strong>
+                ${esc(row.ref_aip)}
+              </strong>
+            </td>
+
+            <td>
               ${esc(row.page_label)}
             </td>
 
-            <td>${badgeHtml(row.action)}</td>
-            <td>${badgeHtml(row.importance)}</td>
+            <td>
+              ${badgeHtml(row.action)}
+            </td>
 
             <td>
-              ${errorTag}
-              ${esc(
-                row.summary ||
-                row.extrait_brut.slice(0, 150)
+              ${badgeHtml(
+                row.importance
               )}
             </td>
 
-            <td>${actionButtonsHtml(row)}</td>
+            <td>
+              ${esc(
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
+              )}
+            </td>
+
+            <td>
+              ${actionButtons(row)}
+            </td>
           </tr>
-        `;
-      })
+        `
+      )
       .join("");
 }
 
 
 function renderCheckedTable(
+  query,
   group,
-  importance,
-  matchQuery
+  importance
 ) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.checked &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          importance,
+          false
+        )
+    );
+
   $("splitTableHead").innerHTML = `
     <tr>
       <th>Section</th>
-      <th>Référence / Carte</th>
+      <th>Référence</th>
       <th>Page</th>
       <th>Action</th>
       <th>Importance</th>
-      <th>Détail / Synthèse</th>
-      <th style="width:92px"></th>
+      <th>Détail</th>
+      <th></th>
     </tr>
   `;
-
-  visibleRows =
-    sessionData.items.filter((row) => {
-      if (
-        row.excluded ||
-        !row.checked
-      ) {
-        return false;
-      }
-
-      if (
-        group &&
-        row.scope !== group
-      ) {
-        return false;
-      }
-
-      if (
-        importance &&
-        row.importance !== importance
-      ) {
-        return false;
-      }
-
-      return matchQuery(row);
-    });
 
   $("splitTableBody").innerHTML =
     visibleRows.length
       ? visibleRows
-          .map((row) => {
-            const sectionLabel =
-              row.scope === "enroute"
-                ? badgeHtml(row.category)
-                : `
-                    <strong>${esc(row.oaci)}</strong>
-                    <br />
-                    ${badgeHtml(row.category)}
-                  `;
-
-            return `
+          .map(
+            (row) => `
               <tr
                 data-uid="${row.uid}"
                 class="${rowClasses(row)}"
               >
-                <td>${sectionLabel}</td>
-
                 <td>
-                  <strong>${esc(row.ref_aip)}</strong>
+                  ${
+                    row.scope ===
+                    "enroute"
+                      ? badgeHtml(
+                          row.category
+                        )
+                      : esc(row.oaci)
+                  }
                 </td>
 
-                <td style="white-space:nowrap">
+                <td>
+                  ${esc(row.ref_aip)}
+                </td>
+
+                <td>
                   ${esc(row.page_label)}
                 </td>
 
-                <td>${badgeHtml(row.action)}</td>
-                <td>${badgeHtml(row.importance)}</td>
+                <td>
+                  ${badgeHtml(row.action)}
+                </td>
+
+                <td>
+                  ${badgeHtml(
+                    row.importance
+                  )}
+                </td>
 
                 <td>
                   ${esc(
                     row.summary ||
-                    row.extrait_brut.slice(0, 150)
+                    row.extrait_brut
+                      .slice(0, 150)
                   )}
                 </td>
 
                 <td>
                   <button
                     class="btn-restore"
-                    data-uncheck="${row.uid}"
-                    title="Retirer des relevées"
+                    data-uncheck="${
+                      row.uid
+                    }"
                   >
                     ↩ Retirer
                   </button>
                 </td>
               </tr>
-            `;
-          })
+            `
+          )
           .join("")
       : `
           <tr>
             <td
               colspan="7"
-              style="
-                color:#64748b;
-                padding:20px;
-                text-align:center;
-              "
+              class="empty-table-message"
             >
               Aucune modification relevée.
             </td>
@@ -1663,54 +2460,38 @@ function renderCheckedTable(
 
 
 function renderExcludedTable(
-  group,
-  matchQuery
+  query,
+  group
 ) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        row.excluded &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          "",
+          false
+        )
+    );
+
   $("splitTableHead").innerHTML = `
     <tr>
       <th>Origine</th>
       <th>Raison</th>
-      <th>Section</th>
       <th>Référence</th>
       <th>Page</th>
       <th>Détail</th>
-      <th style="width:95px"></th>
+      <th></th>
     </tr>
   `;
 
-  visibleRows =
-    sessionData.items.filter((row) => {
-      if (!row.excluded) {
-        return false;
-      }
-
-      if (
-        group &&
-        row.exclude_source !== group
-      ) {
-        return false;
-      }
-
-      return matchQuery(row);
-    });
-
   $("splitTableBody").innerHTML =
     visibleRows
-      .map((row) => {
-        let sectionLabel;
-
-        if (row.scope === "airport") {
-          sectionLabel =
-            `Civil (${row.oaci})`;
-        } else if (row.scope === "military") {
-          sectionLabel =
-            `Militaire (${row.oaci})`;
-        } else {
-          sectionLabel =
-            `En-Route (${row.category})`;
-        }
-
-        return `
+      .map(
+        (row) => `
           <tr
             data-uid="${row.uid}"
             class="${
@@ -1721,29 +2502,32 @@ function renderExcludedTable(
           >
             <td>
               ${badgeHtml(
-                row.exclude_source === "manual"
+                row.exclude_source ===
+                "manual"
                   ? "Manuel"
                   : "Auto"
               )}
             </td>
 
             <td>
-              <strong>${esc(row.exclude_reason)}</strong>
+              ${esc(
+                row.exclude_reason
+              )}
             </td>
 
-            <td>${esc(sectionLabel)}</td>
-            <td>${esc(row.ref_aip)}</td>
+            <td>
+              ${esc(row.ref_aip)}
+            </td>
 
-            <td style="white-space:nowrap">
+            <td>
               ${esc(row.page_label)}
             </td>
 
             <td>
               ${esc(
-                (
-                  row.summary ||
-                  row.extrait_brut
-                ).slice(0, 130)
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
               )}
             </td>
 
@@ -1751,47 +2535,56 @@ function renderExcludedTable(
               <button
                 class="btn-restore"
                 data-restore="${row.uid}"
-                title="Restaurer"
               >
                 ↩ Restaurer
               </button>
             </td>
           </tr>
-        `;
-      })
+        `
+      )
       .join("");
 }
 
 
 /* ==========================================================================
-   ÉVÉNEMENTS DU TABLEAU
+   ÉVÉNEMENTS DU TABLEAU PRINCIPAL
    ========================================================================== */
 
-function attachTableEvents() {
-  $("splitTableBody")
-    .querySelectorAll("tr[data-uid]")
-    .forEach((tableRow) => {
-      tableRow.addEventListener(
+function attachMainTableEvents() {
+  document
+    .querySelectorAll(
+      "#splitTableBody tr[data-uid]"
+    )
+    .forEach((rowElement) => {
+      rowElement.addEventListener(
         "click",
         (event) => {
-          if (event.target.closest("button")) {
+          if (
+            event.target.closest(
+              "button"
+            )
+          ) {
             return;
           }
 
-          const row = visibleRows.find(
-            (item) =>
-              item.uid === tableRow.dataset.uid
-          );
+          const row =
+            visibleRows.find(
+              (candidate) =>
+                candidate.uid ===
+                rowElement.dataset.uid
+            );
 
           if (row) {
-            selectRow(row);
+            selectMainRow(row);
           }
         }
       );
     });
 
-  $("splitTableBody")
-    .querySelectorAll("[data-check]")
+  document
+    .querySelectorAll(
+      "[data-check]"
+    )
     .forEach((button) => {
       button.addEventListener(
         "click",
@@ -1800,8 +2593,9 @@ function attachTableEvents() {
 
           const row =
             sessionData.items.find(
-              (item) =>
-                item.uid === button.dataset.check
+              (candidate) =>
+                candidate.uid ===
+                button.dataset.check
             );
 
           if (row) {
@@ -1814,24 +2608,10 @@ function attachTableEvents() {
       );
     });
 
-  $("splitTableBody")
-    .querySelectorAll("[data-uncheck]")
-    .forEach((button) => {
-      button.addEventListener(
-        "click",
-        (event) => {
-          event.stopPropagation();
-
-          toggleCheck(
-            button.dataset.uncheck,
-            false
-          );
-        }
-      );
-    });
-
-  $("splitTableBody")
-    .querySelectorAll("[data-del]")
+  document
+    .querySelectorAll(
+      "[data-delete]"
+    )
     .forEach((button) => {
       button.addEventListener(
         "click",
@@ -1839,15 +2619,17 @@ function attachTableEvents() {
           event.stopPropagation();
 
           toggleExclude(
-            button.dataset.del,
+            button.dataset.delete,
             true
           );
         }
       );
     });
 
-  $("splitTableBody")
-    .querySelectorAll("[data-restore]")
+  document
+    .querySelectorAll(
+      "[data-restore]"
+    )
     .forEach((button) => {
       button.addEventListener(
         "click",
@@ -1861,20 +2643,42 @@ function attachTableEvents() {
         }
       );
     });
+
+  document
+    .querySelectorAll(
+      "[data-uncheck]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleCheck(
+            button.dataset.uncheck,
+            false
+          );
+        }
+      );
+    });
 }
 
 
 /* ==========================================================================
-   COCHER UNE MODIFICATION
+   COCHER / ÉCARTER
    ========================================================================== */
 
-async function toggleCheck(uid, checked) {
+async function toggleCheck(
+  uid,
+  checked
+) {
   const response = await fetch(
     `/api/item/${uid}/check`,
     {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type":
+          "application/json",
       },
       body: JSON.stringify({
         checked,
@@ -1886,55 +2690,40 @@ async function toggleCheck(uid, checked) {
     return;
   }
 
-  const data = await response.json();
+  const result =
+    await response.json();
 
   const index =
     sessionData.items.findIndex(
-      (item) => item.uid === uid
+      (item) =>
+        item.uid === uid
     );
 
   if (index >= 0) {
     sessionData.items[index] =
-      data.item;
+      result.item;
   }
 
-  sessionData.kpis = data.kpis;
+  sessionData.kpis =
+    result.kpis;
 
-  refreshHeaderAndCounters();
+  refreshCounters();
   renderOverview();
-
-  if (
-    (
-      activeTab === "checked" &&
-      !checked
-    ) ||
-    (
-      $("hideCheckedCheck").checked &&
-      checked
-    )
-  ) {
-    if (selectedUid === uid) {
-      selectedUid = null;
-      currentSelectedRow = null;
-      resetPreview();
-    }
-  }
-
-  renderSplitTable();
+  renderMainTable();
 }
 
 
-/* ==========================================================================
-   ÉCARTER OU RESTAURER UNE MODIFICATION
-   ========================================================================== */
-
-async function toggleExclude(uid, excluded) {
+async function toggleExclude(
+  uid,
+  excluded
+) {
   const response = await fetch(
     `/api/item/${uid}/exclude`,
     {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type":
+          "application/json",
       },
       body: JSON.stringify({
         excluded,
@@ -1946,28 +2735,30 @@ async function toggleExclude(uid, excluded) {
     return;
   }
 
-  const data = await response.json();
+  const result =
+    await response.json();
 
   const index =
     sessionData.items.findIndex(
-      (item) => item.uid === uid
+      (item) =>
+        item.uid === uid
     );
 
   if (index >= 0) {
     sessionData.items[index] =
-      data.item;
+      result.item;
   }
 
   sessionData.kpis =
-    data.kpis;
+    result.kpis;
 
   sessionData.ad_summary =
-    data.ad_summary;
+    result.ad_summary;
 
   sessionData.enroute_summary =
-    data.enroute_summary;
+    result.enroute_summary;
 
-  refreshHeaderAndCounters();
+  refreshCounters();
   renderOverview();
 
   if (selectedUid === uid) {
@@ -1976,76 +2767,42 @@ async function toggleExclude(uid, excluded) {
     resetPreview();
   }
 
-  renderSplitTable();
+  renderMainTable();
 }
 
 
 /* ==========================================================================
-   SÉLECTION ET APERÇU PDF
+   APERÇU PDF PRINCIPAL
    ========================================================================== */
 
-function selectRow(row) {
+function selectMainRow(row) {
   selectedUid = row.uid;
   currentSelectedRow = row;
 
-  $("splitTableBody")
-    .querySelectorAll("tr[data-uid]")
-    .forEach((tableRow) => {
-      const active =
-        tableRow.dataset.uid === row.uid;
+  /*
+   * Sélection et défilement automatique.
+   */
+  scrollRowIntoView(
+    "#splitTableBody tr[data-uid]",
+    "uid",
+    row.uid
+  );
 
-      tableRow.classList.toggle(
-        "selected",
-        active
-      );
+  $("previewTitle").textContent =
+    `${row.ref_aip} — ${
+      row.page_label
+    }`;
 
-      if (active) {
-        tableRow.scrollIntoView({
-          block: "nearest",
-        });
-      }
-    });
+  $("previewDetail").classList.remove(
+    "hidden"
+  );
 
-  const title =
-    row.scope === "airport" ||
-    row.scope === "military"
-      ? `${row.oaci} (${row.category}) — ${row.ref_aip} (${row.page_label})`
-      : `${row.category} — ${row.ref_aip} (${row.page_label})`;
-
-  $("previewTitle").textContent = title;
-
-  const detail = $("previewDetail");
-
-  detail.classList.remove("hidden");
-
-  detail.innerHTML = `
-    <div>
-      <strong>
-        ${
-          row.category === "Carte"
-            ? "Note CHG"
-            : "Synthèse"
-        } :
-      </strong>
-
-      ${esc(
-        row.summary ||
-        "(Pas encore résumée)"
-      )}
-    </div>
-
-    <details>
-      <summary>Voir l'extrait brut du PDF</summary>
-
-      <div
-        style="
-          margin-top:4px;
-          white-space:pre-wrap;
-        "
-      >
-        ${esc(row.extrait_brut)}
-      </div>
-    </details>
+  $("previewDetail").innerHTML = `
+    <strong>Synthèse :</strong>
+    ${esc(
+      row.summary ||
+      "(Pas encore résumée)"
+    )}
   `;
 
   const boxParameter =
@@ -2053,101 +2810,222 @@ function selectRow(row) {
       ? `?box=${row.bbox.join(",")}`
       : "";
 
-  const imageUrl =
-    `/api/page/${sessionData.session_id}/${row.pdf_page_num}${boxParameter}`;
-
-  const image = $("previewImg");
-
-  $("previewPlaceholder").classList.add("hidden");
-  image.classList.remove("hidden");
+  const image =
+    $("previewImg");
 
   image.onload = () => {
-    centerPreviewOnBox(row);
+    centerMainPreview(row);
   };
 
-  image.src = imageUrl;
-  image.style.width = `${zoomPct}%`;
+  image.src =
+    `/api/page/${
+      sessionData.session_id
+    }/${
+      row.pdf_page_num
+    }${boxParameter}`;
+
+  image.style.width =
+    `${zoomPct}%`;
+
+  image.classList.remove(
+    "hidden"
+  );
+
+  $("previewPlaceholder")
+    .classList.add("hidden");
 }
 
 
-function centerPreviewOnBox(row) {
-  const canvas = $("previewCanvas");
-  const image = $("previewImg");
+function centerMainPreview(row) {
+  const canvas =
+    $("previewCanvas");
+
+  const image =
+    $("previewImg");
 
   if (
-    !row ||
-    !row.bbox ||
-    !row.page_h ||
+    !row?.bbox ||
     !image.offsetHeight
   ) {
     canvas.scrollTo({
       top: 0,
-      behavior: "smooth",
+      behavior: "auto",
     });
 
     return;
   }
 
   const middleY =
-    (row.bbox[1] + row.bbox[3]) / 2;
+    (
+      row.bbox[1] +
+      row.bbox[3]
+    ) / 2;
 
-  const ratioY =
+  const ratio =
     clamp(
-      middleY / row.page_h,
+      middleY /
+        (row.page_h || 842),
       0,
       1
     );
 
-  const targetTop =
-    Math.max(
-      0,
-      image.offsetHeight * ratioY -
+  const target = Math.max(
+    0,
+    image.offsetHeight * ratio -
       canvas.clientHeight / 2 +
       16
-    );
+  );
 
   canvas.scrollTo({
-    top: targetTop,
-    behavior: "smooth",
+    top: target,
+    behavior: "auto",
   });
 }
 
 
-function resetPreview() {
-  $("previewTitle").textContent =
-    "Sélectionne une ligne à gauche pour afficher la page PDF";
-
-  $("previewDetail").classList.add("hidden");
-  $("previewImg").classList.add("hidden");
-  $("previewPlaceholder").classList.remove("hidden");
-}
-
-
-/* ==========================================================================
-   ZOOM
-   ========================================================================== */
-
-function applyZoom(percent, recenter) {
-  zoomPct = percent;
+function applyZoom(
+  percentage,
+  recenter
+) {
+  zoomPct = percentage;
 
   $("previewImg").style.width =
-    `${percent}%`;
+    `${percentage}%`;
 
   if (
     recenter &&
     currentSelectedRow
   ) {
-    window.requestAnimationFrame(() => {
-      centerPreviewOnBox(
-        currentSelectedRow
-      );
-    });
+    window.requestAnimationFrame(
+      () => {
+        centerMainPreview(
+          currentSelectedRow
+        );
+      }
+    );
+  }
+}
+
+
+function resetPreview() {
+  $("previewTitle").textContent =
+    "Sélectionne une ligne pour afficher la page PDF";
+
+  $("previewDetail").classList.add(
+    "hidden"
+  );
+
+  $("previewImg").classList.add(
+    "hidden"
+  );
+
+  $("previewPlaceholder")
+    .classList.remove("hidden");
+}
+
+
+/* ==========================================================================
+   NAVIGATION AU CLAVIER
+   ========================================================================== */
+
+function handleKeyboardNavigation(
+  event
+) {
+  const activeElement =
+    document.activeElement;
+
+  if (
+    activeElement ===
+      $("splitResizer") ||
+    activeElement ===
+      $("bulletinResizer")
+  ) {
+    return;
+  }
+
+  if (
+    [
+      "INPUT",
+      "SELECT",
+      "TEXTAREA",
+      "BUTTON",
+    ].includes(
+      activeElement?.tagName
+    )
+  ) {
+    return;
+  }
+
+  if (
+    event.key !== "ArrowUp" &&
+    event.key !== "ArrowDown"
+  ) {
+    return;
+  }
+
+  const rows =
+    activeTab === "overview"
+      ? bulletinVisibleRows
+      : visibleRows;
+
+  const selectedId =
+    activeTab === "overview"
+      ? selectedBulletinUid
+      : selectedUid;
+
+  if (!rows.length) {
+    return;
+  }
+
+  event.preventDefault();
+
+  let index =
+    rows.findIndex(
+      (row) =>
+        row.uid === selectedId
+    );
+
+  if (index < 0) {
+    index = 0;
+  } else if (
+    event.key === "ArrowDown"
+  ) {
+    index = Math.min(
+      rows.length - 1,
+      index + 1
+    );
+  } else {
+    index = Math.max(
+      0,
+      index - 1
+    );
+  }
+
+  if (
+    activeTab === "overview"
+  ) {
+    selectBulletinPage(
+      rows[index]
+    );
+  } else {
+    selectMainRow(
+      rows[index]
+    );
   }
 }
 
 
 /* ==========================================================================
-   LANCEMENT
+   DÉMARRAGE
    ========================================================================== */
 
-init();
+init().catch((error) => {
+  console.error(
+    "Erreur d’initialisation :",
+    error
+  );
+
+  showError(
+    `Erreur d’initialisation : ${error.message}`
+  );
+});

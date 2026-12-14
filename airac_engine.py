@@ -7,23 +7,42 @@ from pathlib import Path
 import re
 import time
 from typing import Callable
+
 import pymupdf
 
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
-ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-EAIP_NOISE_RE = re.compile(r"~~~(?:LEFT|RIGHT|END)~~~")
+from bulletin_parser import (
+    build_bulletin_events,
+    build_bulletin_pages,
+    parse_bulletin as parse_bulletin_structured,
+)
+
+
+# =============================================================================
+# CONSTANTES
+# =============================================================================
+
+ILLEGAL_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
+)
+
+EAIP_NOISE_RE = re.compile(
+    r"~~~(?:LEFT|RIGHT|END)~~~"
+)
+
 BATCH_SIZE = 35
 
 
 # =============================================================================
-# FICHIERS DE PARAMÉTRAGE UTILISATEUR (éditables sans toucher au code)
+# FICHIERS DE CONFIGURATION UTILISATEUR
 # =============================================================================
 
-DEFAULT_MILITARY_OACI = """# Liste des aérodromes militaires gérés par le département SO (un code OACI par ligne).
-# Tu peux ajouter, supprimer ou commenter (avec #) n'importe quel terrain puis relancer une analyse.
+DEFAULT_MILITARY_OACI = """# Liste des aérodromes militaires gérés par le département SO.
+# Un code OACI par ligne.
+# Une ligne commençant par # est ignorée.
 
 # COMALAT
 LFBY
@@ -31,7 +50,7 @@ LFQE
 LFMC
 LFQP
 
-# ALAVIA (vérifie si LFTH / LFRH sont gérés par ATC Ops ou SO chez IVAO France)
+# ALAVIA
 LFTF
 LFTH
 LFRJ
@@ -56,10 +75,9 @@ LFKS
 LFPV
 """
 
-DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement par défaut (envoyés dans l'onglet 6. Écartés / Supprimés).
-# Format : PREFIXE | Raison affichée (la raison après '|' est optionnelle).
-# Exemple : écrire 'GEN 3' exclut GEN 3.1, GEN 3.2, GEN 3.3, GEN 3.4, etc.
-# Ajoute un '#' devant une ligne pour la désactiver.
+
+DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement.
+# Format : PREFIXE | Raison affichée
 
 GEN 3 | Services / Administratif (GEN 3)
 ENR 5.4 | Obstacles (ENR 5.4)
@@ -67,324 +85,827 @@ ENR 5.5 | Parachutage / Voltige / Activités (ENR 5.5)
 ENR 5.6 | Faune / Rapaces (ENR 5.6)
 AD 3 | Héliports (AD 3)
 
-# --- Exemples optionnels (décommente en retirant le '#' si tu n'en as pas besoin) ---
+# Exemples optionnels :
 # GEN 1 | Règlements / Adresses (GEN 1)
 # ENR 1.10 | Planification des vols (ENR 1.10)
 # ENR 1.11 | Adressage des plans de vol (ENR 1.11)
 """
 
 
-def load_military_oaci(project_dir: Path) -> set[str]:
-    """Lit aerodromes_militaires.txt (et le crée avec la liste par défaut s'il n'existe pas)."""
-    cfg = project_dir / "aerodromes_militaires.txt"
-    if not cfg.exists():
-        cfg.write_text(DEFAULT_MILITARY_OACI, encoding="utf-8")
+def clean_str(text: str) -> str:
+    return ILLEGAL_CTRL_RE.sub(" ", text or "")
+
+
+def norm_ref(reference: str) -> str:
+    normalized = " ".join(
+        clean_str(reference).upper().split()
+    )
+
+    return re.sub(
+        r"\s*-\s*",
+        "-",
+        normalized,
+    )
+
+
+def load_military_oaci(
+    project_dir: Path,
+) -> set[str]:
+    config_path = (
+        project_dir
+        / "aerodromes_militaires.txt"
+    )
+
+    if not config_path.exists():
+        config_path.write_text(
+            DEFAULT_MILITARY_OACI,
+            encoding="utf-8",
+        )
+
     codes = set()
-    for line in cfg.read_text(encoding="utf-8").splitlines():
-        clean = line.split("#", 1)[0].strip().upper()
-        for m in re.findall(r"\b(LF[A-Z]{2})\b", clean):
-            codes.add(m)
+
+    for line in config_path.read_text(
+        encoding="utf-8"
+    ).splitlines():
+        clean_line = (
+            line.split("#", 1)[0]
+            .strip()
+            .upper()
+        )
+
+        codes.update(
+            re.findall(
+                r"\bLF[A-Z]{2}\b",
+                clean_line,
+            )
+        )
+
     return codes
 
 
-def load_excluded_chapters(project_dir: Path) -> list[tuple[str, str]]:
-    """Lit chapitres_exclus.txt (et le crée avec les règles par défaut s'il n'existe pas)."""
-    cfg = project_dir / "chapitres_exclus.txt"
-    if not cfg.exists():
-        cfg.write_text(DEFAULT_EXCLUDED_CHAPTERS, encoding="utf-8")
+def load_excluded_chapters(
+    project_dir: Path,
+) -> list[tuple[str, str]]:
+    config_path = (
+        project_dir
+        / "chapitres_exclus.txt"
+    )
+
+    if not config_path.exists():
+        config_path.write_text(
+            DEFAULT_EXCLUDED_CHAPTERS,
+            encoding="utf-8",
+        )
+
     rules = []
-    for line in cfg.read_text(encoding="utf-8").splitlines():
-        clean = line.split("#", 1)[0].strip()
-        if not clean:
+
+    for line in config_path.read_text(
+        encoding="utf-8"
+    ).splitlines():
+        clean_line = (
+            line.split("#", 1)[0].strip()
+        )
+
+        if not clean_line:
             continue
-        if "|" in clean:
-            prefix, reason = [p.strip() for p in clean.split("|", 1)]
+
+        if "|" in clean_line:
+            prefix, reason = [
+                part.strip()
+                for part in clean_line.split(
+                    "|",
+                    1,
+                )
+            ]
         else:
-            prefix, reason = clean, f"Chapitre exclu ({clean.upper()})"
-        norm_p = norm_ref(prefix)
-        if norm_p:
-            rules.append((norm_p, reason or f"Chapitre exclu ({norm_p})"))
+            prefix = clean_line
+            reason = (
+                f"Chapitre exclu "
+                f"({prefix.upper()})"
+            )
+
+        normalized_prefix = norm_ref(prefix)
+
+        if normalized_prefix:
+            rules.append(
+                (
+                    normalized_prefix,
+                    reason
+                    or (
+                        "Chapitre exclu "
+                        f"({normalized_prefix})"
+                    ),
+                )
+            )
+
     return rules
 
 
-def matches_chapter_prefix(ref: str, prefix: str) -> bool:
-    """Vérifie si une référence AIP appartient au chapitre donné (ex: 'GEN 3' matche 'GEN 3.3-1' mais pas 'GEN 30')."""
+def matches_chapter_prefix(
+    reference: str,
+    prefix: str,
+) -> bool:
     if not prefix:
         return False
-    if ref == prefix:
-        return True
-    return ref.startswith(prefix) and len(ref) > len(prefix) and ref[len(prefix)] in (".", "-", " ")
 
+    if reference == prefix:
+        return True
+
+    return (
+        reference.startswith(prefix)
+        and len(reference) > len(prefix)
+        and reference[len(prefix)]
+        in (".", "-", " ")
+    )
+
+
+# =============================================================================
+# GEMINI : SCHÉMA ET CONSIGNES
+# =============================================================================
 
 class BlockAISummary(BaseModel):
     id: int
     synthese: str
     nature: str
-    importance: str  # "Important", "À vérifier" ou "Routine"
+    importance: str
 
 
-SYSTEM_PROMPT = """Tu es un expert en information aéronautique française (SIA / AIP France) et opérations ATC pour le réseau IVAO France (mise à jour des fichiers secteurs du logiciel radar Aurora).
+SYSTEM_PROMPT = """
+Tu es un expert en information aéronautique française
+(SIA / AIP France) et opérations ATC pour IVAO France.
 
-On te fournit une liste de blocs extraits d'un amendement AIRAC du SIA (pages GEN, ENR, AD 2 texte ou tableaux DATA).
-Un amendement AIP montre le NOUVEL état en vigueur, ou signale un ajout avec 'Ajout (→)' et une suppression avec 'Suppression (←)'.
+On te fournit des blocs extraits d'un amendement AIRAC.
 
-Règles impératives pour chaque bloc :
-1. 'synthese' (en français, 1 à 2 phrases très courtes, orientées action comme un relevé ATC) :
-   - Style attendu : "Ajout FIXs MP004, MP005, MP006 (RNAV, SID/STAR)", "Suppression repère entre BAMGO et KELAM", "SIV NICE partie 1 : fréquence NICE INFO 120.855 / 125.580 (SFC–FL115)", "Zone LF R 201 : limites verticales SFC–FL065 (coordonnées présentes)".
-   - Indique les valeurs clés visibles à vérifier dans Aurora : fréquences, indicatifs radio, limites verticales, identifiants de points/routes/NAVAID ou codes OACI.
-   - S'il y a une longue liste de coordonnées GPS, ne les recopie pas : mentionne "(coordonnées présentes)".
-   - NE DEVINE JAMAIS l'ancienne valeur remplacée et n'invente aucune donnée absente de l'extrait.
-2. 'nature' (catégorie courte) :
-   Exemples : "FIX / Repère", "VOR / NDB", "Route ATS / Airway", "Zone P / R / D", "Espace ATS / Fréquence", "Données aérodrome", "Tableau DATA", "Administratif / Éditorial".
-3. 'importance' (impact pour le contrôle ATC / Aurora sur IVAO) :
-   - "Important" : fréquences, indicatifs, création/suppression/limites d'espaces (FIR, UIR, TMA, CTR, SIV) ou zones P/R/D, points de report (FIXs), routes ATS, NAVAID, pistes ou procédures d'aérodrome.
-   - "Routine" : purement administratif (adresses, téléphones, mails, dépôt plans de vol BRIA/SOFIA, changement de nom d'organisme ex: EMAAE, simple mise en forme).
-   - "À vérifier" : cas intermédiaire ou ambigu.
+Règles :
+
+1. synthese
+- Français.
+- Une ou deux phrases très courtes.
+- Style orienté action.
+- Conserve les fréquences, identifiants, limites verticales,
+  routes, points, NAVAID et codes OACI.
+- Ne recopie pas les longues coordonnées.
+- N'invente aucune donnée.
+- Ne devine jamais une ancienne valeur.
+
+2. nature
+Exemples :
+- FIX / Repère
+- VOR / NDB
+- Route ATS / Airway
+- Zone P / R / D
+- Espace ATS / Fréquence
+- Données aérodrome
+- Tableau DATA
+- Administratif / Éditorial
+
+3. importance
+- Important
+- À vérifier
+- Routine
 """
 
 
 # =============================================================================
-# DÉCODEUR DES POLICES CARTOGRAPHIQUES SIA (/Differences /MT<code_unicode>)
+# DÉCODEUR DES POLICES CARTOGRAPHIQUES SIA
 # =============================================================================
 
 FALLBACK_GLYPHS = {
-    "space": " ", "copyright": "©", "eacute": "é", "egrave": "è", "ecircumflex": "ê",
-    "agrave": "à", "ccedilla": "ç", "slash": "/", "colon": ":", "comma": ",",
-    "period": ".", "hyphen": "-", "parenleft": "(", "parenright": ")", "degree": "°",
+    "space": " ",
+    "copyright": "©",
+    "eacute": "é",
+    "egrave": "è",
+    "ecircumflex": "ê",
+    "agrave": "à",
+    "ccedilla": "ç",
+    "slash": "/",
+    "colon": ":",
+    "comma": ",",
+    "period": ".",
+    "hyphen": "-",
+    "parenleft": "(",
+    "parenright": ")",
+    "degree": "°",
 }
 
 
-def parse_mt_encoding(doc, font_xref: int) -> dict[int, str] | None:
-    """Extrait la table {code_caractère: lettre_unicode} des polices SIA (/MT<num>)."""
-    obj = doc.xref_object(font_xref)
-    m_enc = re.search(r"/Encoding\s+(\d+)\s+0\s+R", obj)
-    enc_obj = doc.xref_object(int(m_enc.group(1))) if m_enc else obj
-    m_diff = re.search(r"/Differences\s*\[(.*?)\]", enc_obj, re.S)
-    if not m_diff:
+def parse_mt_encoding(
+    doc,
+    font_xref: int,
+) -> dict[int, str] | None:
+    font_object = doc.xref_object(
+        font_xref
+    )
+
+    encoding_match = re.search(
+        r"/Encoding\s+(\d+)\s+0\s+R",
+        font_object,
+    )
+
+    if encoding_match:
+        encoding_object = doc.xref_object(
+            int(encoding_match.group(1))
+        )
+    else:
+        encoding_object = font_object
+
+    differences_match = re.search(
+        r"/Differences\s*\[(.*?)\]",
+        encoding_object,
+        re.S,
+    )
+
+    if not differences_match:
         return None
 
     mapping = {}
-    code = 0
+    current_code = 0
     has_mt = False
-    for tok in m_diff.group(1).split():
-        if tok.startswith("/"):
-            gname = tok[1:]
-            m_mt = re.match(r"^MT(\d+)$", gname)
-            if m_mt:
-                val = int(m_mt.group(1))
-                if 0 < val <= 0x10FFFF:
-                    mapping[code] = chr(val)
+
+    for token in differences_match.group(1).split():
+        if token.startswith("/"):
+            glyph_name = token[1:]
+
+            mt_match = re.match(
+                r"^MT(\d+)$",
+                glyph_name,
+            )
+
+            if mt_match:
+                unicode_value = int(
+                    mt_match.group(1)
+                )
+
+                if 0 < unicode_value <= 0x10FFFF:
+                    mapping[current_code] = chr(
+                        unicode_value
+                    )
                     has_mt = True
-            elif gname in FALLBACK_GLYPHS:
-                mapping[code] = FALLBACK_GLYPHS[gname]
-            code += 1
+
+            elif glyph_name in FALLBACK_GLYPHS:
+                mapping[current_code] = (
+                    FALLBACK_GLYPHS[
+                        glyph_name
+                    ]
+                )
+
+            current_code += 1
+
         else:
             try:
-                code = int(tok)
+                current_code = int(token)
             except ValueError:
                 pass
+
     return mapping if has_mt else None
 
 
-def get_page_mt_maps(doc, page, mt_cache: dict) -> list[dict]:
-    """Liste les polices /MT utilisées sur la page avec leur style (gras/italique)."""
+def get_page_mt_maps(
+    doc,
+    page,
+    mt_cache: dict,
+) -> list[dict]:
     entries = []
-    for f in page.get_fonts(full=True):
-        xref, basefont = f[0], f[3]
+
+    for font in page.get_fonts(full=True):
+        xref = font[0]
+        base_font = font[3]
+
         if xref not in mt_cache:
-            mt_cache[xref] = parse_mt_encoding(doc, xref)
-        mp = mt_cache[xref]
-        if mp:
-            short = basefont.split("+", 1)[-1]
-            low = short.lower()
-            entries.append({
-                "base": basefont,
-                "short": short,
-                "bold": "bold" in low,
-                "italic": ("obl" in low) or ("ital" in low),
-                "map": mp,
-            })
+            mt_cache[xref] = (
+                parse_mt_encoding(
+                    doc,
+                    xref,
+                )
+            )
+
+        character_map = mt_cache[xref]
+
+        if not character_map:
+            continue
+
+        short_name = base_font.split(
+            "+",
+            1,
+        )[-1]
+
+        lower_name = short_name.lower()
+
+        entries.append(
+            {
+                "base": base_font,
+                "short": short_name,
+                "bold": (
+                    "bold" in lower_name
+                ),
+                "italic": (
+                    "obl" in lower_name
+                    or "ital" in lower_name
+                ),
+                "map": character_map,
+            }
+        )
+
     return entries
 
 
-def decode_span_text(text: str, font_name: str, flags: int, font_entries: list[dict]) -> str:
+def decode_span_text(
+    text: str,
+    font_name: str,
+    flags: int,
+    font_entries: list[dict],
+) -> str:
     if not font_entries or not text:
         return text
 
-    exact = [e for e in font_entries if e["short"] == font_name or e["base"] == font_name]
-    if len(exact) == 1:
-        mp = exact[0]["map"]
-        return "".join(mp.get(ord(c), c) for c in text)
+    exact_matches = [
+        entry
+        for entry in font_entries
+        if (
+            entry["short"] == font_name
+            or entry["base"] == font_name
+        )
+    ]
 
-    short_q = font_name.split("+", 1)[-1]
-    cands = [e for e in font_entries if e["short"].startswith(short_q)] or font_entries
+    if len(exact_matches) == 1:
+        character_map = (
+            exact_matches[0]["map"]
+        )
+
+        return "".join(
+            character_map.get(
+                ord(character),
+                character,
+            )
+            for character in text
+        )
+
+    short_query = font_name.split(
+        "+",
+        1,
+    )[-1]
+
+    candidates = [
+        entry
+        for entry in font_entries
+        if entry["short"].startswith(
+            short_query
+        )
+    ] or font_entries
 
     is_bold = bool(flags & 16)
     is_italic = bool(flags & 2)
-    style_match = [e for e in cands if e["bold"] == is_bold and e["italic"] == is_italic]
-    if len(style_match) == 1:
-        mp = style_match[0]["map"]
-        return "".join(mp.get(ord(c), c) for c in text)
 
-    pool = style_match or cands
+    style_matches = [
+        entry
+        for entry in candidates
+        if (
+            entry["bold"] == is_bold
+            and entry["italic"] == is_italic
+        )
+    ]
 
-    def score_entry(e):
-        mp = e["map"]
-        covered = sum(1 for c in text if ord(c) in mp)
-        decoded = "".join(mp.get(ord(c), c) for c in text)
-        readable = sum(1 for ch in decoded if ch.isalnum() or ch in " .,:/-()°'©")
-        return (covered, readable)
+    pool = style_matches or candidates
 
-    best = max(pool, key=score_entry)["map"]
-    return "".join(best.get(ord(c), c) for c in text)
+    def score(entry):
+        character_map = entry["map"]
+
+        decoded = "".join(
+            character_map.get(
+                ord(character),
+                character,
+            )
+            for character in text
+        )
+
+        coverage = sum(
+            ord(character) in character_map
+            for character in text
+        )
+
+        readable = sum(
+            (
+                character.isalnum()
+                or character
+                in " .,:/-()°'©"
+            )
+            for character in decoded
+        )
+
+        return coverage, readable
+
+    character_map = max(
+        pool,
+        key=score,
+    )["map"]
+
+    return "".join(
+        character_map.get(
+            ord(character),
+            character,
+        )
+        for character in text
+    )
 
 
-def extract_zone_lines(page, font_entries: list[dict], clip=None) -> list[tuple[str, list[float]]]:
-    """Extrait les lignes visuelles (texte décodé + bbox) d'une page ou zone."""
+def extract_zone_lines(
+    page,
+    font_entries: list[dict],
+    clip=None,
+) -> list[tuple[str, list[float]]]:
     raw_spans = []
-    for b in page.get_text("dict", clip=clip)["blocks"]:
-        if b["type"] != 0:
+
+    for block in page.get_text(
+        "dict",
+        clip=clip,
+    )["blocks"]:
+        if block["type"] != 0:
             continue
-        for line in b["lines"]:
-            for s in line["spans"]:
-                txt = decode_span_text(s["text"], s["font"], s.get("flags", 0), font_entries)
-                txt = ILLEGAL_CTRL_RE.sub(" ", txt)
-                if txt.strip():
-                    x0, y0, x1, y1 = s["bbox"]
-                    raw_spans.append((y0, x0, x1, y1, txt))
 
-    if not raw_spans:
-        return []
+        for line in block["lines"]:
+            for span in line["spans"]:
+                text = decode_span_text(
+                    span["text"],
+                    span["font"],
+                    span.get("flags", 0),
+                    font_entries,
+                )
 
-    raw_spans.sort(key=lambda t: (t[0], t[1]))
+                text = clean_str(text)
+
+                if not text.strip():
+                    continue
+
+                x0, y0, x1, y1 = (
+                    span["bbox"]
+                )
+
+                raw_spans.append(
+                    (
+                        y0,
+                        x0,
+                        x1,
+                        y1,
+                        text,
+                    )
+                )
+
+    raw_spans.sort(
+        key=lambda item: (
+            item[0],
+            item[1],
+        )
+    )
+
     grouped = []
-    for y0, x0, x1, y1, txt in raw_spans:
-        if not grouped or abs(y0 - grouped[-1]["y"]) > 3.8:
-            grouped.append({"y": y0, "spans": [(x0, x1, y0, y1, txt)]})
+
+    for y0, x0, x1, y1, text in raw_spans:
+        if (
+            not grouped
+            or abs(
+                y0 - grouped[-1]["y"]
+            ) > 3.8
+        ):
+            grouped.append(
+                {
+                    "y": y0,
+                    "spans": [
+                        (
+                            x0,
+                            x1,
+                            y0,
+                            y1,
+                            text,
+                        )
+                    ],
+                }
+            )
         else:
-            grouped[-1]["spans"].append((x0, x1, y0, y1, txt))
+            grouped[-1]["spans"].append(
+                (
+                    x0,
+                    x1,
+                    y0,
+                    y1,
+                    text,
+                )
+            )
 
-    out = []
+    output = []
+
     for row in grouped:
-        spans = sorted(row["spans"], key=lambda t: t[0])
+        spans = sorted(
+            row["spans"],
+            key=lambda item: item[0],
+        )
+
         parts = []
-        prev_x1 = None
-        rx0, ry0, rx1, ry1 = spans[0][0], spans[0][2], spans[0][1], spans[0][3]
-        for x0, x1, y0, y1, txt in spans:
-            if prev_x1 is not None and (x0 - prev_x1) > 1.5 and parts and not parts[-1].endswith(" ") and not txt.startswith(" "):
+        previous_x1 = None
+
+        row_x0 = spans[0][0]
+        row_x1 = spans[0][1]
+        row_y0 = spans[0][2]
+        row_y1 = spans[0][3]
+
+        for x0, x1, y0, y1, text in spans:
+            if (
+                previous_x1 is not None
+                and x0 - previous_x1
+                > 1.5
+                and parts
+            ):
                 parts.append(" ")
-            parts.append(txt)
-            prev_x1 = x1
-            rx0, ry0, rx1, ry1 = min(rx0, x0), min(ry0, y0), max(rx1, x1), max(ry1, y1)
-        line_str = " ".join("".join(parts).split()).strip()
-        if line_str:
-            out.append((line_str, [round(rx0, 1), round(ry0, 1), round(rx1, 1), round(ry1, 1)]))
-    return out
+
+            parts.append(text)
+            previous_x1 = x1
+
+            row_x0 = min(row_x0, x0)
+            row_x1 = max(row_x1, x1)
+            row_y0 = min(row_y0, y0)
+            row_y1 = max(row_y1, y1)
+
+        line_text = " ".join(
+            "".join(parts).split()
+        ).strip()
+
+        if line_text:
+            output.append(
+                (
+                    line_text,
+                    [
+                        round(row_x0, 1),
+                        round(row_y0, 1),
+                        round(row_x1, 1),
+                        round(row_y1, 1),
+                    ],
+                )
+            )
+
+    return output
 
 
 # =============================================================================
-# UTILITAIRES MÉTIER ATC / AURORA
+# UTILITAIRES MÉTIER
 # =============================================================================
 
-def clean_str(text: str) -> str:
-    return ILLEGAL_CTRL_RE.sub(" ", text)
+def parse_amdt_tag(
+    tag: str,
+) -> tuple[int, int] | None:
+    match = re.fullmatch(
+        r"A-(\d{4})-(\d{1,2})",
+        tag or "",
+    )
+
+    if not match:
+        return None
+
+    return (
+        int(match.group(1)),
+        int(match.group(2)),
+    )
 
 
-def norm_ref(ref: str) -> str:
-    s = " ".join(clean_str(ref).upper().split())
-    return re.sub(r"\s*-\s*", "-", s)
+def is_older_amdt_tag(
+    page_tag: str,
+    current_tag: str,
+) -> bool:
+    page_cycle = parse_amdt_tag(
+        page_tag
+    )
+
+    current_cycle = parse_amdt_tag(
+        current_tag
+    )
+
+    if not page_cycle or not current_cycle:
+        return False
+
+    return page_cycle < current_cycle
 
 
-def get_chapter(ref: str) -> str:
-    r = norm_ref(ref)
-    m_ad2 = re.match(r"^(AD\s+2\s+LF[A-Z]{2})\b", r)
-    if m_ad2:
-        return m_ad2.group(1)
-    m = re.match(r"^((?:GEN|ENR|AD)\s+\d+(?:\.\d+)?)", r)
-    return m.group(1) if m else (r.split()[0] if r else "AUTRE")
+def format_amdt_tag(tag: str) -> str:
+    parsed = parse_amdt_tag(tag)
+
+    if not parsed:
+        return tag or "inconnu"
+
+    year, cycle = parsed
+
+    return f"{cycle:02d}/{year}"
+
+
+def get_chapter(
+    reference: str,
+) -> str:
+    normalized = norm_ref(reference)
+
+    ad2_match = re.match(
+        r"^(AD\s+2\s+LF[A-Z]{2})\b",
+        normalized,
+    )
+
+    if ad2_match:
+        return ad2_match.group(1)
+
+    generic_match = re.match(
+        r"^((?:GEN|ENR|AD)\s+"
+        r"\d+(?:\.\d+)?)",
+        normalized,
+    )
+
+    if generic_match:
+        return generic_match.group(1)
+
+    return (
+        normalized.split()[0]
+        if normalized
+        else "AUTRE"
+    )
 
 
 CHART_KEYWORDS_RE = re.compile(
-    r"\b(DATA|IAC|SID|STAR|ADC|APDC|GMC|COM|VAC|PATC|AOC|VFR|RWY\d*|ILS|LOC|RNP|VOR|NDB|ARR|DEP|INI|HLDG|ATZ|RMZ|INSTR|MVL|VPT|TMA|CTR|SIV)\b",
+    r"\b("
+    r"DATA|IAC|SID|STAR|ADC|APDC|"
+    r"GMC|COM|VAC|PATC|AOC|VFR|"
+    r"RWY\d*|ILS|LOC|RNP|VOR|NDB|"
+    r"ARR|DEP|INI|HLDG|ATZ|RMZ|"
+    r"INSTR|MVL|VPT|TMA|CTR|SIV"
+    r")\b",
     re.I,
 )
 
 
-def is_ad2_chart_ref(ref: str) -> bool:
-    r = norm_ref(ref)
-    m = re.match(r"^AD\s+2\s+LF[A-Z]{2}\s+(.+)$", r)
-    if not m:
+def is_ad2_chart_ref(
+    reference: str,
+) -> bool:
+    normalized = norm_ref(reference)
+
+    match = re.match(
+        r"^AD\s+2\s+LF[A-Z]{2}\s+(.+)$",
+        normalized,
+    )
+
+    if not match:
         return False
-    tail = m.group(1)
+
+    tail = match.group(1)
+
     if tail.startswith((".", "-")):
         return False
-    return bool(CHART_KEYWORDS_RE.search(tail))
+
+    return bool(
+        CHART_KEYWORDS_RE.search(tail)
+    )
 
 
-def clean_chg_note(raw_chg: str) -> str:
-    s = clean_str(raw_chg)
-    s = re.sub(r"^.*?AMDT\s+\d+/\d+\s*CHG\s*:\s*", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*(?:\||©|SIA\s*$|DIA\s*$).*$", "", s)
-    return " ".join(s.split()).strip().rstrip(".")
+def clean_chg_note(
+    raw_note: str,
+) -> str:
+    note = clean_str(raw_note)
+
+    note = re.sub(
+        r"^.*?AMDT\s+\d+/\d+"
+        r"\s*CHG\s*:\s*",
+        "",
+        note,
+        flags=re.IGNORECASE,
+    )
+
+    note = re.sub(
+        r"\s*(?:\||©|SIA\s*$|DIA\s*$).*$",
+        "",
+        note,
+    )
+
+    return " ".join(
+        note.split()
+    ).strip().rstrip(".")
 
 
 ROUTINE_CHG_WORDS = {
-    "var", "variation magnétique", "variation magnetique",
-    "magnetic variation", "déclinaison magnétique", "declinaison magnetique",
-    "normalisation", "standardization", "standardisation",
+    "var",
+    "variation magnétique",
+    "variation magnetique",
+    "magnetic variation",
+    "déclinaison magnétique",
+    "declinaison magnetique",
+    "normalisation",
+    "standardization",
+    "standardisation",
 }
 
+
 NON_FREQ_SAFETY_RE = re.compile(
-    r"\b(sid|star|hldg|msa|qfu|poste|postes|prkg|parking|zone|piste|rwy|suppr|ajout|créat|creat|renomm|édition|edition|mnm|och|oca|tkof|twy|orientation|orientations|vpt|ina|fna|sdf|obstacle|clôture|balisage|diffusomètre)\b",
+    r"\b("
+    r"sid|star|hldg|msa|qfu|poste|"
+    r"postes|prkg|parking|zone|piste|"
+    r"rwy|suppr|ajout|créat|creat|"
+    r"renomm|édition|edition|mnm|och|"
+    r"oca|tkof|twy|orientation|"
+    r"orientations|vpt|ina|fna|sdf|"
+    r"obstacle|clôture|balisage|"
+    r"diffusomètre"
+    r")\b",
     re.I,
 )
 
 
-def classify_chg_redundancy(note: str) -> str | None:
-    """
-    Vérifie si une note CHG ne contient QUE du routine (VAR/normalisation)
-    et/ou un simple report de fréquence (sans aucun autre changement).
-    Retourne 'var_norm', 'freq_report' ou None.
-    """
+def classify_chg_redundancy(
+    note: str,
+) -> str | None:
     if not note or not note.strip():
         return None
+
     clauses = [
-        c.strip(" .:;()[]-")
-        for c in re.split(r"[,;+]|\bet\b|\band\b", note, flags=re.I)
-        if c.strip(" .:;()[]-")
+        clause.strip(" .:;()[]-")
+        for clause in re.split(
+            r"[,;+]|\bet\b|\band\b",
+            note,
+            flags=re.I,
+        )
+        if clause.strip(" .:;()[]-")
     ]
+
     if not clauses:
         return None
 
-    has_freq = False
+    has_frequency = False
+
     for clause in clauses:
-        sub_tokens = [t.strip(" .:;()[]-").lower() for t in clause.split("/") if t.strip(" .:;()[]-")]
-        if sub_tokens and all(t in ROUTINE_CHG_WORDS for t in sub_tokens):
+        tokens = [
+            token.strip(
+                " .:;()[]-"
+            ).lower()
+            for token in clause.split("/")
+            if token.strip(" .:;()[]-")
+        ]
+
+        if (
+            tokens
+            and all(
+                token in ROUTINE_CHG_WORDS
+                for token in tokens
+            )
+        ):
             continue
-        if re.match(r"^(?:freq(?:uenc(?:e|es|y|ies))?|fr[ée]quences?)\b", clause, re.I) and not NON_FREQ_SAFETY_RE.search(clause):
-            has_freq = True
+
+        if (
+            re.match(
+                r"^(?:freq(?:uenc"
+                r"(?:e|es|y|ies))?"
+                r"|fr[ée]quences?)\b",
+                clause,
+                re.I,
+            )
+            and not NON_FREQ_SAFETY_RE.search(
+                clause
+            )
+        ):
+            has_frequency = True
             continue
+
         return None
 
-    return "freq_report" if has_freq else "var_norm"
+    return (
+        "freq_report"
+        if has_frequency
+        else "var_norm"
+    )
 
 
-def is_only_var_or_norm(note: str) -> bool:
-    return classify_chg_redundancy(note) == "var_norm"
+def get_enroute_category(
+    reference: str,
+) -> str:
+    normalized = norm_ref(reference)
 
-
-def get_enroute_category(ref: str) -> str:
-    r = norm_ref(ref)
-    if r.startswith("ENR 4.4"):
+    if normalized.startswith("ENR 4.4"):
         return "FIXs"
-    if r.startswith(("GEN 2.5", "ENR 4.1")):
+
+    if normalized.startswith(
+        ("GEN 2.5", "ENR 4.1")
+    ):
         return "VOR / NDB"
-    if r.startswith(("ENR 3.1", "ENR 3.2", "ENR 3.3", "ENR 3.")):
+
+    if normalized.startswith("ENR 3."):
         return "Airways"
-    if r.startswith(("ENR 5.1", "ENR 5.2", "ENR 5.3")):
+
+    if normalized.startswith(
+        (
+            "ENR 5.1",
+            "ENR 5.2",
+            "ENR 5.3",
+        )
+    ):
         return "Zones P / R / D"
-    if r.startswith(("ENR 2.1", "ENR 2.2")):
+
+    if normalized.startswith(
+        (
+            "ENR 2.1",
+            "ENR 2.2",
+        )
+    ):
         return "Espaces ATS"
+
     return "Autres"
 
 
@@ -395,1141 +916,3254 @@ def get_auto_exclude_reason(
     note_chg: str = "",
     text_sample: str = "",
     is_pagination: bool = False,
-    excluded_chapters: list[tuple[str, str]] | None = None,
+    excluded_chapters: list[
+        tuple[str, str]
+    ] | None = None,
 ) -> str | None:
-    r = norm_ref(ref)
+    normalized = norm_ref(ref)
+
     if is_pagination:
-        return "Décalage de pagination (sans marqueur)"
-    for prefix, reason in (excluded_chapters or []):
-        if matches_chapter_prefix(r, prefix):
+        return (
+            "Décalage de pagination "
+            "(sans marqueur)"
+        )
+
+    for prefix, reason in (
+        excluded_chapters or []
+    ):
+        if matches_chapter_prefix(
+            normalized,
+            prefix,
+        ):
             return reason
-    if re.search(r"H[EÉ]LIPORT|H[EÉ]LISTATION|H[EÉ]LISURFACE", f"{r} {ad_name} {text_sample[:250]}", re.I):
+
+    if re.search(
+        r"H[EÉ]LIPORT|H[EÉ]LISTATION|"
+        r"H[EÉ]LISURFACE",
+        (
+            f"{normalized} "
+            f"{ad_name} "
+            f"{text_sample[:250]}"
+        ),
+        re.I,
+    ):
         return "Héliport / Hélistation"
-    if scope in ("airport", "military") and note_chg:
-        redundancy = classify_chg_redundancy(note_chg)
+
+    if (
+        scope in ("airport", "military")
+        and note_chg
+    ):
+        redundancy = (
+            classify_chg_redundancy(
+                note_chg
+            )
+        )
+
         if redundancy == "var_norm":
-            return "VAR / Normalisation uniquement"
-        if redundancy == "freq_report" and not re.search(r"\bCOM\b", r):
-            return "Fréquence sur carte (déjà dans AD 2.18 / COM)"
+            return (
+                "VAR / Normalisation uniquement"
+            )
+
+        if (
+            redundancy == "freq_report"
+            and not re.search(
+                r"\bCOM\b",
+                normalized,
+            )
+        ):
+            return (
+                "Fréquence sur carte "
+                "(déjà dans AD 2.18 / COM)"
+            )
+
     return None
 
 
-def classify_chart_change(action: str, note: str, chart_name: str) -> tuple[str, str]:
+def classify_chart_change(
+    action: str,
+    note: str,
+    chart_name: str,
+) -> tuple[str, str]:
     if action == "Supprimée (NIL)":
-        return "Suppression de carte / procédure", "Important"
-    if action == "Nouvelle" or re.search(r"1[èe]re\s+[ée]dition|1st\s+edition", note, re.I):
-        return "Nouvelle carte / procédure", "Important"
-    if is_only_var_or_norm(note):
-        return "Routine (VAR / normalisation)", "Routine"
+        return (
+            "Suppression de carte / procédure",
+            "Important",
+        )
 
-    low = f"{note} {chart_name}".lower()
-    natures, important = [], False
+    if (
+        action == "Nouvelle"
+        or re.search(
+            r"1[èe]re\s+[ée]dition|"
+            r"1st\s+edition",
+            note,
+            re.I,
+        )
+    ):
+        return (
+            "Nouvelle carte / procédure",
+            "Important",
+        )
 
-    if re.search(r"\bfreq|fréquence", low):
+    if (
+        classify_chg_redundancy(note)
+        == "var_norm"
+    ):
+        return (
+            "Routine (VAR / normalisation)",
+            "Routine",
+        )
+
+    combined = (
+        f"{note} {chart_name}".lower()
+    )
+
+    natures = []
+    important = False
+
+    if re.search(
+        r"\bfreq|fréquence",
+        combined,
+    ):
         natures.append("Fréquence")
         important = True
-    if re.search(r"\bsid\b|\bstar\b|création|suppression|renommage|\bina\b|\bfna\b|\bsdf\b|procédure", low):
-        natures.append("Procédure / Repère")
+
+    if re.search(
+        r"\bsid\b|\bstar\b|création|"
+        r"suppression|renommage|\bina\b|"
+        r"\bfna\b|\bsdf\b|procédure",
+        combined,
+    ):
+        natures.append(
+            "Procédure / Repère"
+        )
         important = True
-    if re.search(r"\bhldg\b|attente", low):
+
+    if re.search(
+        r"\bhldg\b|attente",
+        combined,
+    ):
         natures.append("Attente (HLDG)")
         important = True
-    if re.search(r"\bmsa\b", low):
+
+    if re.search(
+        r"\bmsa\b",
+        combined,
+    ):
         natures.append("MSA")
         important = True
-    if re.search(r"\bqfu\b|orientation|\btkof\b", note.lower()):
+
+    if re.search(
+        r"\bqfu\b|orientation|\btkof\b",
+        note.lower(),
+    ):
         natures.append("Piste / TKOF")
         important = True
-    if re.search(r"\bpostes?\b|\bprkg\b|parking|stationnement|\btwy\b|taxiway", low):
-        natures.append("Sol / Stationnement")
+
+    if re.search(
+        r"\bpostes?\b|\bprkg\b|parking|"
+        r"stationnement|\btwy\b|taxiway",
+        combined,
+    ):
+        natures.append(
+            "Sol / Stationnement"
+        )
         important = True
-    if re.search(r"\bzone\b|\bctr\b|\btma\b|\bsiv\b|\brso\b", note.lower()):
+
+    if re.search(
+        r"\bzone\b|\bctr\b|\btma\b|"
+        r"\bsiv\b|\brso\b",
+        note.lower(),
+    ):
         natures.append("Espace aérien")
         important = True
-    if re.search(r"\bmnm\b|\boch\b|\boca\b", note.lower()):
-        natures.append("Minima (MNM/OCH)")
-    if re.search(r"\brévision\b|\brevision\b", note.lower()) and not natures:
-        natures.append("Mise à jour générale (Révision)")
 
-    if natures:
-        return " + ".join(natures), ("Important" if important else "À vérifier")
-    return "Donnée carte (à préciser)", "À vérifier"
+    if re.search(
+        r"\bmnm\b|\boch\b|\boca\b",
+        note.lower(),
+    ):
+        natures.append(
+            "Minima (MNM/OCH)"
+        )
+
+    if not natures:
+        natures.append(
+            "Donnée carte (à préciser)"
+        )
+
+    return (
+        " + ".join(natures),
+        (
+            "Important"
+            if important
+            else "À vérifier"
+        ),
+    )
 
 
-def classify_text_section(ref: str, has_markers: bool, statut: str) -> tuple[str, str]:
-    r = norm_ref(ref)
-    if statut == "MODIFICATION_PAGE" and not has_markers:
-        return "Pagination probable", "Pagination"
+def classify_text_section(
+    reference: str,
+    has_markers: bool,
+    status: str,
+) -> tuple[str, str]:
+    normalized = norm_ref(reference)
+
+    if (
+        status == "MODIFICATION_PAGE"
+        and not has_markers
+    ):
+        return (
+            "Pagination probable",
+            "Pagination",
+        )
 
     rules = [
-        (("GEN 2.5", "ENR 4.1"), "VOR / NDB (NAVAID)", "Important"),
-        (("ENR 4.4",), "FIX / Point de report", "Important"),
-        (("ENR 2.1", "ENR 2.2"), "Espace ATS / Fréquence", "Important"),
-        (("ENR 3.1", "ENR 3.2", "ENR 3.3"), "Route ATS / Airway", "Important"),
-        (("ENR 5.1", "ENR 5.2", "ENR 5.3"), "Zone P / R / D", "Important"),
-        (("ENR 5.5",), "Parachutage / Voltige", "Routine"),
-        (("AD 2",), "Données aérodrome (AD 2)", "Important"),
-        (("GEN 3.3", "GEN 3.4"), "Services ATS / Télécoms", "Routine"),
-        (("AD 1.3", "AD 1.6", "AD 1.7"), "Index / Statut aérodromes", "À vérifier"),
-        (("ENR 5.7",), "Zones diverses (ENR 5.7)", "À vérifier"),
-        (("ENR 5.4",), "Obstacles", "Routine"),
-        (("ENR 5.6",), "Zones faune / rapaces", "Routine"),
-        (("GEN 1.", "GEN 2.1", "GEN 2.4", "GEN 3.", "GEN 4.",
-          "ENR 1.1", "ENR 1.9", "ENR 1.10", "ENR 1.11", "AD 1.1", "AD 1.2"), "Administratif / Procédures", "Routine"),
+        (
+            ("GEN 2.5", "ENR 4.1"),
+            "VOR / NDB (NAVAID)",
+            "Important",
+        ),
+        (
+            ("ENR 4.4",),
+            "FIX / Point de report",
+            "Important",
+        ),
+        (
+            ("ENR 2.1", "ENR 2.2"),
+            "Espace ATS / Fréquence",
+            "Important",
+        ),
+        (
+            ("ENR 3.",),
+            "Route ATS / Airway",
+            "Important",
+        ),
+        (
+            (
+                "ENR 5.1",
+                "ENR 5.2",
+                "ENR 5.3",
+            ),
+            "Zone P / R / D",
+            "Important",
+        ),
+        (
+            ("ENR 5.5",),
+            "Parachutage / Voltige",
+            "Routine",
+        ),
+        (
+            ("AD 2",),
+            "Données aérodrome (AD 2)",
+            "Important",
+        ),
+        (
+            ("GEN 3.",),
+            "Services / Administratif",
+            "Routine",
+        ),
+        (
+            (
+                "AD 1.3",
+                "AD 1.6",
+                "AD 1.7",
+            ),
+            "Index / Statut aérodromes",
+            "À vérifier",
+        ),
+        (
+            ("ENR 5.4",),
+            "Obstacles",
+            "Routine",
+        ),
+        (
+            ("ENR 5.6",),
+            "Faune / Rapaces",
+            "Routine",
+        ),
     ]
-    for prefixes, nature, imp in rules:
-        if r.startswith(prefixes):
-            return nature, imp
-    return "Autre section AIP", "À vérifier"
+
+    for prefixes, nature, importance in rules:
+        if normalized.startswith(prefixes):
+            return nature, importance
+
+    return (
+        "Autre section AIP",
+        "À vérifier",
+    )
 
 
 # =============================================================================
-# LECTURE DU BULLETIN & PARSING PDF
+# IDENTIFICATION DES PAGES
 # =============================================================================
-
-IGNORE_BULLETIN_TEXT = (
-    "BULLETIN DE MISE", "AIP AMENDMENT", "AIRAC FRANCE", "DATE DE MISE",
-    "PAGE A INSERER", "PAGE A SUPPRIMER", "PAGE TO BE", "SERVICE DE L'INFORMATION",
-    "CS 90048", "SIA-QUALITE", "SIA LA REFERENCE", "PAGE LAISSEE INTENTIONNELLEMENT",
-    "INTENTIONALLY LEFT BLANK",
-)
 
 TEXT_PAGE_REF_RE = re.compile(
-    r"\b((?:GEN|ENR)\s+\d+\.\d+\s*-\s*\d+|AD\s+2\s+LF[A-Z]{2}\s*-\s*\d+|AD\s+\d+(?:\.\d+)?\s*-\s*\d+)\b"
+    r"\b("
+    r"(?:GEN|ENR)\s+\d+\.\d+\s*-\s*\d+"
+    r"|AD\s+2\s+LF[A-Z]{2}\s*-\s*\d+"
+    r"|AD\s+\d+(?:\.\d+)?\s*-\s*\d+"
+    r")\b"
 )
-AD2_CHART_REF_RE = re.compile(r"\b(AD\s+2\s+LF[A-Z]{2}\s+[^\n©]+)")
+
+AD2_CHART_REF_RE = re.compile(
+    r"\b(AD\s+2\s+LF[A-Z]{2}\s+[^\n©]+)"
+)
 
 
-def parse_bulletin(doc):
-    p1_text = clean_str(doc[0].get_text("text"))
-    m_cycle = re.search(r"NR\s+(\d{1,2})\s*/\s*(\d{4})", p1_text)
-    cycle_num = int(m_cycle.group(1)) if m_cycle else 0
-    cycle_year = int(m_cycle.group(2)) if m_cycle else 2026
-    short_cycle = f"{cycle_num:02d}/{str(cycle_year)[-2:]}" if cycle_num else ""
-    amdt_tag = f"A-{cycle_year}-{cycle_num:02d}" if cycle_num else ""
-
-    m_eff = re.search(r"(?:IMPLEMENTATION DATE|MISE EN VIGUEUR)\s*[:/]?\s*(\d{1,2}\s+[A-Z]{3,4}\s+\d{4})", p1_text)
-    eff_date = m_eff.group(1) if m_eff else ""
-
-    entries, oaci_names = [], {}
-    pending_ad_name = ""
-    last_bulletin_page = 1
-
-    for pno in range(min(18, len(doc))):
-        page = doc[pno]
-        top_band = EAIP_NOISE_RE.sub("", page.get_text("text", clip=pymupdf.Rect(0, 0, page.rect.width, 45)))
-        if pno > 0 and re.search(r"\b(GEN|ENR|AD)\s+\d", top_band):
-            break
-
-        header_y, raw_lines = 0, []
-        for b in page.get_text("dict", sort=True)["blocks"]:
-            if b["type"] != 0:
-                continue
-            for line in b["lines"]:
-                txt = clean_str("".join(s["text"] for s in line["spans"])).strip()
-                if not txt:
-                    continue
-                x0, y0, x1, y1 = line["bbox"]
-                up = txt.upper()
-                if "PAGE TO BE" in up or "PAGE A INSERER" in up:
-                    header_y = max(header_y, y1)
-                    continue
-                if y0 > 780 or any(tok in up for tok in IGNORE_BULLETIN_TEXT):
-                    continue
-                if up == "DATE" and y0 < 245:
-                    continue
-                raw_lines.append((y0, x0, txt))
-
-        if not raw_lines and pno > 0:
-            continue
-
-        raw_lines = [item for item in raw_lines if item[0] > header_y + 2]
-        if raw_lines:
-            last_bulletin_page = pno + 1
-        raw_lines.sort(key=lambda t: (t[0], t[1]))
-
-        rows = []
-        for y0, x0, txt in raw_lines:
-            if not rows or abs(y0 - rows[-1]["y"]) > 4.5:
-                rows.append({"y": y0, "ins_ref": [], "ins_date": [], "sup_ref": [], "sup_date": []})
-            row = rows[-1]
-            if x0 < 252:
-                row["ins_ref"].append(txt)
-            elif x0 < 312:
-                row["ins_date"].append(txt)
-            elif x0 < 510:
-                row["sup_ref"].append(txt)
-            else:
-                row["sup_date"].append(txt)
-
-        for r in rows:
-            ins_ref = " ".join(r["ins_ref"]).strip()
-            ins_date = " ".join(r["ins_date"]).strip()
-            sup_ref = " ".join(r["sup_ref"]).strip()
-            sup_date = " ".join(r["sup_date"]).strip()
-
-            if ins_ref.upper() in {"GEN", "ENR", "AD", "AD 2", "AD 3"} and not ins_date and not sup_ref:
-                continue
-
-            if not ins_date and not sup_date and "NIL" not in (ins_ref.upper(), sup_ref.upper()):
-                if ins_ref and not sup_ref and not re.match(r"^(GEN|ENR|AD)\b", ins_ref, re.I) and not CHART_KEYWORDS_RE.search(ins_ref):
-                    pending_ad_name = ins_ref.strip()
-                    continue
-                if entries:
-                    if ins_ref and not re.match(r"^(GEN|ENR|AD|NIL)\b", ins_ref, re.I):
-                        entries[-1]["page_inserer"] = norm_ref(f"{entries[-1]['page_inserer']} {ins_ref}")
-                        entries[-1]["ref"] = entries[-1]["page_inserer"]
-                    if sup_ref and not re.match(r"^(GEN|ENR|AD|NIL)\b", sup_ref, re.I):
-                        entries[-1]["page_supprimer"] = norm_ref(f"{entries[-1]['page_supprimer']} {sup_ref}")
-                        if entries[-1]["statut"] == "SUPPRESSION_PAGE":
-                            entries[-1]["ref"] = entries[-1]["page_supprimer"]
-                    entries[-1]["is_chart"] = is_ad2_chart_ref(entries[-1]["ref"])
-                continue
-
-            if not ins_ref and not sup_ref:
-                continue
-
-            if not eff_date and ins_date and ins_date.upper() != "P.D.":
-                eff_date = ins_date
-
-            if ins_ref.upper() == "NIL":
-                statut, main_ref = "SUPPRESSION_PAGE", norm_ref(sup_ref)
-            elif sup_ref.upper() == "NIL":
-                statut, main_ref = "NOUVELLE_PAGE", norm_ref(ins_ref)
-            else:
-                statut, main_ref = "MODIFICATION_PAGE", norm_ref(ins_ref)
-
-            m_oaci = re.search(r"\b(LF[A-Z]{2})\b", main_ref)
-            oaci = m_oaci.group(1) if m_oaci else ""
-            if oaci and pending_ad_name and oaci not in oaci_names:
-                oaci_names[oaci] = pending_ad_name
-
-            entries.append({
-                "page_bulletin": pno + 1,
-                "statut": statut,
-                "ref": main_ref,
-                "oaci": oaci,
-                "is_chart": is_ad2_chart_ref(main_ref),
-                "page_inserer": norm_ref(ins_ref),
-                "page_supprimer": norm_ref(sup_ref),
-            })
-
-    meta = {
-        "cycle_num": cycle_num,
-        "cycle_year": cycle_year,
-        "full_cycle": f"{cycle_num:02d}/{cycle_year}" if cycle_num else "INCONNU",
-        "short_cycle": short_cycle,
-        "eff_date": eff_date,
-        "amdt_tag": amdt_tag,
-        "bulletin_end_page": last_bulletin_page,
-        "oaci_names": oaci_names,
-    }
-    return meta, entries
-
-
-def get_page_info(doc, page, mt_cache: dict):
+def get_page_info(
+    doc,
+    page,
+    mt_cache: dict,
+):
     rect = page.rect
-    font_entries = get_page_mt_maps(doc, page, mt_cache)
-    top_clip = pymupdf.Rect(0, 0, rect.width, 75)
-    bot_clip = pymupdf.Rect(0, rect.height - 95, rect.width, rect.height)
+
+    font_entries = get_page_mt_maps(
+        doc,
+        page,
+        mt_cache,
+    )
+
+    top_clip = pymupdf.Rect(
+        0,
+        0,
+        rect.width,
+        75,
+    )
+
+    bottom_clip = pymupdf.Rect(
+        0,
+        rect.height - 95,
+        rect.width,
+        rect.height,
+    )
 
     if font_entries:
-        top_lines = extract_zone_lines(page, font_entries, clip=top_clip)
-        bot_lines = extract_zone_lines(page, font_entries, clip=bot_clip)
-        top_txt = "\n".join(t for t, _ in top_lines)
-        bot_txt = "\n".join(t for t, _ in bot_lines)
-        full_txt = f"{top_txt}\n{bot_txt}".strip()
+        top_lines = extract_zone_lines(
+            page,
+            font_entries,
+            top_clip,
+        )
+
+        bottom_lines = extract_zone_lines(
+            page,
+            font_entries,
+            bottom_clip,
+        )
+
+        top_text = "\n".join(
+            text
+            for text, _ in top_lines
+        )
+
+        bottom_text = "\n".join(
+            text
+            for text, _ in bottom_lines
+        )
+
+        full_text = (
+            f"{top_text}\n{bottom_text}"
+        ).strip()
+
     else:
-        bot_lines = extract_zone_lines(page, [], clip=bot_clip)
-        top_txt = clean_str(page.get_text("text", clip=top_clip))
-        bot_txt = clean_str(page.get_text("text", clip=bot_clip))
-        full_txt = clean_str(page.get_text("text"))
+        bottom_lines = extract_zone_lines(
+            page,
+            [],
+            bottom_clip,
+        )
 
-    m_tag = re.search(r"~~~eaip-amdt~~~(A-\d{4}-\d{2})", full_txt)
-    page_tag = m_tag.group(1) if m_tag else ""
+        top_text = clean_str(
+            page.get_text(
+                "text",
+                clip=top_clip,
+            )
+        )
 
-    # Retire les balises invisibles SIA ('~~~LEFT~~~ENR 5.5~~~END~~~-6' -> 'ENR 5.5-6')
-    top_txt = EAIP_NOISE_RE.sub("", top_txt)
-    bot_txt = EAIP_NOISE_RE.sub("", bot_txt)
-    full_txt = EAIP_NOISE_RE.sub("", full_txt)
+        bottom_text = clean_str(
+            page.get_text(
+                "text",
+                clip=bottom_clip,
+            )
+        )
 
-    text_ref = ""
-    for zone in (top_txt, bot_txt):
-        m = TEXT_PAGE_REF_RE.search(zone)
-        if m:
-            text_ref = norm_ref(m.group(1))
+        full_text = clean_str(
+            page.get_text("text")
+        )
+
+    tag_match = re.search(
+        r"~~~eaip-amdt~~~"
+        r"(A-\d{4}-\d{2})",
+        full_text,
+    )
+
+    page_tag = (
+        tag_match.group(1)
+        if tag_match
+        else ""
+    )
+
+    top_text = EAIP_NOISE_RE.sub(
+        "",
+        top_text,
+    )
+
+    bottom_text = EAIP_NOISE_RE.sub(
+        "",
+        bottom_text,
+    )
+
+    full_text = EAIP_NOISE_RE.sub(
+        "",
+        full_text,
+    )
+
+    text_reference = ""
+
+    for zone in (
+        top_text,
+        bottom_text,
+    ):
+        match = TEXT_PAGE_REF_RE.search(
+            zone
+        )
+
+        if match:
+            text_reference = norm_ref(
+                match.group(1)
+            )
             break
 
-    chart_ref = ""
-    for zone in (top_txt, bot_txt, full_txt):
-        for m in AD2_CHART_REF_RE.finditer(zone):
-            cand = norm_ref(m.group(1))
-            if is_ad2_chart_ref(cand):
-                chart_ref = cand
+    chart_reference = ""
+
+    for zone in (
+        top_text,
+        bottom_text,
+        full_text,
+    ):
+        for match in AD2_CHART_REF_RE.finditer(
+            zone
+        ):
+            candidate = norm_ref(
+                match.group(1)
+            )
+
+            if is_ad2_chart_ref(candidate):
+                chart_reference = candidate
                 break
-        if chart_ref:
+
+        if chart_reference:
             break
 
-    has_ad2_subsection = (not font_entries) and bool(re.search(r"\bAD\s+2\s+LF[A-Z]{2}\.\d+\b", full_txt))
-    is_ad2_text_page = bool((text_ref and text_ref.startswith("AD 2")) or (has_ad2_subsection and not chart_ref))
+    has_ad2_subsection = (
+        not font_entries
+        and bool(
+            re.search(
+                r"\bAD\s+2\s+"
+                r"LF[A-Z]{2}\.\d+\b",
+                full_text,
+            )
+        )
+    )
+
+    is_ad2_text_page = bool(
+        (
+            text_reference
+            and text_reference.startswith(
+                "AD 2"
+            )
+        )
+        or (
+            has_ad2_subsection
+            and not chart_reference
+        )
+    )
 
     oaci = ""
-    for zone in (text_ref, chart_ref, top_txt, bot_txt, full_txt):
-        m_ad2 = re.search(r"\bAD\s+2\s+(LF[A-Z]{2})\b", zone)
-        if m_ad2:
-            oaci = m_ad2.group(1)
-            break
-    if not oaci:
-        all_oaci = re.findall(r"\b(LF[A-Z]{2})\b", f"{top_txt} {bot_txt} {full_txt}")
-        oaci = Counter(all_oaci).most_common(1)[0][0] if all_oaci else ""
 
-    aip_ref = text_ref or chart_ref
-    if not aip_ref and is_ad2_text_page and oaci:
-        aip_ref = f"AD 2 {oaci}"
+    for zone in (
+        text_reference,
+        chart_reference,
+        top_text,
+        bottom_text,
+        full_text,
+    ):
+        oaci_match = re.search(
+            r"\bAD\s+2\s+(LF[A-Z]{2})\b",
+            zone,
+        )
+
+        if oaci_match:
+            oaci = oaci_match.group(1)
+            break
+
+    if not oaci:
+        all_oaci = re.findall(
+            r"\bLF[A-Z]{2}\b",
+            (
+                f"{top_text} "
+                f"{bottom_text} "
+                f"{full_text}"
+            ),
+        )
+
+        if all_oaci:
+            oaci = Counter(
+                all_oaci
+            ).most_common(1)[0][0]
+
+    aip_reference = (
+        text_reference
+        or chart_reference
+    )
+
+    if (
+        not aip_reference
+        and is_ad2_text_page
+        and oaci
+    ):
+        aip_reference = f"AD 2 {oaci}"
 
     return {
-        "aip_ref": aip_ref,
-        "text_ref": text_ref,
-        "chart_ref": chart_ref,
-        "is_ad2_text_page": is_ad2_text_page,
+        "aip_ref": aip_reference,
+        "text_ref": text_reference,
+        "chart_ref": chart_reference,
+        "is_ad2_text_page": (
+            is_ad2_text_page
+        ),
         "oaci": oaci,
         "page_tag": page_tag,
-        "full_txt": full_txt,
-        "bot_lines": bot_lines,
-        "has_mt_fonts": bool(font_entries),
-        "page_h": round(rect.height, 1),
+        "full_txt": full_text,
+        "bot_lines": bottom_lines,
+        "has_mt_fonts": bool(
+            font_entries
+        ),
+        "page_h": round(
+            rect.height,
+            1,
+        ),
     }
 
+
+# =============================================================================
+# MARQUEURS ET EXTRACTION DU CONTENU
+# =============================================================================
 
 def detect_markers(page):
     markers = []
-    pw, ph = page.rect.width, page.rect.height
 
-    for b in page.get_text("dict")["blocks"]:
-        if b["type"] != 0:
-            continue
-        for line in b["lines"]:
-            for s in line["spans"]:
-                txt = s["text"]
-                has_right = "→" in txt or ("Symbol" in s["font"] and any(ord(c) in (0x2192, 0xF0AE) for c in txt))
-                has_left = "←" in txt or ("Symbol" in s["font"] and any(ord(c) in (0x2190, 0xF0AC) for c in txt))
-                if has_right:
-                    markers.append({"rect": pymupdf.Rect(s["bbox"]), "kind": "Ajout (→)"})
-                if has_left:
-                    markers.append({"rect": pymupdf.Rect(s["bbox"]), "kind": "Suppression (←)"})
+    width = page.rect.width
+    height = page.rect.height
 
-    for d in page.get_drawings():
-        r = d["rect"]
-        in_margin = (r.x0 <= 68) or (290 <= r.x0 <= 322) or (r.x0 >= pw - 65)
-        if not in_margin or r.height < 4.0 or r.height > ph * 0.90:
+    for block in page.get_text(
+        "dict"
+    )["blocks"]:
+        if block["type"] != 0:
             continue
-        fill, stroke = d.get("fill"), d.get("color")
-        is_dark_fill = fill is not None and len(fill) >= 3 and max(fill[:3]) < 0.35
-        is_dark_stroke = stroke is not None and len(stroke) >= 3 and max(stroke[:3]) < 0.35
-        if (0.8 <= r.width <= 3.8 and is_dark_fill) or (
-            r.width <= 1.2 and (d.get("width") or 0) >= 1.0 and is_dark_stroke
+
+        for line in block["lines"]:
+            for span in line["spans"]:
+                text = span["text"]
+
+                has_right_arrow = (
+                    "→" in text
+                    or (
+                        "Symbol"
+                        in span["font"]
+                        and any(
+                            ord(character)
+                            in (
+                                0x2192,
+                                0xF0AE,
+                            )
+                            for character
+                            in text
+                        )
+                    )
+                )
+
+                has_left_arrow = (
+                    "←" in text
+                    or (
+                        "Symbol"
+                        in span["font"]
+                        and any(
+                            ord(character)
+                            in (
+                                0x2190,
+                                0xF0AC,
+                            )
+                            for character
+                            in text
+                        )
+                    )
+                )
+
+                if has_right_arrow:
+                    markers.append(
+                        {
+                            "rect": pymupdf.Rect(
+                                span["bbox"]
+                            ),
+                            "kind": "Ajout (→)",
+                        }
+                    )
+
+                if has_left_arrow:
+                    markers.append(
+                        {
+                            "rect": pymupdf.Rect(
+                                span["bbox"]
+                            ),
+                            "kind": (
+                                "Suppression (←)"
+                            ),
+                        }
+                    )
+
+    for drawing in page.get_drawings():
+        rect = drawing["rect"]
+
+        in_margin = (
+            rect.x0 <= 68
+            or 290 <= rect.x0 <= 322
+            or rect.x0 >= width - 65
+        )
+
+        if (
+            not in_margin
+            or rect.height < 4
+            or rect.height > height * 0.90
         ):
-            markers.append({"rect": r, "kind": "Modifié (barre)"})
+            continue
+
+        fill = drawing.get("fill")
+        stroke = drawing.get("color")
+
+        dark_fill = (
+            fill is not None
+            and len(fill) >= 3
+            and max(fill[:3]) < 0.35
+        )
+
+        dark_stroke = (
+            stroke is not None
+            and len(stroke) >= 3
+            and max(stroke[:3]) < 0.35
+        )
+
+        if (
+            (
+                0.8 <= rect.width <= 3.8
+                and dark_fill
+            )
+            or (
+                rect.width <= 1.2
+                and (
+                    drawing.get("width")
+                    or 0
+                ) >= 1
+                and dark_stroke
+            )
+        ):
+            markers.append(
+                {
+                    "rect": rect,
+                    "kind": (
+                        "Modifié (barre)"
+                    ),
+                }
+            )
 
     return markers
 
 
 def get_table_grid(page):
-    h_ys, v_xs = [], []
-    for d in page.get_drawings():
-        r = d["rect"]
-        if r.height <= 1.6 and r.width >= 90 and 45 < r.y0 < page.rect.height - 35:
-            h_ys.append(round((r.y0 + r.y1) / 2, 1))
-        elif r.width <= 1.3 and r.height >= 12 and r.x0 > 68:
-            v_xs.append(round((r.x0 + r.x1) / 2, 1))
+    horizontal = []
+    vertical = []
 
-    def cluster(vals, tol=3.0):
-        out = []
-        for v in sorted(vals):
-            if not out or abs(v - out[-1]) > tol:
-                out.append(v)
-        return out
+    for drawing in page.get_drawings():
+        rect = drawing["rect"]
 
-    return cluster(h_ys), cluster(v_xs)
+        if (
+            rect.height <= 1.6
+            and rect.width >= 90
+            and 45 < rect.y0
+            < page.rect.height - 35
+        ):
+            horizontal.append(
+                round(
+                    (
+                        rect.y0
+                        + rect.y1
+                    ) / 2,
+                    1,
+                )
+            )
+
+        elif (
+            rect.width <= 1.3
+            and rect.height >= 12
+            and rect.x0 > 68
+        ):
+            vertical.append(
+                round(
+                    (
+                        rect.x0
+                        + rect.x1
+                    ) / 2,
+                    1,
+                )
+            )
+
+    def cluster(values):
+        output = []
+
+        for value in sorted(values):
+            if (
+                not output
+                or abs(
+                    value - output[-1]
+                ) > 3
+            ):
+                output.append(value)
+
+        return output
+
+    return (
+        cluster(horizontal),
+        cluster(vertical),
+    )
 
 
-def extract_table_blocks(page, markers, h_rules, v_rules, title_ctx: str = ""):
+def extract_table_blocks(
+    page,
+    markers,
+    horizontal_rules,
+    vertical_rules,
+    title_context: str = "",
+):
     spans = []
-    for b in page.get_text("dict", sort=True)["blocks"]:
-        if b["type"] != 0:
+
+    for block in page.get_text(
+        "dict",
+        sort=True,
+    )["blocks"]:
+        if block["type"] != 0:
             continue
-        for line in b["lines"]:
-            txt = clean_str("".join(s["text"] for s in line["spans"])).strip()
-            if txt and txt not in {"←", "→"} and 45 < line["bbox"][1] < page.rect.height - 35:
-                spans.append((pymupdf.Rect(line["bbox"]), txt))
+
+        for line in block["lines"]:
+            text = clean_str(
+                "".join(
+                    span["text"]
+                    for span in line["spans"]
+                )
+            ).strip()
+
+            if (
+                text
+                and text not in {"←", "→"}
+                and 45
+                < line["bbox"][1]
+                < page.rect.height - 35
+            ):
+                spans.append(
+                    (
+                        pymupdf.Rect(
+                            line["bbox"]
+                        ),
+                        text,
+                    )
+                )
 
     row_intervals = {}
-    for m in markers:
-        mr = m["rect"]
-        above = [y for y in h_rules if y <= mr.y0 + 3.5]
-        below = [y for y in h_rules if y >= mr.y1 - 3.5]
-        if above and below and (below[0] - above[-1]) <= 260:
-            ry0, ry1 = above[-1], below[0]
+
+    for marker in markers:
+        marker_rect = marker["rect"]
+
+        above = [
+            value
+            for value in horizontal_rules
+            if (
+                value
+                <= marker_rect.y0 + 3.5
+            )
+        ]
+
+        below = [
+            value
+            for value in horizontal_rules
+            if (
+                value
+                >= marker_rect.y1 - 3.5
+            )
+        ]
+
+        if (
+            above
+            and below
+            and below[0] - above[-1]
+            <= 260
+        ):
+            y0 = above[-1]
+            y1 = below[0]
+
         else:
-            ry0, ry1 = mr.y0 - 3, mr.y1 + 3
-        row_intervals.setdefault((round(ry0, 1), round(ry1, 1)), set()).add(m["kind"])
+            y0 = marker_rect.y0 - 3
+            y1 = marker_rect.y1 + 3
 
-    formatted_rows = []
-    x_left = min(v_rules[0], 55.0) if v_rules else 55.0
-    x_right = max(v_rules[-1], page.rect.width - 30) if v_rules else page.rect.width - 30
+        row_intervals.setdefault(
+            (
+                round(y0, 1),
+                round(y1, 1),
+            ),
+            set(),
+        ).add(marker["kind"])
 
-    for (ry0, ry1), kinds in sorted(row_intervals.items()):
-        row_spans = [(r, t) for r, t in spans if r.y1 > ry0 + 1 and r.y0 < ry1 - 1]
+    rows = []
+
+    for (y0, y1), kinds in sorted(
+        row_intervals.items()
+    ):
+        row_spans = [
+            (
+                rect,
+                text,
+            )
+            for rect, text in spans
+            if (
+                rect.y1 > y0 + 1
+                and rect.y0 < y1 - 1
+            )
+        ]
+
         if not row_spans:
-            if any("Suppression" in k for k in kinds):
-                prev_cands = [(r.y1, t) for r, t in spans if r.y1 <= ry0 + 2 and (ry0 - r.y1) <= 28 and r.x0 < 220]
-                next_cands = [(r.y0, t) for r, t in spans if r.y0 >= ry1 - 2 and (r.y0 - ry1) <= 28 and r.x0 < 220]
-                prev_txt = max(prev_cands, key=lambda x: x[0])[1] if prev_cands else ""
-                next_txt = min(next_cands, key=lambda x: x[0])[1] if next_cands else ""
-                if prev_txt and next_txt:
-                    row_text = f"[Ligne supprimée ← entre '{prev_txt}' et '{next_txt}']"
-                elif next_txt:
-                    row_text = f"[Ligne supprimée ← juste avant '{next_txt}']"
-                elif prev_txt:
-                    row_text = f"[Ligne supprimée ← juste après '{prev_txt}']"
-                else:
-                    row_text = "[Ligne supprimée ←]"
-                nb_lines = 1
+            if any(
+                "Suppression" in kind
+                for kind in kinds
+            ):
+                row_text = (
+                    "[Ligne supprimée ←]"
+                )
             else:
                 continue
-        elif len(v_rules) >= 2:
-            cols = defaultdict(list)
-            for r, t in row_spans:
-                cols[bisect_right(v_rules, (r.x0 + r.x1) / 2)].append((r.y0, r.x0, t))
-            cells = [" ".join(t for _, _, t in sorted(cols[idx])) for idx in sorted(cols)]
-            row_text = " | ".join(c for c in cells if c)
-            nb_lines = max(len(v) for v in cols.values())
+
+        elif len(vertical_rules) >= 2:
+            columns = defaultdict(list)
+
+            for rect, text in row_spans:
+                column_index = (
+                    bisect_right(
+                        vertical_rules,
+                        (
+                            rect.x0
+                            + rect.x1
+                        ) / 2,
+                    )
+                )
+
+                columns[
+                    column_index
+                ].append(
+                    (
+                        rect.y0,
+                        rect.x0,
+                        text,
+                    )
+                )
+
+            cells = [
+                " ".join(
+                    text
+                    for _, _, text
+                    in sorted(
+                        columns[index]
+                    )
+                )
+                for index
+                in sorted(columns)
+            ]
+
+            row_text = " | ".join(
+                cell
+                for cell in cells
+                if cell
+            )
+
         else:
-            row_spans.sort(key=lambda x: (round(x[0].y0 / 3), x[0].x0))
-            row_text = " ".join(t for _, t in row_spans)
-            nb_lines = len(row_spans)
+            row_spans.sort(
+                key=lambda item: (
+                    item[0].y0,
+                    item[0].x0,
+                )
+            )
 
-        box = pymupdf.Rect(min(x_left, 55.0), ry0, min(x_right + 10, page.rect.width - 15), ry1)
-        formatted_rows.append({"ry0": ry0, "ry1": ry1, "kinds": kinds, "text": row_text, "nb_lines": nb_lines, "bbox": box})
+            row_text = " ".join(
+                text
+                for _, text in row_spans
+            )
 
-    blocks = []
-    for row in formatted_rows:
-        if (
-            blocks
-            and row["nb_lines"] <= 2
-            and blocks[-1]["last_nb_lines"] <= 2
-            and row["kinds"] == blocks[-1]["kinds"]
-            and (row["ry0"] - blocks[-1]["ry1"]) <= 6.0
-            and len(blocks[-1]["rows"]) < 20
-        ):
-            blocks[-1]["rows"].append(row["text"])
-            blocks[-1]["ry1"] = row["ry1"]
-            blocks[-1]["bbox"].include_rect(row["bbox"])
-        else:
-            blocks.append({
-                "rows": [row["text"]], "kinds": set(row["kinds"]),
-                "ry1": row["ry1"], "last_nb_lines": row["nb_lines"], "bbox": pymupdf.Rect(row["bbox"]),
-            })
+        rows.append(
+            {
+                "motif": " + ".join(
+                    sorted(kinds)
+                ),
+                "texte": (
+                    (
+                        f"[{title_context}]\n"
+                        if title_context
+                        else ""
+                    )
+                    + row_text
+                ),
+                "bbox": [
+                    50.0,
+                    round(y0, 1),
+                    round(
+                        page.rect.width
+                        - 20,
+                        1,
+                    ),
+                    round(y1, 1),
+                ],
+            }
+        )
 
-    prefix = f"[{title_ctx}]\n" if title_ctx else ""
-    return [
-        {"motif": " + ".join(sorted(b["kinds"])), "texte": prefix + "\n".join(b["rows"]), "bbox": [round(x, 1) for x in b["bbox"]]}
-        for b in blocks
-    ]
+    return rows
 
 
-def extract_prose_blocks(page, markers):
+def extract_prose_blocks(
+    page,
+    markers,
+):
     lines = []
-    for b in page.get_text("dict", sort=True)["blocks"]:
-        if b["type"] != 0:
+
+    for block in page.get_text(
+        "dict",
+        sort=True,
+    )["blocks"]:
+        if block["type"] != 0:
             continue
-        for line in b["lines"]:
-            spans = [s for s in line["spans"] if s["text"].strip() and s["text"].strip() not in {"←", "→"}]
-            if not spans:
-                continue
-            y0 = line["bbox"][1]
-            if y0 < 45 or y0 > page.rect.height - 35:
-                continue
-            txt = clean_str("".join(s["text"] for s in spans)).strip()
-            if not txt:
-                continue
-            is_bold = any("Bold" in s["font"] or (s["flags"] & 16) for s in spans)
-            lines.append({"bbox": pymupdf.Rect(line["bbox"]), "text": txt, "bold": is_bold})
 
-    bands = []
-    for m in sorted(markers, key=lambda x: (0 if x["rect"].x0 < 290 else 1, x["rect"].y0)):
-        mr = m["rect"]
-        col_side = "FR" if mr.x0 < 290 else "EN"
-        pad = 14.0 if ("←" in m["kind"] or "→" in m["kind"]) else 3.0
-        y0, y1 = mr.y0 - pad, mr.y1 + pad
-        if bands and bands[-1]["side"] == col_side and y0 <= bands[-1]["y1"] + 8.0:
-            bands[-1]["y1"] = max(bands[-1]["y1"], y1)
-            bands[-1]["kinds"].add(m["kind"])
-            bands[-1]["m_rect"].include_rect(mr)
-        else:
-            bands.append({"side": col_side, "y0": y0, "y1": y1, "kinds": {m["kind"]}, "m_rect": pymupdf.Rect(mr)})
+        for line in block["lines"]:
+            text = clean_str(
+                "".join(
+                    span["text"]
+                    for span in line["spans"]
+                    if span["text"].strip()
+                    not in {"←", "→"}
+                )
+            ).strip()
 
-    fr_bands = [b for b in bands if b["side"] == "FR"]
-    filtered = list(fr_bands)
-    for b in bands:
-        if b["side"] == "EN" and not any(min(b["y1"], fb["y1"]) - max(b["y0"], fb["y0"]) > 4.0 for fb in fr_bands):
-            filtered.append(b)
-    filtered.sort(key=lambda b: b["y0"])
+            if (
+                text
+                and 45
+                < line["bbox"][1]
+                < page.rect.height - 35
+            ):
+                lines.append(
+                    {
+                        "bbox": pymupdf.Rect(
+                            line["bbox"]
+                        ),
+                        "text": text,
+                    }
+                )
 
     blocks = []
-    for band in filtered:
-        col_lines = [ln for ln in lines if (ln["bbox"].x0 < 305 if band["side"] == "FR" else ln["bbox"].x0 >= 305)]
-        hit = [ln for ln in col_lines if ln["bbox"].y1 >= band["y0"] and ln["bbox"].y0 <= band["y1"]]
-        if not hit:
-            hit = [ln for ln in lines if ln["bbox"].y1 >= band["y0"] and ln["bbox"].y0 <= band["y1"]]
 
-        headings = [ln["text"] for ln in col_lines if ln["bold"] and ln["bbox"].y1 <= band["y0"]]
-        heading_ctx = f"[{headings[-1]}] " if headings else ""
-        lang_tag = "[EN seul] " if band["side"] == "EN" else ""
+    for marker in markers:
+        rect = marker["rect"]
 
-        if hit:
-            box = pymupdf.Rect(hit[0]["bbox"])
-            for ln in hit[1:]:
-                box.include_rect(ln["bbox"])
-            body = " ".join(ln["text"] for ln in hit)
+        nearby = [
+            line
+            for line in lines
+            if (
+                line["bbox"].y1
+                >= rect.y0 - 5
+                and line["bbox"].y0
+                <= rect.y1 + 5
+            )
+        ]
+
+        if nearby:
+            box = pymupdf.Rect(
+                nearby[0]["bbox"]
+            )
+
+            for line in nearby[1:]:
+                box.include_rect(
+                    line["bbox"]
+                )
+
+            text = " ".join(
+                line["text"]
+                for line in nearby
+            )
+
         else:
-            box = band["m_rect"]
-            body = "(Élément supprimé à cet emplacement)"
+            box = pymupdf.Rect(rect)
+            text = (
+                "Élément supprimé "
+                "à cet emplacement"
+            )
 
-        blocks.append({
-            "motif": " + ".join(sorted(band["kinds"])),
-            "texte": f"{lang_tag}{heading_ctx}{body}".strip(),
-            "bbox": [round(x, 1) for x in box],
-        })
+        blocks.append(
+            {
+                "motif": marker["kind"],
+                "texte": text,
+                "bbox": [
+                    round(box.x0, 1),
+                    round(box.y0, 1),
+                    round(box.x1, 1),
+                    round(box.y1, 1),
+                ],
+            }
+        )
 
     return blocks
 
 
-# =============================================================================
-# CALCUL DES COMPTEURS & EXTRACTION COMPLÈTE
-# =============================================================================
+def extract_previous_cycle_page_detail(
+    page,
+    markers,
+):
+    horizontal, vertical = (
+        get_table_grid(page)
+    )
 
-ENROUTE_CAT_ORDER = ["FIXs", "VOR / NDB", "Airways", "Zones P / R / D", "Espaces ATS", "Autres"]
+    if len(horizontal) >= 2:
+        blocks = extract_table_blocks(
+            page,
+            markers,
+            horizontal,
+            vertical,
+        )
+    else:
+        blocks = extract_prose_blocks(
+            page,
+            markers,
+        )
 
+    if not blocks:
+        return "", None
 
-def recompute_summaries(session: dict) -> dict:
-    items = session["items"]
-    meta = session["meta"]
+    details = []
+    combined_box = None
 
-    active_enroute = [it for it in items if not it["excluded"] and it["scope"] == "enroute"]
-    active_airports = [it for it in items if not it["excluded"] and it["scope"] == "airport"]
-    active_military = [it for it in items if not it["excluded"] and it["scope"] == "military"]
-    checked_items = [it for it in items if not it["excluded"] and it.get("checked")]
-    excluded_items = [it for it in items if it["excluded"]]
+    for block in blocks:
+        text = block["texte"].strip()
 
-    ad_stats = defaultdict(lambda: {"new": 0, "mod": 0, "del": 0, "data": 0, "txt": 0})
-    for it in active_airports:
-        oaci = it["oaci"] or "N/A"
-        if it["category"] == "Carte":
-            if it["action"] == "Nouvelle":
-                ad_stats[oaci]["new"] += 1
-            elif it["action"] == "Supprimée (NIL)":
-                ad_stats[oaci]["del"] += 1
+        if text and text not in details:
+            details.append(text)
+
+        if block.get("bbox"):
+            rect = pymupdf.Rect(
+                block["bbox"]
+            )
+
+            if combined_box is None:
+                combined_box = rect
             else:
-                ad_stats[oaci]["mod"] += 1
-        elif it["category"] == "Tableau DATA":
-            ad_stats[oaci]["data"] += 1
+                combined_box.include_rect(
+                    rect
+                )
+
+    bbox = (
+        [
+            round(combined_box.x0, 1),
+            round(combined_box.y0, 1),
+            round(combined_box.x1, 1),
+            round(combined_box.y1, 1),
+        ]
+        if combined_box
+        else None
+    )
+
+    return "\n".join(details), bbox
+
+
+# =============================================================================
+# COMPTEURS
+# =============================================================================
+
+ENROUTE_CAT_ORDER = [
+    "FIXs",
+    "VOR / NDB",
+    "Airways",
+    "Zones P / R / D",
+    "Espaces ATS",
+    "Autres",
+]
+
+
+def recompute_summaries(
+    session: dict,
+) -> dict:
+    items = session.get(
+        "items",
+        [],
+    )
+
+    metadata = session.get(
+        "meta",
+        {},
+    )
+
+    active_enroute = [
+        item
+        for item in items
+        if (
+            not item.get("excluded")
+            and item.get("scope")
+            == "enroute"
+        )
+    ]
+
+    active_airports = [
+        item
+        for item in items
+        if (
+            not item.get("excluded")
+            and item.get("scope")
+            == "airport"
+        )
+    ]
+
+    active_military = [
+        item
+        for item in items
+        if (
+            not item.get("excluded")
+            and item.get("scope")
+            == "military"
+        )
+    ]
+
+    excluded_items = [
+        item
+        for item in items
+        if item.get("excluded")
+    ]
+
+    checked_items = [
+        item
+        for item in items
+        if (
+            not item.get("excluded")
+            and item.get("checked")
+        )
+    ]
+
+    airport_stats = defaultdict(
+        lambda: {
+            "new": 0,
+            "mod": 0,
+            "del": 0,
+            "data": 0,
+            "txt": 0,
+        }
+    )
+
+    for item in active_airports:
+        oaci = (
+            item.get("oaci")
+            or "N/A"
+        )
+
+        if item.get("category") == "Carte":
+            if (
+                item.get("action")
+                == "Nouvelle"
+            ):
+                airport_stats[
+                    oaci
+                ]["new"] += 1
+            else:
+                airport_stats[
+                    oaci
+                ]["mod"] += 1
+
+        elif (
+            item.get("category")
+            == "Tableau DATA"
+        ):
+            airport_stats[
+                oaci
+            ]["data"] += 1
+
         else:
-            ad_stats[oaci]["txt"] += 1
+            airport_stats[
+                oaci
+            ]["txt"] += 1
 
-    ad_summary = []
-    for oaci in sorted(ad_stats):
-        st = ad_stats[oaci]
-        if st["new"] > 0 and st["del"] > 0:
-            diag = "Refonte de procédures (créations + suppressions)"
-        elif st["del"] > 0:
-            diag = "Suppression(s) de carte(s)"
-        elif st["new"] > 0:
-            diag = "Nouvelle(s) carte(s)"
-        elif st["mod"] > 0 or st["data"] > 0:
-            diag = "Mise à jour cartes / DATA"
+    # Les suppressions NIL restent dans l'inventaire du bulletin,
+    # mais servent toujours au diagnostic des aérodromes.
+    for event in session.get(
+        "bulletin_events",
+        [],
+    ):
+        if (
+            event.get("status")
+            == "SUPPRESSION_PAGE"
+            and event.get("scope")
+            == "airport"
+            and event.get("oaci")
+        ):
+            airport_stats[
+                event["oaci"]
+            ]["del"] += 1
+
+    airport_summary = []
+
+    for oaci in sorted(
+        airport_stats
+    ):
+        stats = airport_stats[oaci]
+
+        if (
+            stats["new"]
+            and stats["del"]
+        ):
+            diagnostic = (
+                "Refonte de procédures"
+            )
+
+        elif stats["del"]:
+            diagnostic = (
+                "Suppression(s) "
+                "de carte(s)"
+            )
+
+        elif stats["new"]:
+            diagnostic = (
+                "Nouvelle(s) carte(s)"
+            )
+
+        elif (
+            stats["mod"]
+            or stats["data"]
+        ):
+            diagnostic = (
+                "Mise à jour "
+                "cartes / DATA"
+            )
+
         else:
-            diag = "Texte AD 2 uniquement"
-        ad_summary.append({"oaci": oaci, "name": meta["oaci_names"].get(oaci, ""), **st, "diag": diag})
+            diagnostic = (
+                "Texte AD 2 uniquement"
+            )
 
-    enr_stats = {cat: {"total": 0, "important": 0} for cat in ENROUTE_CAT_ORDER}
-    for it in active_enroute:
-        cat = it["category"] if it["category"] in enr_stats else "Autres"
-        enr_stats[cat]["total"] += 1
-        if it["importance"] == "Important":
-            enr_stats[cat]["important"] += 1
-    enroute_summary = [{"category": cat, **enr_stats[cat]} for cat in ENROUTE_CAT_ORDER if enr_stats[cat]["total"] > 0]
+        airport_summary.append(
+            {
+                "oaci": oaci,
+                "name": metadata.get(
+                    "oaci_names",
+                    {},
+                ).get(oaci, ""),
+                **stats,
+                "diag": diagnostic,
+            }
+        )
 
-    mil_oacis = {it["oaci"] for it in active_military if it["oaci"]}
+    enroute_stats = {
+        category: {
+            "total": 0,
+            "important": 0,
+        }
+        for category
+        in ENROUTE_CAT_ORDER
+    }
+
+    for item in active_enroute:
+        category = item.get(
+            "category",
+            "Autres",
+        )
+
+        if category not in enroute_stats:
+            category = "Autres"
+
+        enroute_stats[
+            category
+        ]["total"] += 1
+
+        if (
+            item.get("importance")
+            == "Important"
+        ):
+            enroute_stats[
+                category
+            ]["important"] += 1
+
+    military_oacis = {
+        item.get("oaci")
+        for item in active_military
+        if item.get("oaci")
+    }
 
     session["kpis"] = {
-        "total_pages": session["total_pages"],
-        "enroute_total": len(active_enroute),
-        "enroute_important": sum(1 for it in active_enroute if it["importance"] == "Important"),
-        "airports_total": len(active_airports),
-        "airports_important": sum(1 for it in active_airports if it["importance"] == "Important"),
-        "airports_count": len(ad_stats),
-        "military_total": len(active_military),
-        "military_airports_count": len(mil_oacis),
-        "checked_total": len(checked_items),
-        "excluded_total": len(excluded_items),
-        "excluded_auto": sum(1 for it in excluded_items if it["exclude_source"] == "auto"),
-        "excluded_manual": sum(1 for it in excluded_items if it["exclude_source"] == "manual"),
-        "ai_failed": sum(1 for it in items if not it["excluded"] and it["scope"] != "military" and it["ai_status"] in ("pending", "failed")),
+        "total_pages": session.get(
+            "total_pages",
+            0,
+        ),
+
+        "bulletin_total": len(
+            session.get(
+                "bulletin_events",
+                [],
+            )
+        ),
+
+        "bulletin_pages_total": len(
+            session.get(
+                "bulletin_pages",
+                [],
+            )
+        ),
+
+        "enroute_total": len(
+            active_enroute
+        ),
+
+        "enroute_important": sum(
+            item.get("importance")
+            == "Important"
+            for item in active_enroute
+        ),
+
+        "airports_total": len(
+            active_airports
+        ),
+
+        "airports_important": sum(
+            item.get("importance")
+            == "Important"
+            for item in active_airports
+        ),
+
+        "airports_count": len(
+            airport_stats
+        ),
+
+        "military_total": len(
+            active_military
+        ),
+
+        "military_airports_count": len(
+            military_oacis
+        ),
+
+        "checked_total": len(
+            checked_items
+        ),
+
+        "excluded_total": len(
+            excluded_items
+        ),
+
+        "excluded_auto": sum(
+            item.get("exclude_source")
+            == "auto"
+            for item in excluded_items
+        ),
+
+        "excluded_manual": sum(
+            item.get("exclude_source")
+            == "manual"
+            for item in excluded_items
+        ),
+
+        "ai_failed": sum(
+            (
+                not item.get("excluded")
+                and item.get("scope")
+                != "military"
+                and item.get("ai_status")
+                in (
+                    "pending",
+                    "failed",
+                )
+            )
+            for item in items
+        ),
     }
-    session["ad_summary"] = ad_summary
-    session["enroute_summary"] = enroute_summary
+
+    session["ad_summary"] = (
+        airport_summary
+    )
+
+    session["enroute_summary"] = [
+        {
+            "category": category,
+            **enroute_stats[
+                category
+            ],
+        }
+        for category
+        in ENROUTE_CAT_ORDER
+        if enroute_stats[
+            category
+        ]["total"]
+    ]
+
     return session
 
+
+# =============================================================================
+# EXTRACTION PRINCIPALE
+# =============================================================================
 
 def extract_airac_pdf(
     pdf_path: Path,
     session_id: str,
-    on_progress: Callable[[int, str], None] | None = None,
+    on_progress: Callable[
+        [int, str],
+        None,
+    ] | None = None,
     project_dir: Path | None = None,
 ) -> dict:
-    def report(pct: int, msg: str):
+    def report(
+        percentage: int,
+        message: str,
+    ):
         if on_progress:
-            on_progress(pct, msg)
+            on_progress(
+                percentage,
+                message,
+            )
 
-    base = project_dir or Path(__file__).parent
-    mil_oaci = load_military_oaci(base)
-    excluded_chapters = load_excluded_chapters(base)
+    base_directory = (
+        project_dir
+        or Path(__file__).parent
+    )
+
+    military_oaci = load_military_oaci(
+        base_directory
+    )
+
+    excluded_chapters = (
+        load_excluded_chapters(
+            base_directory
+        )
+    )
 
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     mt_cache = {}
-    report(5, f"Lecture du bulletin ({total_pages} pages)...")
-    meta, bulletin = parse_bulletin(doc)
+
+    report(
+        5,
+        (
+            "Lecture du bulletin "
+            f"({total_pages} pages)..."
+        ),
+    )
+
+    metadata, bulletin = (
+        parse_bulletin_structured(
+            doc
+        )
+    )
+
+    bulletin_events = (
+        build_bulletin_events(
+            bulletin,
+            military_oaci,
+        )
+    )
+
+    bulletin_pages = (
+        build_bulletin_pages(
+            bulletin,
+            doc,
+            metadata[
+                "bulletin_end_page"
+            ],
+        )
+    )
 
     inserted_text_refs = {}
-    bulletin_charts_by_oaci = defaultdict(list)
+    bulletin_charts_by_oaci = (
+        defaultdict(list)
+    )
+
     items = []
-    uid_seq = 0
+    uid_sequence = 0
 
     def add_item(item: dict):
-        nonlocal uid_seq
-        uid_seq += 1
-        item["uid"] = f"i{uid_seq}"
-        item["checked"] = False
-        if item["scope"] == "airport" and item.get("oaci") in mil_oaci:
-            item["scope"] = "military"
-            if item["ai_status"] == "pending":
-                item["ai_status"] = "skipped"
-        reason = get_auto_exclude_reason(
-            ref=item["ref_aip"],
-            scope=item["scope"],
-            ad_name=item.get("ad_name", ""),
-            note_chg=item.get("summary", "") if item["category"] == "Carte" else "",
-            text_sample=item.get("extrait_brut", ""),
-            is_pagination=item.get("is_pagination", False),
-            excluded_chapters=excluded_chapters,
+        nonlocal uid_sequence
+
+        uid_sequence += 1
+
+        item["uid"] = (
+            f"i{uid_sequence}"
         )
-        if reason:
-            item["excluded"] = True
-            item["exclude_source"] = "auto"
-            item["exclude_reason"] = reason
-            if item["ai_status"] == "pending":
-                item["ai_status"] = "skipped"
-        else:
-            item["excluded"] = False
-            item["exclude_source"] = None
-            item["exclude_reason"] = ""
+
+        item.setdefault(
+            "checked",
+            False,
+        )
+
+        forced_reason = item.pop(
+            "forced_exclude_reason",
+            None,
+        )
+
+        if (
+            item["scope"] == "airport"
+            and item.get("oaci")
+            in military_oaci
+        ):
+            item["scope"] = (
+                "military"
+            )
+
+            if (
+                item.get("ai_status")
+                == "pending"
+            ):
+                item["ai_status"] = (
+                    "skipped"
+                )
+
+        reason = get_auto_exclude_reason(
+            ref=item.get(
+                "ref_aip",
+                "",
+            ),
+            scope=item["scope"],
+            ad_name=item.get(
+                "ad_name",
+                "",
+            ),
+            note_chg=(
+                item.get("summary", "")
+                if item.get("category")
+                == "Carte"
+                else ""
+            ),
+            text_sample=item.get(
+                "extrait_brut",
+                "",
+            ),
+            is_pagination=item.get(
+                "is_pagination",
+                False,
+            ),
+            excluded_chapters=(
+                excluded_chapters
+            ),
+        )
+
+        if not reason:
+            reason = forced_reason
+
+        item["excluded"] = bool(
+            reason
+        )
+
+        item["exclude_source"] = (
+            "auto"
+            if reason
+            else None
+        )
+
+        item["exclude_reason"] = (
+            reason or ""
+        )
+
+        if (
+            reason
+            and item.get("ai_status")
+            == "pending"
+        ):
+            item["ai_status"] = (
+                "skipped"
+            )
+
         items.append(item)
 
-    # 1. Traitement du bulletin (suppressions NIL + index des pages/cartes)
-    for e in bulletin:
-        if e["ref"].startswith(("GEN 0.2", "GEN 0.4")):
+    # -------------------------------------------------------------------------
+    # INDEX DU BULLETIN POUR LE MOTEUR
+    # -------------------------------------------------------------------------
+
+    for entry in bulletin:
+        reference = entry["ref"]
+
+        if reference.startswith(
+            (
+                "GEN 0.2",
+                "GEN 0.4",
+            )
+        ):
             continue
-        p_h = round(doc[min(e["page_bulletin"] - 1, total_pages - 1)].rect.height, 1)
-        if e["statut"] == "SUPPRESSION_PAGE":
-            if e["is_chart"] or e["ref"].startswith("AD 2"):
-                short_name = re.sub(rf"^AD\s+2\s+{e['oaci']}\s*", "", e["ref"]) if e["oaci"] else e["ref"]
-                nature, imp = classify_chart_change("Supprimée (NIL)", "", short_name)
-                add_item({
-                    "scope": "airport", "category": "Carte" if e["is_chart"] else "Texte AD 2",
-                    "oaci": e["oaci"], "ad_name": meta["oaci_names"].get(e["oaci"], ""),
-                    "chapitre": get_chapter(e["ref"]), "ref_aip": short_name or e["ref"],
-                    "page_label": f"Bulletin p.{e['page_bulletin']}", "pdf_page_num": e["page_bulletin"], "page_h": p_h,
-                    "action": "Supprimée (NIL)", "nature": nature, "importance": imp,
-                    "summary": "Page / carte retirée de l'AIP (mention NIL au bulletin)",
-                    "extrait_brut": f"Suppression définitive au bulletin : {e['ref']}",
-                    "ai_status": "skipped", "is_pagination": False, "bbox": None,
-                    "sort_key": [e["oaci"], 0, e["page_bulletin"]],
-                })
-            else:
-                nature, imp = classify_text_section(e["ref"], has_markers=True, statut="SUPPRESSION_PAGE")
-                cat = get_enroute_category(e["ref"])
-                add_item({
-                    "scope": "enroute", "category": cat, "oaci": "", "ad_name": "",
-                    "chapitre": get_chapter(e["ref"]), "ref_aip": e["ref"],
-                    "page_label": f"Bulletin p.{e['page_bulletin']}", "pdf_page_num": e["page_bulletin"], "page_h": p_h,
-                    "action": "Supprimée (NIL)", "nature": nature,
-                    "importance": "Important" if imp != "Routine" else "Routine",
-                    "summary": f"Suppression définitive de la page {e['ref']} (NIL au bulletin).",
-                    "extrait_brut": f"Page {e['ref']} retirée sans remplaçante.",
-                    "ai_status": "skipped", "is_pagination": False, "bbox": None,
-                    "sort_key": [ENROUTE_CAT_ORDER.index(cat), e["page_bulletin"], 0],
-                })
+
+        # Une suppression NIL n'existe plus dans les pages de contenu.
+        if (
+            entry["statut"]
+            == "SUPPRESSION_PAGE"
+        ):
+            continue
+
+        inserted_reference = (
+            entry.get(
+                "page_inserer"
+            )
+            or reference
+        )
+
+        if entry["is_chart"]:
+            bulletin_charts_by_oaci[
+                entry["oaci"]
+            ].append(
+                {
+                    "ref": (
+                        inserted_reference
+                    ),
+                    "statut": (
+                        entry["statut"]
+                    ),
+                    "used": False,
+                }
+            )
+
         else:
-            if e["is_chart"]:
-                bulletin_charts_by_oaci[e["oaci"]].append({"ref": e["ref"], "statut": e["statut"], "used": False})
-            else:
-                inserted_text_refs[e["ref"]] = e["statut"]
+            inserted_text_refs[
+                inserted_reference
+            ] = entry["statut"]
 
-    if meta["short_cycle"]:
-        chg_re = re.compile(rf"AMDT\s+{re.escape(meta['short_cycle'])}\s*CHG\s*:\s*([^\n]+)", re.IGNORECASE)
-        amdt_re = re.compile(rf"\bAMDT\s+{re.escape(meta['short_cycle'])}\b", re.IGNORECASE)
+    if metadata["short_cycle"]:
+        chg_regex = re.compile(
+            rf"AMDT\s+"
+            rf"{re.escape(metadata['short_cycle'])}"
+            rf"\s*CHG\s*:\s*([^\n]+)",
+            re.I,
+        )
+
+        amendment_regex = re.compile(
+            rf"\bAMDT\s+"
+            rf"{re.escape(metadata['short_cycle'])}"
+            rf"\b",
+            re.I,
+        )
+
     else:
-        chg_re = re.compile(r"AMDT\s+\d+/\d+\s*CHG\s*:\s*([^\n]+)", re.IGNORECASE)
-        amdt_re = re.compile(r"\bAMDT\s+\d+/\d+\b", re.IGNORECASE)
+        chg_regex = re.compile(
+            r"AMDT\s+\d+/\d+"
+            r"\s*CHG\s*:\s*([^\n]+)",
+            re.I,
+        )
 
-    start_pno = meta["bulletin_end_page"]
-    span_pages = max(1, total_pages - start_pno)
+        amendment_regex = re.compile(
+            r"\bAMDT\s+\d+/\d+\b",
+            re.I,
+        )
 
-    # 2. Parcours des pages de contenu
-    for pno in range(start_pno, total_pages):
-        if (pno - start_pno) % 15 == 0:
-            pct = 8 + int(32 * (pno - start_pno) / span_pages)
-            report(pct, f"Analyse des pages du PDF ({pno + 1}/{total_pages})...")
+    start_index = metadata[
+        "bulletin_end_page"
+    ]
 
-        page = doc[pno]
-        info = get_page_info(doc, page, mt_cache)
-        full_txt = info["full_txt"]
-        aip_ref = info["aip_ref"]
+    content_count = max(
+        1,
+        total_pages - start_index,
+    )
+
+    # -------------------------------------------------------------------------
+    # PAGES DE CONTENU
+    # -------------------------------------------------------------------------
+
+    for page_index in range(
+        start_index,
+        total_pages,
+    ):
+        if (
+            page_index - start_index
+        ) % 15 == 0:
+            report(
+                8 + int(
+                    32
+                    * (
+                        page_index
+                        - start_index
+                    )
+                    / content_count
+                ),
+                (
+                    "Analyse des pages "
+                    f"({page_index + 1}/"
+                    f"{total_pages})..."
+                ),
+            )
+
+        page = doc[page_index]
+
+        info = get_page_info(
+            doc,
+            page,
+            mt_cache,
+        )
+
+        full_text = info[
+            "full_txt"
+        ]
+
+        reference = info[
+            "aip_ref"
+        ]
+
         oaci = info["oaci"]
 
-        if not full_txt.strip() or aip_ref.startswith(("GEN 0.2", "GEN 0.4")):
+        if (
+            not full_text.strip()
+            or reference.startswith(
+                (
+                    "GEN 0.2",
+                    "GEN 0.4",
+                )
+            )
+        ):
             continue
 
-        # Recherche exacte de la ligne "AMDT XX/YY CHG : ..." (avec sa bbox précise)
-        m_chg = None
+        # Recherche du pied de page CHG.
+        chg_match = None
         chg_box = None
-        for line_txt, line_bbox in info["bot_lines"]:
-            m = chg_re.search(line_txt)
-            if m:
-                m_chg = m
-                chg_box = line_bbox
+
+        for line_text, line_box in info[
+            "bot_lines"
+        ]:
+            match = chg_regex.search(
+                line_text
+            )
+
+            if match:
+                chg_match = match
+                chg_box = line_box
                 break
-        if m_chg is None:
-            m_chg = chg_re.search(full_txt)
-            chg_box = [20.0, round(page.rect.height - 65, 1), round(min(page.rect.width - 20, 620.0), 1), round(page.rect.height - 10, 1)]
 
-        has_current_tag = bool(meta["amdt_tag"] and info["page_tag"] == meta["amdt_tag"])
-        has_current_amdt = bool(amdt_re.search(full_txt) or (meta["eff_date"] and meta["eff_date"] in full_txt))
+        if chg_match is None:
+            chg_match = (
+                chg_regex.search(
+                    full_text
+                )
+            )
 
-        # --- CAS A : CARTE AVEC MENTION EXPLICITE "AMDT XX/YY CHG :" (civiles © SIA ET militaires © DIA) ---
-        if m_chg and not info["is_ad2_text_page"]:
-            note = clean_chg_note(m_chg.group(0))
-            if oaci and (info["chart_ref"] or oaci in bulletin_charts_by_oaci or "AD 2" in full_txt):
-                candidates = [c for c in bulletin_charts_by_oaci.get(oaci, []) if not c["used"]]
-                matched = None
-                if candidates:
-                    ref_target = (info["chart_ref"] or full_txt).upper()
-                    best_score, best_c = -1, None
-                    for c in candidates:
-                        if info["chart_ref"] and norm_ref(c["ref"]) == norm_ref(info["chart_ref"]):
-                            best_c = c
-                            break
-                        toks = [t for t in c["ref"].split()[3:] if len(t) >= 2]
-                        sc = sum(1 for t in toks if t in ref_target)
-                        if sc > best_score:
-                            best_score, best_c = sc, c
-                    if best_c and (best_score > 0 or (info["chart_ref"] and norm_ref(best_c["ref"]) == norm_ref(info["chart_ref"]))):
-                        matched = best_c
-                        matched["used"] = True
+            if chg_match:
+                chg_box = [
+                    20.0,
+                    round(
+                        page.rect.height
+                        - 65,
+                        1,
+                    ),
+                    round(
+                        page.rect.width
+                        - 20,
+                        1,
+                    ),
+                    round(
+                        page.rect.height
+                        - 10,
+                        1,
+                    ),
+                ]
 
-                official_ref = info["chart_ref"] or (matched["ref"] if matched else f"AD 2 {oaci} CARTE")
-                short_chart = re.sub(rf"^AD\s+2\s+{oaci}\s*", "", official_ref).strip() or official_ref
-                statut_chart = matched["statut"] if matched else "MODIFICATION_PAGE"
-                action = "Nouvelle" if (statut_chart == "NOUVELLE_PAGE" or re.search(r"1[èe]re\s+[ée]dition|1st\s+edition", note, re.I)) else "Modifiée"
-                nature, imp = classify_chart_change(action, note, short_chart)
+        current_tag = bool(
+            metadata["amdt_tag"]
+            and info["page_tag"]
+            == metadata["amdt_tag"]
+        )
 
-                add_item({
-                    "scope": "airport", "category": "Carte", "oaci": oaci,
-                    "ad_name": meta["oaci_names"].get(oaci, ""), "chapitre": f"AD 2 {oaci}",
-                    "ref_aip": short_chart, "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                    "action": action, "nature": nature, "importance": imp,
-                    "summary": note, "extrait_brut": m_chg.group(0).strip(),
-                    "ai_status": "skipped", "is_pagination": False, "bbox": chg_box,
-                    "sort_key": [oaci, 1, pno + 1],
-                })
-            else:
-                cat = get_enroute_category(aip_ref)
-                nature, imp = classify_text_section(aip_ref, has_markers=True, statut="MODIFICATION_PAGE")
-                add_item({
-                    "scope": "enroute", "category": cat, "oaci": "", "ad_name": "",
-                    "chapitre": get_chapter(aip_ref), "ref_aip": aip_ref or "CARTE ENR",
-                    "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                    "action": "Carte (CHG)", "nature": nature, "importance": imp,
-                    "summary": note, "extrait_brut": m_chg.group(0).strip(),
-                    "ai_status": "skipped", "is_pagination": False, "bbox": chg_box,
-                    "sort_key": [ENROUTE_CAT_ORDER.index(cat), pno + 1, 0],
-                })
-            continue
+        current_amendment = bool(
+            amendment_regex.search(
+                full_text
+            )
+            or (
+                metadata["eff_date"]
+                and metadata["eff_date"]
+                in full_text
+            )
+        )
 
-        # --- CAS B : FEUILLE AD 2 DATA / CARTE SANS "CHG :" (ex: p.485 POINTS / REPERES avec flèches → / ←) ---
-        if info["chart_ref"] and not info["is_ad2_text_page"] and oaci:
-            if not (has_current_amdt or has_current_tag):
-                continue
-            markers = detect_markers(page) if not info["has_mt_fonts"] else []
-            short_chart = re.sub(rf"^AD\s+2\s+{oaci}\s*", "", info["chart_ref"]).strip() or info["chart_ref"]
+        # ---------------------------------------------------------------------
+        # PAGE EN REGARD D'UN ANCIEN CYCLE
+        # ---------------------------------------------------------------------
+
+        announced = (
+            reference
+            in inserted_text_refs
+        )
+
+        if (
+            not announced
+            and oaci
+            and info["chart_ref"]
+        ):
+            normalized_chart = norm_ref(
+                info["chart_ref"]
+            )
+
+            announced = any(
+                norm_ref(
+                    candidate["ref"]
+                )
+                == normalized_chart
+                for candidate
+                in bulletin_charts_by_oaci.get(
+                    oaci,
+                    [],
+                )
+            )
+
+        previous_cycle = (
+            is_older_amdt_tag(
+                info["page_tag"],
+                metadata["amdt_tag"],
+            )
+        )
+
+        if (
+            not announced
+            and not current_tag
+            and previous_cycle
+        ):
+            markers = detect_markers(
+                page
+            )
 
             if markers:
-                h_rules, v_rules = get_table_grid(page)
-                title_lines = [ln.strip() for ln in full_txt.splitlines()[:4] if ln.strip() and ln.strip() != "DATA"]
-                title_ctx = f"{oaci} {short_chart} — {' / '.join(title_lines[:2])}"
-                blocks = extract_table_blocks(page, markers, h_rules, v_rules, title_ctx=title_ctx) if len(h_rules) >= 2 else extract_prose_blocks(page, markers)
-                for b_idx, b in enumerate(blocks):
-                    add_item({
-                        "scope": "airport", "category": "Tableau DATA", "oaci": oaci,
-                        "ad_name": meta["oaci_names"].get(oaci, ""), "chapitre": f"AD 2 {oaci}",
-                        "ref_aip": short_chart, "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                        "action": b["motif"], "nature": "Tableau DATA / Repères", "importance": "Important",
-                        "summary": "", "extrait_brut": b["texte"],
-                        "ai_status": "pending", "is_pagination": False, "bbox": b["bbox"],
-                        "sort_key": [oaci, 2, pno + 1, b_idx],
-                    })
+                detail, bbox = (
+                    extract_previous_cycle_page_detail(
+                        page,
+                        markers,
+                    )
+                )
+
+                airport_page = bool(
+                    (
+                        reference
+                        and reference.startswith(
+                            "AD 2"
+                        )
+                    )
+                    or (
+                        info[
+                            "is_ad2_text_page"
+                        ]
+                        and oaci
+                    )
+                )
+
+                scope = (
+                    "airport"
+                    if airport_page
+                    else "enroute"
+                )
+
+                category = (
+                    "Texte AD 2"
+                    if airport_page
+                    else get_enroute_category(
+                        reference
+                    )
+                )
+
+                add_item(
+                    {
+                        "scope": scope,
+                        "category": category,
+                        "oaci": (
+                            oaci
+                            if airport_page
+                            else ""
+                        ),
+                        "ad_name": (
+                            metadata[
+                                "oaci_names"
+                            ].get(oaci, "")
+                            if airport_page
+                            else ""
+                        ),
+                        "chapitre": (
+                            get_chapter(
+                                reference
+                            )
+                        ),
+                        "ref_aip": (
+                            reference
+                            or (
+                                "PAGE PDF "
+                                f"{page_index + 1}"
+                            )
+                        ),
+                        "page_label": (
+                            f"p.{page_index + 1}"
+                        ),
+                        "pdf_page_num": (
+                            page_index + 1
+                        ),
+                        "page_h": info[
+                            "page_h"
+                        ],
+                        "action": (
+                            "Ancien marqueur"
+                        ),
+                        "nature": (
+                            "Page en regard / "
+                            "cycle précédent"
+                        ),
+                        "importance": (
+                            "Routine"
+                        ),
+                        "summary": (
+                            detail
+                            or (
+                                "Ancien marqueur "
+                                "détecté"
+                            )
+                        ),
+                        "extrait_brut": (
+                            "Page issue du cycle "
+                            f"{format_amdt_tag(info['page_tag'])}, "
+                            "incluse en page en regard "
+                            f"dans {metadata['full_cycle']}.\n\n"
+                            f"{detail}"
+                        ),
+                        "ai_status": (
+                            "skipped"
+                        ),
+                        "is_pagination": (
+                            False
+                        ),
+                        "bbox": bbox,
+                        "sort_key": [
+                            (
+                                oaci
+                                if airport_page
+                                else ENROUTE_CAT_ORDER.index(
+                                    category
+                                )
+                            ),
+                            9,
+                            page_index + 1,
+                        ],
+                        "forced_exclude_reason": (
+                            "Page en regard "
+                            "(cycle précédent)"
+                        ),
+                    }
+                )
+
                 continue
 
-            new_cands = [c for c in bulletin_charts_by_oaci.get(oaci, []) if not c["used"] and c["statut"] == "NOUVELLE_PAGE"]
-            matched_new = None
-            ref_target = info["chart_ref"].upper()
-            for c in new_cands:
-                toks = [t for t in c["ref"].split()[3:] if len(t) >= 2]
-                if toks and sum(1 for t in toks if t in ref_target) >= max(1, len(toks) // 2):
-                    matched_new = c
-                    break
-            if matched_new:
-                matched_new["used"] = True
-                short_new = re.sub(rf"^AD\s+2\s+{oaci}\s*", "", matched_new["ref"]).strip() or matched_new["ref"]
-                add_item({
-                    "scope": "airport", "category": "Carte", "oaci": oaci,
-                    "ad_name": meta["oaci_names"].get(oaci, ""), "chapitre": f"AD 2 {oaci}",
-                    "ref_aip": short_new, "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                    "action": "Nouvelle", "nature": "Nouvelle carte / procédure", "importance": "Important",
-                    "summary": "Nouvelle carte ajoutée au bulletin (1ère édition / NIL)",
-                    "extrait_brut": matched_new["ref"],
-                    "ai_status": "skipped", "is_pagination": False, "bbox": None,
-                    "sort_key": [oaci, 1, pno + 1],
-                })
+        # ---------------------------------------------------------------------
+        # CARTE AVEC CHG
+        # ---------------------------------------------------------------------
+
+        if (
+            chg_match
+            and not info[
+                "is_ad2_text_page"
+            ]
+        ):
+            note = clean_chg_note(
+                chg_match.group(0)
+            )
+
+            if oaci:
+                candidates = [
+                    candidate
+                    for candidate
+                    in bulletin_charts_by_oaci.get(
+                        oaci,
+                        [],
+                    )
+                    if not candidate[
+                        "used"
+                    ]
+                ]
+
+                matched_candidate = None
+
+                if candidates:
+                    target_reference = (
+                        info["chart_ref"]
+                        or full_text
+                    ).upper()
+
+                    best_score = -1
+                    best_candidate = None
+
+                    for candidate in candidates:
+                        if (
+                            info["chart_ref"]
+                            and norm_ref(
+                                candidate["ref"]
+                            )
+                            == norm_ref(
+                                info["chart_ref"]
+                            )
+                        ):
+                            best_candidate = (
+                                candidate
+                            )
+                            break
+
+                        tokens = [
+                            token
+                            for token
+                            in candidate[
+                                "ref"
+                            ].split()[3:]
+                            if len(token) >= 2
+                        ]
+
+                        score = sum(
+                            1
+                            for token in tokens
+                            if token
+                            in target_reference
+                        )
+
+                        if score > best_score:
+                            best_score = score
+                            best_candidate = (
+                                candidate
+                            )
+
+                    if best_candidate:
+                        matched_candidate = (
+                            best_candidate
+                        )
+
+                        matched_candidate[
+                            "used"
+                        ] = True
+
+                chart_reference = (
+                    info["chart_ref"]
+                    or (
+                        matched_candidate[
+                            "ref"
+                        ]
+                        if matched_candidate
+                        else (
+                            f"AD 2 "
+                            f"{oaci} CARTE"
+                        )
+                    )
+                )
+
+                short_reference = re.sub(
+                    rf"^AD\s+2\s+"
+                    rf"{oaci}\s*",
+                    "",
+                    chart_reference,
+                ).strip()
+
+                chart_status = (
+                    matched_candidate[
+                        "statut"
+                    ]
+                    if matched_candidate
+                    else (
+                        "MODIFICATION_PAGE"
+                    )
+                )
+
+                action = (
+                    "Nouvelle"
+                    if (
+                        chart_status
+                        == "NOUVELLE_PAGE"
+                        or re.search(
+                            r"1[èe]re\s+"
+                            r"[ée]dition|"
+                            r"1st\s+edition",
+                            note,
+                            re.I,
+                        )
+                    )
+                    else "Modifiée"
+                )
+
+                nature, importance = (
+                    classify_chart_change(
+                        action,
+                        note,
+                        short_reference,
+                    )
+                )
+
+                add_item(
+                    {
+                        "scope": (
+                            "airport"
+                        ),
+                        "category": (
+                            "Carte"
+                        ),
+                        "oaci": oaci,
+                        "ad_name": (
+                            metadata[
+                                "oaci_names"
+                            ].get(
+                                oaci,
+                                "",
+                            )
+                        ),
+                        "chapitre": (
+                            f"AD 2 {oaci}"
+                        ),
+                        "ref_aip": (
+                            short_reference
+                        ),
+                        "page_label": (
+                            f"p.{page_index + 1}"
+                        ),
+                        "pdf_page_num": (
+                            page_index + 1
+                        ),
+                        "page_h": info[
+                            "page_h"
+                        ],
+                        "action": action,
+                        "nature": nature,
+                        "importance": (
+                            importance
+                        ),
+                        "summary": note,
+                        "extrait_brut": (
+                            chg_match
+                            .group(0)
+                            .strip()
+                        ),
+                        "ai_status": (
+                            "skipped"
+                        ),
+                        "is_pagination": (
+                            False
+                        ),
+                        "bbox": chg_box,
+                        "sort_key": [
+                            oaci,
+                            1,
+                            page_index + 1,
+                        ],
+                    }
+                )
+
             continue
 
-        # --- CAS C : PAGE TEXTE / TABLEAU (GEN, ENR, AD 1, AD 2 texte ex: p.353 LFKJ, AD 3) ---
-        in_bulletin = aip_ref in inserted_text_refs
-        if not in_bulletin and not has_current_tag:
+        # ---------------------------------------------------------------------
+        # FEUILLE DATA OU CARTE SANS CHG
+        # ---------------------------------------------------------------------
+
+        if (
+            info["chart_ref"]
+            and not info[
+                "is_ad2_text_page"
+            ]
+            and oaci
+        ):
+            if not (
+                current_amendment
+                or current_tag
+            ):
+                continue
+
+            markers = (
+                detect_markers(page)
+                if not info[
+                    "has_mt_fonts"
+                ]
+                else []
+            )
+
+            short_reference = re.sub(
+                rf"^AD\s+2\s+"
+                rf"{oaci}\s*",
+                "",
+                info["chart_ref"],
+            ).strip()
+
+            if markers:
+                horizontal, vertical = (
+                    get_table_grid(
+                        page
+                    )
+                )
+
+                if len(horizontal) >= 2:
+                    blocks = (
+                        extract_table_blocks(
+                            page,
+                            markers,
+                            horizontal,
+                            vertical,
+                            info[
+                                "chart_ref"
+                            ],
+                        )
+                    )
+                else:
+                    blocks = (
+                        extract_prose_blocks(
+                            page,
+                            markers,
+                        )
+                    )
+
+                for block_index, block in enumerate(
+                    blocks
+                ):
+                    add_item(
+                        {
+                            "scope": (
+                                "airport"
+                            ),
+                            "category": (
+                                "Tableau DATA"
+                            ),
+                            "oaci": oaci,
+                            "ad_name": (
+                                metadata[
+                                    "oaci_names"
+                                ].get(
+                                    oaci,
+                                    "",
+                                )
+                            ),
+                            "chapitre": (
+                                f"AD 2 {oaci}"
+                            ),
+                            "ref_aip": (
+                                short_reference
+                            ),
+                            "page_label": (
+                                f"p.{page_index + 1}"
+                            ),
+                            "pdf_page_num": (
+                                page_index + 1
+                            ),
+                            "page_h": info[
+                                "page_h"
+                            ],
+                            "action": block[
+                                "motif"
+                            ],
+                            "nature": (
+                                "Tableau DATA / "
+                                "Repères"
+                            ),
+                            "importance": (
+                                "Important"
+                            ),
+                            "summary": "",
+                            "extrait_brut": block[
+                                "texte"
+                            ],
+                            "ai_status": (
+                                "pending"
+                            ),
+                            "is_pagination": (
+                                False
+                            ),
+                            "bbox": block[
+                                "bbox"
+                            ],
+                            "sort_key": [
+                                oaci,
+                                2,
+                                page_index + 1,
+                                block_index,
+                            ],
+                        }
+                    )
+
+                continue
+
+            # Carte nouvelle sans marqueur ni note CHG.
+            new_candidates = [
+                candidate
+                for candidate
+                in bulletin_charts_by_oaci.get(
+                    oaci,
+                    [],
+                )
+                if (
+                    not candidate["used"]
+                    and candidate[
+                        "statut"
+                    ] == "NOUVELLE_PAGE"
+                )
+            ]
+
+            if new_candidates:
+                matched_new = (
+                    new_candidates[0]
+                )
+
+                matched_new["used"] = (
+                    True
+                )
+
+                short_new = re.sub(
+                    rf"^AD\s+2\s+"
+                    rf"{oaci}\s*",
+                    "",
+                    matched_new["ref"],
+                ).strip()
+
+                add_item(
+                    {
+                        "scope": (
+                            "airport"
+                        ),
+                        "category": (
+                            "Carte"
+                        ),
+                        "oaci": oaci,
+                        "ad_name": (
+                            metadata[
+                                "oaci_names"
+                            ].get(
+                                oaci,
+                                "",
+                            )
+                        ),
+                        "chapitre": (
+                            f"AD 2 {oaci}"
+                        ),
+                        "ref_aip": (
+                            short_new
+                        ),
+                        "page_label": (
+                            f"p.{page_index + 1}"
+                        ),
+                        "pdf_page_num": (
+                            page_index + 1
+                        ),
+                        "page_h": info[
+                            "page_h"
+                        ],
+                        "action": (
+                            "Nouvelle"
+                        ),
+                        "nature": (
+                            "Nouvelle carte / "
+                            "procédure"
+                        ),
+                        "importance": (
+                            "Important"
+                        ),
+                        "summary": (
+                            "Nouvelle carte "
+                            "annoncée au bulletin"
+                        ),
+                        "extrait_brut": (
+                            matched_new["ref"]
+                        ),
+                        "ai_status": (
+                            "skipped"
+                        ),
+                        "is_pagination": (
+                            False
+                        ),
+                        "bbox": None,
+                        "sort_key": [
+                            oaci,
+                            1,
+                            page_index + 1,
+                        ],
+                    }
+                )
+
             continue
 
-        statut_page = inserted_text_refs.get(aip_ref, "MODIFICATION_PAGE")
-        markers = detect_markers(page)
-        is_airport_scope = bool(aip_ref.startswith("AD 2") or (info["is_ad2_text_page"] and oaci))
-        scope = "airport" if is_airport_scope else "enroute"
-        cat = "Texte AD 2" if is_airport_scope else get_enroute_category(aip_ref)
-        ad_name = meta["oaci_names"].get(oaci, "") if is_airport_scope else ""
+        # ---------------------------------------------------------------------
+        # PAGE TEXTE NORMALE
+        # ---------------------------------------------------------------------
+
+        in_bulletin = (
+            reference
+            in inserted_text_refs
+        )
+
+        if (
+            not in_bulletin
+            and not current_tag
+        ):
+            continue
+
+        page_status = (
+            inserted_text_refs.get(
+                reference,
+                "MODIFICATION_PAGE",
+            )
+        )
+
+        markers = detect_markers(
+            page
+        )
+
+        airport_scope = bool(
+            (
+                reference
+                and reference.startswith(
+                    "AD 2"
+                )
+            )
+            or (
+                info[
+                    "is_ad2_text_page"
+                ]
+                and oaci
+            )
+        )
+
+        scope = (
+            "airport"
+            if airport_scope
+            else "enroute"
+        )
+
+        category = (
+            "Texte AD 2"
+            if airport_scope
+            else get_enroute_category(
+                reference
+            )
+        )
 
         if markers:
-            h_rules, v_rules = get_table_grid(page)
-            blocks = extract_table_blocks(page, markers, h_rules, v_rules) if len(h_rules) >= 2 else extract_prose_blocks(page, markers)
-            nature, imp = classify_text_section(aip_ref, has_markers=True, statut=statut_page)
+            horizontal, vertical = (
+                get_table_grid(page)
+            )
 
-            for b_idx, b in enumerate(blocks):
-                add_item({
-                    "scope": scope, "category": cat, "oaci": oaci if is_airport_scope else "",
-                    "ad_name": ad_name, "chapitre": get_chapter(aip_ref), "ref_aip": aip_ref,
-                    "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                    "action": b["motif"], "nature": nature, "importance": imp,
-                    "summary": "", "extrait_brut": b["texte"],
-                    "ai_status": "pending", "is_pagination": False, "bbox": b["bbox"],
-                    "sort_key": [oaci, 3, pno + 1, b_idx] if is_airport_scope else [ENROUTE_CAT_ORDER.index(cat), pno + 1, b_idx],
-                })
+            if len(horizontal) >= 2:
+                blocks = (
+                    extract_table_blocks(
+                        page,
+                        markers,
+                        horizontal,
+                        vertical,
+                    )
+                )
+            else:
+                blocks = (
+                    extract_prose_blocks(
+                        page,
+                        markers,
+                    )
+                )
+
+            nature, importance = (
+                classify_text_section(
+                    reference,
+                    True,
+                    page_status,
+                )
+            )
+
+            for block_index, block in enumerate(
+                blocks
+            ):
+                add_item(
+                    {
+                        "scope": scope,
+                        "category": category,
+                        "oaci": (
+                            oaci
+                            if airport_scope
+                            else ""
+                        ),
+                        "ad_name": (
+                            metadata[
+                                "oaci_names"
+                            ].get(
+                                oaci,
+                                "",
+                            )
+                            if airport_scope
+                            else ""
+                        ),
+                        "chapitre": (
+                            get_chapter(
+                                reference
+                            )
+                        ),
+                        "ref_aip": (
+                            reference
+                        ),
+                        "page_label": (
+                            f"p.{page_index + 1}"
+                        ),
+                        "pdf_page_num": (
+                            page_index + 1
+                        ),
+                        "page_h": info[
+                            "page_h"
+                        ],
+                        "action": block[
+                            "motif"
+                        ],
+                        "nature": nature,
+                        "importance": (
+                            importance
+                        ),
+                        "summary": "",
+                        "extrait_brut": block[
+                            "texte"
+                        ],
+                        "ai_status": (
+                            "pending"
+                        ),
+                        "is_pagination": (
+                            False
+                        ),
+                        "bbox": block[
+                            "bbox"
+                        ],
+                        "sort_key": [
+                            (
+                                oaci
+                                if airport_scope
+                                else ENROUTE_CAT_ORDER.index(
+                                    category
+                                )
+                            ),
+                            3,
+                            page_index + 1,
+                            block_index,
+                        ],
+                    }
+                )
+
         else:
-            extrait = " ".join(ln.strip() for ln in full_txt.splitlines() if ln.strip() and "~~~eaip" not in ln and "AIP FRANCE" not in ln)[:500]
-            nature, imp = classify_text_section(aip_ref, has_markers=False, statut=statut_page)
-            is_new = statut_page == "NOUVELLE_PAGE"
-            add_item({
-                "scope": scope, "category": cat, "oaci": oaci if is_airport_scope else "",
-                "ad_name": ad_name, "chapitre": get_chapter(aip_ref), "ref_aip": aip_ref,
-                "page_label": f"p.{pno + 1}", "pdf_page_num": pno + 1, "page_h": info["page_h"],
-                "action": "Nouvelle page" if is_new else "Sans marqueur",
-                "nature": nature, "importance": imp,
-                "summary": "" if is_new else "Aucun marqueur détecté (réédition probable pour décalage de pagination).",
-                "extrait_brut": extrait,
-                "ai_status": "pending" if is_new else "skipped",
-                "is_pagination": not is_new,
-                "bbox": [25.0, 45.0, round(page.rect.width - 25, 1), round(page.rect.height - 35, 1)] if is_new else None,
-                "sort_key": [oaci, 4, pno + 1, 0] if is_airport_scope else [ENROUTE_CAT_ORDER.index(cat), pno + 1, 0],
-            })
+            new_page = (
+                page_status
+                == "NOUVELLE_PAGE"
+            )
+
+            nature, importance = (
+                classify_text_section(
+                    reference,
+                    False,
+                    page_status,
+                )
+            )
+
+            add_item(
+                {
+                    "scope": scope,
+                    "category": category,
+                    "oaci": (
+                        oaci
+                        if airport_scope
+                        else ""
+                    ),
+                    "ad_name": (
+                        metadata[
+                            "oaci_names"
+                        ].get(oaci, "")
+                        if airport_scope
+                        else ""
+                    ),
+                    "chapitre": (
+                        get_chapter(
+                            reference
+                        )
+                    ),
+                    "ref_aip": reference,
+                    "page_label": (
+                        f"p.{page_index + 1}"
+                    ),
+                    "pdf_page_num": (
+                        page_index + 1
+                    ),
+                    "page_h": info[
+                        "page_h"
+                    ],
+                    "action": (
+                        "Nouvelle page"
+                        if new_page
+                        else (
+                            "Sans marqueur"
+                        )
+                    ),
+                    "nature": nature,
+                    "importance": (
+                        importance
+                    ),
+                    "summary": (
+                        ""
+                        if new_page
+                        else (
+                            "Aucun marqueur "
+                            "détecté."
+                        )
+                    ),
+                    "extrait_brut": (
+                        full_text[:500]
+                    ),
+                    "ai_status": (
+                        "pending"
+                        if new_page
+                        else "skipped"
+                    ),
+                    "is_pagination": (
+                        not new_page
+                    ),
+                    "bbox": (
+                        [
+                            25.0,
+                            45.0,
+                            round(
+                                page.rect.width
+                                - 25,
+                                1,
+                            ),
+                            round(
+                                page.rect.height
+                                - 35,
+                                1,
+                            ),
+                        ]
+                        if new_page
+                        else None
+                    ),
+                    "sort_key": [
+                        (
+                            oaci
+                            if airport_scope
+                            else ENROUTE_CAT_ORDER.index(
+                                category
+                            )
+                        ),
+                        4,
+                        page_index + 1,
+                    ],
+                }
+            )
 
     doc.close()
-    scope_order = {"enroute": 0, "airport": 1, "military": 2}
-    items.sort(key=lambda r: (scope_order.get(r["scope"], 9), r["sort_key"]))
+
+    scope_order = {
+        "enroute": 0,
+        "airport": 1,
+        "military": 2,
+    }
+
+    items.sort(
+        key=lambda item: (
+            scope_order.get(
+                item["scope"],
+                9,
+            ),
+            item["sort_key"],
+        )
+    )
 
     session = {
         "session_id": session_id,
         "filename": pdf_path.name,
         "pdf_path": str(pdf_path),
         "total_pages": total_pages,
-        "meta": meta,
+        "meta": metadata,
         "items": items,
+
+        # Inventaire détaillé utilisé par le moteur.
+        "bulletin_events": (
+            bulletin_events
+        ),
+
+        # Vue synthétique : une entrée par page du bulletin.
+        "bulletin_pages": (
+            bulletin_pages
+        ),
     }
-    recompute_summaries(session)
+
+    recompute_summaries(
+        session
+    )
+
     report(
         42,
-        f"Extraction terminée : {session['kpis']['enroute_total']} En-Route, "
-        f"{session['kpis']['airports_total']} Civils, {session['kpis']['military_total']} Militaires "
-        f"({session['kpis']['excluded_auto']} écartés par défaut).",
+        (
+            "Extraction terminée : "
+            f"{len(bulletin_pages)} page(s) "
+            "du bulletin, "
+            f"{session['kpis']['enroute_total']} "
+            "En-Route, "
+            f"{session['kpis']['airports_total']} "
+            "Civils."
+        ),
     )
+
     return session
 
 
 # =============================================================================
-# SYNTHÈSE IA GEMINI (CACHE + BASCULE AUTO SUR QUOTA 429 / 503 / 404)
+# GEMINI
 # =============================================================================
 
-def read_gemini_api_key(project_dir: Path) -> str:
-    env_file = project_dir / ".env"
+def read_gemini_api_key(
+    project_dir: Path,
+) -> str:
+    env_file = (
+        project_dir / ".env"
+    )
+
     if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith("GEMINI_API_KEY="):
-                key = line.split("=", 1)[1].strip().strip('"').strip("'")
-                if key:
-                    return key
-    return os.environ.get("GEMINI_API_KEY", "").strip()
+        for line in env_file.read_text(
+            encoding="utf-8"
+        ).splitlines():
+            if line.startswith(
+                "GEMINI_API_KEY="
+            ):
+                return (
+                    line.split("=", 1)[1]
+                    .strip()
+                    .strip('"')
+                    .strip("'")
+                )
+
+    return os.environ.get(
+        "GEMINI_API_KEY",
+        "",
+    ).strip()
 
 
-def list_candidate_models(client) -> list[str]:
-    candidates = []
+def list_candidate_models(
+    client,
+) -> list[str]:
+    models = []
+
     try:
-        for m in client.models.list():
-            name = (m.name or "").removeprefix("models/")
-            actions = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
-            if actions and "generateContent" not in actions:
+        for model in client.models.list():
+            name = (
+                model.name or ""
+            ).removeprefix(
+                "models/"
+            )
+
+            lower_name = (
+                name.lower()
+            )
+
+            if not lower_name.startswith(
+                "gemini-"
+            ):
                 continue
-            low = name.lower()
-            if not low.startswith("gemini-"):
+
+            if any(
+                token in lower_name
+                for token in (
+                    "image",
+                    "tts",
+                    "audio",
+                    "live",
+                    "embedding",
+                    "veo",
+                )
+            ):
                 continue
-            if any(bad in low for bad in ("image", "tts", "audio", "live", "embedding", "robotics", "computer", "veo", "learnlm")):
-                continue
-            candidates.append(name)
+
+            models.append(name)
+
     except Exception:
         pass
 
-    if not candidates:
-        return ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
-
-    def score(name: str):
-        low = name.lower()
-        m_ver = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
-        ver = (int(m_ver.group(1)), int(m_ver.group(2) or 0)) if m_ver else (0, 0)
-        return (1 if "flash" in low else 0, 1 if "latest" in low else 0, ver, 0 if ("preview" in low or "exp" in low) else 1, 0 if "lite" in low else 1)
-
-    candidates.sort(key=score, reverse=True)
-    return candidates
+    return models or [
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ]
 
 
-def compact_extract(text: str, max_len: int = 1400) -> str:
-    clean = " ".join(text.split())
-    if len(clean) <= max_len:
-        return clean
-    return f"{clean[:750]} ... [coordonnées intermédiaires tronquées] ... {clean[-550:]}"
+def compact_extract(
+    text: str,
+    max_length: int = 1400,
+) -> str:
+    compact = " ".join(
+        text.split()
+    )
+
+    if len(compact) <= max_length:
+        return compact
+
+    return (
+        f"{compact[:750]} "
+        "... "
+        f"{compact[-550:]}"
+    )
 
 
-def row_cache_key(row: dict) -> str:
-    return hashlib.sha256(f"v2|{row['ref_aip']}|{row['action']}|{row['extrait_brut']}".encode("utf-8")).hexdigest()[:20]
+def row_cache_key(
+    row: dict,
+) -> str:
+    raw = (
+        f"v2|"
+        f"{row['ref_aip']}|"
+        f"{row['action']}|"
+        f"{row['extrait_brut']}"
+    )
+
+    return hashlib.sha256(
+        raw.encode("utf-8")
+    ).hexdigest()[:20]
 
 
 def run_ai_enrichment(
     session: dict,
     project_dir: Path,
-    on_progress: Callable[[int, str], None] | None = None,
+    on_progress: Callable[
+        [int, str],
+        None,
+    ] | None = None,
     start_pct: int = 45,
 ) -> dict:
-    def report(pct: int, msg: str):
+    def report(
+        percentage: int,
+        message: str,
+    ):
         if on_progress:
-            on_progress(pct, msg)
+            on_progress(
+                percentage,
+                message,
+            )
 
-    targets = [r for r in session["items"] if not r["excluded"] and r["scope"] != "military" and r.get("ai_status") in ("pending", "failed")]
+    targets = [
+        item
+        for item in session["items"]
+        if (
+            not item["excluded"]
+            and item["scope"]
+            != "military"
+            and item["ai_status"]
+            in (
+                "pending",
+                "failed",
+            )
+        )
+    ]
+
     if not targets:
-        recompute_summaries(session)
-        report(100, "Tous les blocs actifs sont déjà résumés.")
+        recompute_summaries(
+            session
+        )
+
+        report(
+            100,
+            "Aucun bloc IA à traiter.",
+        )
+
         return session
 
-    api_key = read_gemini_api_key(project_dir)
+    api_key = read_gemini_api_key(
+        project_dir
+    )
+
     if not api_key:
-        for r in targets:
-            r["ai_status"] = "failed"
-            r["summary"] = "[Clé API Gemini absente dans le fichier .env]"
-        recompute_summaries(session)
-        report(100, "Clé API Gemini introuvable dans .env.")
+        for item in targets:
+            item["ai_status"] = (
+                "failed"
+            )
+
+            item["summary"] = (
+                "[Clé API Gemini absente]"
+            )
+
+        recompute_summaries(
+            session
+        )
+
+        report(
+            100,
+            "Clé Gemini absente.",
+        )
+
         return session
 
-    cache_path = project_dir / "cache_ia_airac.json"
-    cache = {}
-    if cache_path.exists():
-        try:
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception:
-            cache = {}
+    cache_path = (
+        project_dir
+        / "cache_ia_airac.json"
+    )
 
-    todo = []
-    for r in targets:
-        ck = row_cache_key(r)
-        if ck in cache:
-            c = cache[ck]
-            r["summary"] = c["synthese"]
-            r["nature"] = c.get("nature") or r["nature"]
-            if c.get("importance") in {"Important", "À vérifier", "Routine"}:
-                r["importance"] = c["importance"]
-            r["ai_status"] = "done"
+    try:
+        cache = (
+            json.loads(
+                cache_path.read_text(
+                    encoding="utf-8"
+                )
+            )
+            if cache_path.exists()
+            else {}
+        )
+    except Exception:
+        cache = {}
+
+    pending = []
+
+    for item in targets:
+        key = row_cache_key(
+            item
+        )
+
+        if key in cache:
+            cached = cache[key]
+
+            item["summary"] = (
+                cached["synthese"]
+            )
+
+            item["nature"] = (
+                cached.get("nature")
+                or item["nature"]
+            )
+
+            item["importance"] = (
+                cached.get(
+                    "importance"
+                )
+                or item["importance"]
+            )
+
+            item["ai_status"] = (
+                "done"
+            )
+
         else:
-            todo.append((ck, r))
+            pending.append(
+                (
+                    key,
+                    item,
+                )
+            )
 
-    if not todo:
-        recompute_summaries(session)
-        report(100, "Tous les résumés ont été récupérés depuis le cache local.")
+    if not pending:
+        recompute_summaries(
+            session
+        )
+
+        report(
+            100,
+            "Résumés chargés depuis le cache.",
+        )
+
         return session
 
-    client = genai.Client(api_key=api_key)
-    models_queue = list_candidate_models(client)
-    model_idx = 0
-    total_batches = (len(todo) + BATCH_SIZE - 1) // BATCH_SIZE
-    quota_exhausted = False
+    client = genai.Client(
+        api_key=api_key
+    )
 
-    for b_idx in range(total_batches):
-        batch = todo[b_idx * BATCH_SIZE : (b_idx + 1) * BATCH_SIZE]
+    models = list_candidate_models(
+        client
+    )
 
-        if quota_exhausted:
-            for _, r in batch:
-                r["ai_status"] = "failed"
-                r["summary"] = "[Quota gratuit Gemini atteint — relançable plus tard]"
-            continue
+    model_index = 0
 
-        pct = start_pct + int((98 - start_pct) * b_idx / max(1, total_batches))
-        report(pct, f"Synthèse IA Gemini : lot {b_idx + 1}/{total_batches} ({models_queue[min(model_idx, len(models_queue)-1)]})...")
+    batches = [
+        pending[
+            index:index + BATCH_SIZE
+        ]
+        for index in range(
+            0,
+            len(pending),
+            BATCH_SIZE,
+        )
+    ]
+
+    for batch_index, batch in enumerate(
+        batches
+    ):
+        percentage = (
+            start_pct
+            + int(
+                (
+                    98 - start_pct
+                )
+                * batch_index
+                / max(
+                    1,
+                    len(batches),
+                )
+            )
+        )
 
         payload = [
             {
-                "id": local_id, "reference_aip": r["ref_aip"], "oaci": r["oaci"],
-                "categorie": r["category"], "marqueur": r["action"],
-                "extrait": compact_extract(r["extrait_brut"]),
+                "id": local_id,
+                "reference_aip": (
+                    item["ref_aip"]
+                ),
+                "oaci": item["oaci"],
+                "categorie": (
+                    item["category"]
+                ),
+                "marqueur": (
+                    item["action"]
+                ),
+                "extrait": (
+                    compact_extract(
+                        item[
+                            "extrait_brut"
+                        ]
+                    )
+                ),
             }
-            for local_id, (_, r) in enumerate(batch, start=1)
+            for local_id, (
+                _,
+                item,
+            ) in enumerate(
+                batch,
+                start=1,
+            )
         ]
+
         prompt = (
-            "Voici un lot de blocs modifiés extraits du PDF de l'amendement AIRAC. "
-            "Produis un résumé opérationnel court pour chaque 'id' :\n"
-            + json.dumps(payload, ensure_ascii=False, indent=2)
+            "Résume chaque bloc AIRAC :\n"
+            + json.dumps(
+                payload,
+                ensure_ascii=False,
+            )
         )
 
         success = False
-        transient_tries = 0
-        rate_tries = 0
-        local_model_idx = model_idx
 
-        while local_model_idx < len(models_queue):
-            current_model = models_queue[local_model_idx]
+        while model_index < len(
+            models
+        ):
+            model = models[
+                model_index
+            ]
+
+            report(
+                percentage,
+                (
+                    f"Gemini : lot "
+                    f"{batch_index + 1}/"
+                    f"{len(batches)} "
+                    f"({model})..."
+                ),
+            )
+
             try:
-                t0 = time.time()
-                resp = client.models.generate_content(
-                    model=current_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.1,
-                        response_mime_type="application/json",
-                        response_schema=list[BlockAISummary],
-                    ),
+                response = (
+                    client.models
+                    .generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=(
+                            types
+                            .GenerateContentConfig(
+                                system_instruction=(
+                                    SYSTEM_PROMPT
+                                ),
+                                temperature=0.1,
+                                response_mime_type=(
+                                    "application/json"
+                                ),
+                                response_schema=(
+                                    list[
+                                        BlockAISummary
+                                    ]
+                                ),
+                            )
+                        ),
+                    )
                 )
-                items_res = json.loads(resp.text or "[]")
-                by_id = {item["id"]: item for item in items_res if isinstance(item, dict) and "id" in item}
 
-                for local_id, (ck, r) in enumerate(batch, start=1):
-                    res = by_id.get(local_id)
-                    if res and res.get("synthese", "").strip():
-                        r["summary"] = res["synthese"].strip()
-                        if res.get("nature", "").strip():
-                            r["nature"] = res["nature"].strip()
-                        if res.get("importance", "").strip() in {"Important", "À vérifier", "Routine"}:
-                            r["importance"] = res["importance"].strip()
-                        r["ai_status"] = "done"
-                        cache[ck] = {"synthese": r["summary"], "nature": r["nature"], "importance": r["importance"]}
-                    else:
-                        r["ai_status"] = "failed"
-                        if not r["summary"]:
-                            r["summary"] = "[Échec partiel IA — clique sur 'Relancer l'IA']"
+                results = json.loads(
+                    response.text or "[]"
+                )
 
-                cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+                by_id = {
+                    result["id"]: result
+                    for result in results
+                    if (
+                        isinstance(
+                            result,
+                            dict,
+                        )
+                        and "id" in result
+                    )
+                }
+
+                for local_id, (
+                    key,
+                    item,
+                ) in enumerate(
+                    batch,
+                    start=1,
+                ):
+                    result = by_id.get(
+                        local_id
+                    )
+
+                    if not result:
+                        item["ai_status"] = (
+                            "failed"
+                        )
+                        continue
+
+                    item["summary"] = (
+                        result["synthese"]
+                    )
+
+                    item["nature"] = (
+                        result["nature"]
+                    )
+
+                    item["importance"] = (
+                        result[
+                            "importance"
+                        ]
+                    )
+
+                    item["ai_status"] = (
+                        "done"
+                    )
+
+                    cache[key] = {
+                        "synthese": (
+                            item["summary"]
+                        ),
+                        "nature": (
+                            item["nature"]
+                        ),
+                        "importance": (
+                            item[
+                                "importance"
+                            ]
+                        ),
+                    }
+
                 success = True
-                elapsed = time.time() - t0
-                if b_idx + 1 < total_batches and elapsed < 4.5:
-                    time.sleep(4.5 - elapsed)
                 break
 
-            except Exception as err:
-                msg = str(err)
-                low = msg.lower()
-                if "404" in msg or "not_found" in low or "no longer available" in low:
-                    local_model_idx += 1
-                    model_idx = local_model_idx
+            except Exception as error:
+                message = str(
+                    error
+                ).lower()
+
+                if any(
+                    token in message
+                    for token in (
+                        "404",
+                        "quota",
+                        "429",
+                        "503",
+                        "unavailable",
+                    )
+                ):
+                    model_index += 1
                     continue
-                elif "429" in msg or "resource_exhausted" in low or "quota" in low:
-                    is_daily = "perday" in low or "daily" in low or "limit: 0" in low
-                    if not is_daily and rate_tries == 0:
-                        rate_tries += 1
-                        report(pct, f"Limite par minute sur {current_model} — pause courte (10s)...")
-                        time.sleep(10)
-                        continue
-                    local_model_idx += 1
-                    model_idx = local_model_idx
-                    rate_tries = 0
-                    if local_model_idx < len(models_queue):
-                        report(pct, f"Quota plein sur {current_model} — bascule vers {models_queue[local_model_idx]}...")
-                        continue
-                    quota_exhausted = True
-                    report(pct, "Quota gratuit atteint sur tous les modèles Gemini — ouverture des résultats...")
-                    break
-                elif "503" in msg or "unavailable" in low or "overloaded" in low or "500" in msg:
-                    transient_tries += 1
-                    if transient_tries <= 2:
-                        report(pct, f"Surcharge (503) sur {current_model} — réessai {transient_tries}/2 dans 5s...")
-                        time.sleep(5)
-                        continue
-                    local_model_idx += 1
-                    transient_tries = 0
-                    if local_model_idx < len(models_queue):
-                        report(pct, f"{current_model} surchargé — bascule vers {models_queue[local_model_idx]}...")
-                        continue
-                    break
-                else:
-                    report(pct, f"Erreur sur le lot {b_idx + 1} : {msg[:100]}")
-                    break
+
+                break
 
         if not success:
-            for _, r in batch:
-                r["ai_status"] = "failed"
-                r["summary"] = "[Quota / erreur IA — clique sur 'Relancer l'IA' plus tard]"
+            for _, item in batch:
+                item["ai_status"] = (
+                    "failed"
+                )
 
-    recompute_summaries(session)
-    failed_left = session["kpis"]["ai_failed"]
-    report(100, f"Terminé ({failed_left} bloc(s) en échec IA relançables)." if failed_left else "Analyse et synthèse IA terminées !")
+                item["summary"] = (
+                    "[Erreur IA — relançable]"
+                )
+
+        cache_path.write_text(
+            json.dumps(
+                cache,
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+        time.sleep(0.5)
+
+    recompute_summaries(
+        session
+    )
+
+    report(
+        100,
+        "Synthèse IA terminée.",
+    )
+
     return session
 
 
 # =============================================================================
-# RENDU PNG D'UNE PAGE PDF AVEC ENCADREMENT DE LA ZONE SÉLECTIONNÉE
+# RENDU PNG
 # =============================================================================
 
-def render_page_png(pdf_path: Path, page_num: int, highlight_box: list[float] | None = None, dpi: int = 155) -> bytes:
-    with pymupdf.open(pdf_path) as doc:
-        idx = max(0, min(page_num - 1, len(doc) - 1))
-        page = doc[idx]
-        if highlight_box and len(highlight_box) == 4:
-            rect = pymupdf.Rect(highlight_box)
-            rect = pymupdf.Rect(rect.x0 - 4, rect.y0 - 4, rect.x1 + 4, rect.y1 + 4)
+def render_page_png(
+    pdf_path: Path,
+    page_num: int,
+    highlight_box: (
+        list[float] | None
+    ) = None,
+    dpi: int = 155,
+) -> bytes:
+    with pymupdf.open(
+        pdf_path
+    ) as doc:
+        page_index = max(
+            0,
+            min(
+                page_num - 1,
+                len(doc) - 1,
+            ),
+        )
+
+        page = doc[
+            page_index
+        ]
+
+        if (
+            highlight_box
+            and len(
+                highlight_box
+            ) == 4
+        ):
+            rect = pymupdf.Rect(
+                highlight_box
+            )
+
+            expanded = pymupdf.Rect(
+                rect.x0 - 4,
+                rect.y0 - 4,
+                rect.x1 + 4,
+                rect.y1 + 4,
+            )
+
             shape = page.new_shape()
-            shape.draw_rect(rect)
-            shape.finish(color=(0.88, 0.0, 0.45), fill=(0.95, 0.1, 0.55), fill_opacity=0.10, width=2.2)
+
+            shape.draw_rect(
+                expanded
+            )
+
+            shape.finish(
+                color=(
+                    0.88,
+                    0.0,
+                    0.45,
+                ),
+                fill=(
+                    0.95,
+                    0.1,
+                    0.55,
+                ),
+                fill_opacity=0.10,
+                width=2.2,
+            )
+
             shape.commit()
-        pix = page.get_pixmap(dpi=dpi)
-        return pix.tobytes("png")
+
+        pixmap = page.get_pixmap(
+            dpi=dpi
+        )
+
+        return pixmap.tobytes(
+            "png"
+        )

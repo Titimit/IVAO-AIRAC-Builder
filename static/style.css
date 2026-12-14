@@ -7,15 +7,24 @@
   --text: #1c2430;
   --muted: #64748b;
 
-  /* Couleur verte des modifications relevées */
+  /* Couleurs des modifications relevées */
   --checked-bg: #c6efce;
   --checked-hover: #b2e5bc;
   --checked-text: #006100;
 
-  /* Valeurs utilisées par l'écran scindé */
+  /* Écran scindé principal */
   --left-pane-width: 59%;
+
+  /* Écran scindé du bulletin */
+  --bulletin-left-pane-width: 58%;
+
   --split-resizer-width: 10px;
 }
+
+
+/* ==========================================================================
+   BASE
+   ========================================================================== */
 
 * {
   box-sizing: border-box;
@@ -39,7 +48,7 @@ body {
   display: none !important;
 }
 
-/* Empêche la sélection de texte pendant le déplacement de la séparation */
+/* Empêche la sélection de texte pendant le déplacement d'une poignée */
 body.split-resizing {
   cursor: col-resize;
   user-select: none;
@@ -107,7 +116,7 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   BOUTONS GÉNÉRAUX
+   BOUTONS
    ========================================================================== */
 
 .btn {
@@ -184,7 +193,7 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   ACTIONS SUR LES LIGNES
+   BOUTONS DES LIGNES
    ========================================================================== */
 
 .row-actions {
@@ -485,7 +494,10 @@ body.split-resizing img {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(170px, 1fr)
+  );
   gap: 14px;
 }
 
@@ -547,50 +559,238 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   ÉCRAN SCINDÉ REDIMENSIONNABLE
+   BOX DU BULLETIN
+   ========================================================================== */
+
+.bulletin-card {
+  padding: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.bulletin-card-header {
+  min-height: 74px;
+  padding: 16px 18px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+}
+
+.bulletin-card-header h3 {
+  margin: 0 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bulletin-card-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+
+/*
+ * La box du bulletin possède son propre écran scindé.
+ * Sa hauteur est fixe afin que la table et le PDF disposent
+ * chacun de leur propre barre de défilement.
+ */
+.bulletin-split {
+  height: 560px;
+  min-height: 420px;
+  display: grid;
+  grid-template-columns:
+    var(--bulletin-left-pane-width)
+    var(--split-resizer-width)
+    minmax(0, 1fr);
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.bulletin-list-pane,
+.bulletin-preview-pane {
+  min-width: 0;
+  min-height: 0;
+}
+
+.bulletin-list-pane {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+
+.bulletin-preview-pane {
+  display: flex;
+  flex-direction: column;
+  background: #e2e8f0;
+}
+
+.bulletin-toolbar {
+  min-height: 48px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bulletin-toolbar input[type="search"],
+.bulletin-toolbar select {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.bulletin-toolbar input[type="search"] {
+  flex: 1;
+  min-width: 180px;
+}
+
+.bulletin-toolbar select {
+  min-width: 160px;
+}
+
+.bulletin-visible-count {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.bulletin-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.bulletin-table {
+  min-width: 900px;
+  font-size: 12px;
+}
+
+.bulletin-table th {
+  white-space: nowrap;
+}
+
+.bulletin-table tbody tr {
+  cursor: pointer;
+}
+
+.bulletin-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.bulletin-table tbody tr.selected {
+  background: #e0f2fe !important;
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+.bulletin-table .ref-cell {
+  min-width: 155px;
+  font-weight: 600;
+}
+
+.bulletin-table .date-cell {
+  min-width: 92px;
+  white-space: nowrap;
+  color: #475569;
+}
+
+.bulletin-table .scope-cell {
+  min-width: 125px;
+}
+
+.bulletin-table .page-cell {
+  width: 90px;
+  white-space: nowrap;
+}
+
+.empty-table-message {
+  color: var(--muted);
+  padding: 24px !important;
+  text-align: center;
+}
+
+.bulletin-preview-detail {
+  background: #eff6ff;
+  border-bottom-color: #bfdbfe;
+}
+
+.bulletin-preview-canvas {
+  background: #e2e8f0;
+}
+
+#bulletinPreviewImg {
+  display: block;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.2);
+  border-radius: 4px;
+  user-select: none;
+}
+
+
+/* Badges propres au bulletin */
+
+.b-bulletin-replace {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.b-bulletin-new {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.b-bulletin-delete {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+
+/* ==========================================================================
+   ÉCRAN SCINDÉ PRINCIPAL
    ========================================================================== */
 
 .split-panel {
   flex: 1;
   min-height: 0;
-
-  /*
-    Trois colonnes :
-    1. Liste des changements : largeur variable
-    2. Poignée : largeur fixe
-    3. Aperçu PDF : espace restant
-  */
   display: grid;
   grid-template-columns:
     var(--left-pane-width)
     var(--split-resizer-width)
     minmax(0, 1fr);
-
   overflow: hidden;
 }
 
 .left-pane,
 .right-pane {
   min-width: 0;
+  min-height: 0;
 }
 
 .left-pane {
   display: flex;
   flex-direction: column;
-  min-height: 0;
   background: #ffffff;
 }
 
 .right-pane {
   display: flex;
   flex-direction: column;
-  min-height: 0;
   background: #e2e8f0;
 }
 
 
 /* ==========================================================================
-   POIGNÉE DE REDIMENSIONNEMENT
+   POIGNÉES DE REDIMENSIONNEMENT
    ========================================================================== */
 
 .split-resizer {
@@ -601,15 +801,12 @@ body.split-resizing img {
   cursor: col-resize;
   touch-action: none;
   user-select: none;
-
   display: flex;
   align-items: center;
   justify-content: center;
-
   background: #f8fafc;
   border-left: 1px solid #d8e0ea;
   border-right: 1px solid #d8e0ea;
-
   z-index: 10;
   transition:
     background-color 0.15s ease,
@@ -617,6 +814,7 @@ body.split-resizing img {
 }
 
 .split-resizer:hover,
+.split-resizer:focus,
 .split-resizer:focus-visible,
 .split-resizer.is-dragging {
   background: #dbeafe;
@@ -625,7 +823,6 @@ body.split-resizing img {
   outline: none;
 }
 
-/* Ligne centrale visible de la poignée */
 .split-resizer::before {
   content: "";
   width: 2px;
@@ -639,6 +836,7 @@ body.split-resizing img {
 }
 
 .split-resizer:hover::before,
+.split-resizer:focus::before,
 .split-resizer:focus-visible::before,
 .split-resizer.is-dragging::before {
   width: 3px;
@@ -646,7 +844,6 @@ body.split-resizing img {
   opacity: 1;
 }
 
-/* Petite poignée au centre */
 .split-resizer-handle {
   position: absolute;
   left: 50%;
@@ -667,14 +864,20 @@ body.split-resizing img {
 }
 
 .split-resizer:hover .split-resizer-handle,
+.split-resizer:focus .split-resizer-handle,
 .split-resizer:focus-visible .split-resizer-handle,
 .split-resizer.is-dragging .split-resizer-handle {
   background-color: rgba(29, 99, 184, 0.14);
 }
 
+.bulletin-resizer {
+  border-top: none;
+  border-bottom: none;
+}
+
 
 /* ==========================================================================
-   PANNEAU GAUCHE ET FILTRES
+   PANNEAU GAUCHE PRINCIPAL ET FILTRES
    ========================================================================== */
 
 .filters-bar {
@@ -727,7 +930,7 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   TABLEAUX
+   TABLEAUX GÉNÉRAUX
    ========================================================================== */
 
 .data-table {
@@ -768,7 +971,8 @@ body.split-resizing img {
 }
 
 
-/* Lignes cochées — vert identique au suivi Excel */
+/* Modifications relevées */
+
 .data-table.clickable tbody tr.checked {
   background: var(--checked-bg);
 }
@@ -875,7 +1079,7 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   PANNEAU DROIT — APERÇU PDF
+   APERÇUS PDF
    ========================================================================== */
 
 .preview-header {
@@ -946,7 +1150,8 @@ body.split-resizing img {
   line-height: 1.5;
 }
 
-#previewImg {
+#previewImg,
+#bulletinPreviewImg {
   display: block;
   margin: 0 auto;
   background: #ffffff;
@@ -957,10 +1162,10 @@ body.split-resizing img {
 
 
 /* ==========================================================================
-   AJUSTEMENTS POUR ÉCRANS PLUS ÉTROITS
+   RESPONSIVE
    ========================================================================== */
 
-@media (max-width: 1050px) {
+@media (max-width: 1100px) {
   .tabs-bar {
     padding: 0 10px;
   }
@@ -970,22 +1175,35 @@ body.split-resizing img {
     padding-right: 9px;
   }
 
-  .filters-bar {
+  .filters-bar,
+  .bulletin-toolbar {
     padding: 8px 10px;
+  }
+
+  .bulletin-split {
+    height: 520px;
   }
 }
 
 @media (max-width: 820px) {
-  /*
-    Sur une très petite fenêtre, on garde quand même la disposition scindée,
-    mais la largeur initiale revient à 55 % pour laisser davantage de place
-    au PDF.
-  */
   :root {
     --left-pane-width: 55%;
+    --bulletin-left-pane-width: 55%;
   }
 
   .overview-tables {
     grid-template-columns: 1fr;
+  }
+
+  .bulletin-split {
+    height: 480px;
+  }
+
+  .bulletin-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .bulletin-visible-count {
+    margin-left: 0;
   }
 }
