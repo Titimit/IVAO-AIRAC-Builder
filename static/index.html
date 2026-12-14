@@ -6,6 +6,7 @@
   <title>IVAO France — AIRAC Analyzer</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
@@ -15,21 +16,41 @@
       <span>AIRAC Analyzer (Aurora)</span>
       <span id="cycleBadge" class="cycle-badge hidden"></span>
     </div>
+
     <div class="topbar-actions">
-      <button id="retryAiBtn" class="btn btn-warn hidden">↻ Relancer l'IA (<span id="failedCount">0</span>)</button>
-      <button id="newPdfBtn" class="btn btn-ghost hidden">+ Charger un autre PDF</button>
+      <button id="retryAiBtn" class="btn btn-warn hidden">
+        ↻ Relancer l'IA (<span id="failedCount">0</span>)
+      </button>
+
+      <button id="newPdfBtn" class="btn btn-ghost hidden">
+        + Charger un autre PDF
+      </button>
     </div>
   </header>
 
+  <!-- =====================================================================
+       ÉCRAN D'IMPORT DU PDF
+       ===================================================================== -->
   <main id="uploadView" class="upload-view">
     <div class="upload-card">
       <h1>Analyser un amendement AIRAC du SIA</h1>
-      <p class="subtitle">Dépose le PDF mensuel d'amendement de l'AIP France pour trier En-Route (FRAO), Aéroports Civils, Militaire (SO) et écarter automatiquement le bruit.</p>
+
+      <p class="subtitle">
+        Dépose le PDF mensuel d'amendement de l'AIP France pour trier
+        En-Route (FRAO), Aéroports Civils, Militaire (SO) et écarter
+        automatiquement le bruit.
+      </p>
 
       <div id="dropZone" class="drop-zone">
         <input id="fileInput" type="file" accept=".pdf" hidden />
+
         <div class="drop-icon">📄</div>
-        <div id="dropLabel" class="drop-label">Glisse-dépose ton fichier PDF ici<br /><span>ou clique pour parcourir ton Mac</span></div>
+
+        <div id="dropLabel" class="drop-label">
+          Glisse-dépose ton fichier PDF ici
+          <br />
+          <span>ou clique pour parcourir ton Mac</span>
+        </div>
       </div>
 
       <label class="toggle-ai">
@@ -38,53 +59,122 @@
       </label>
 
       <div class="upload-actions">
-        <button id="startBtn" class="btn btn-primary" disabled>Lancer l'analyse</button>
-        <button id="backToSessionBtn" class="btn btn-ghost hidden">Revenir au dernier cycle chargé</button>
+        <button id="startBtn" class="btn btn-primary" disabled>
+          Lancer l'analyse
+        </button>
+
+        <button id="backToSessionBtn" class="btn btn-ghost hidden">
+          Revenir au dernier cycle chargé
+        </button>
       </div>
 
       <div id="progressBox" class="progress-box hidden">
-        <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
-        <div id="progressMsg" class="progress-msg">Initialisation...</div>
+        <div class="progress-bar">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+
+        <div id="progressMsg" class="progress-msg">
+          Initialisation...
+        </div>
       </div>
+
       <div id="errorBanner" class="error-banner hidden"></div>
     </div>
   </main>
 
+  <!-- =====================================================================
+       ESPACE DE TRAVAIL
+       ===================================================================== -->
   <main id="workspaceView" class="workspace hidden">
+
+    <!-- Barre des onglets -->
     <nav class="tabs-bar">
-      <button class="tab active" data-tab="overview">1. Vue d'ensemble</button>
-      <button class="tab" data-tab="enroute">2. En-Route &amp; National (FRAO) <span id="tabEnrouteCount" class="pill">0</span></button>
-      <button class="tab" data-tab="airports">3. Aéroports Civils (AD 2) <span id="tabAirportsCount" class="pill">0</span></button>
-      <button class="tab" data-tab="military">4. Militaire (SO) <span id="tabMilitaryCount" class="pill">0</span></button>
-      <button class="tab" data-tab="checked">5. Relevées ✓ <span id="tabCheckedCount" class="pill pill-green">0</span></button>
-      <button class="tab" data-tab="excluded">6. Écartés / Supprimés <span id="tabExcludedCount" class="pill">0</span></button>
+      <button class="tab active" data-tab="overview">
+        1. Vue d'ensemble
+      </button>
+
+      <button class="tab" data-tab="enroute">
+        2. En-Route &amp; National (FRAO)
+        <span id="tabEnrouteCount" class="pill">0</span>
+      </button>
+
+      <button class="tab" data-tab="airports">
+        3. Aéroports Civils (AD 2)
+        <span id="tabAirportsCount" class="pill">0</span>
+      </button>
+
+      <button class="tab" data-tab="military">
+        4. Militaire (SO)
+        <span id="tabMilitaryCount" class="pill">0</span>
+      </button>
+
+      <button class="tab" data-tab="checked">
+        5. Relevées ✓
+        <span id="tabCheckedCount" class="pill pill-green">0</span>
+      </button>
+
+      <button class="tab" data-tab="excluded">
+        6. Écartés / Supprimés
+        <span id="tabExcludedCount" class="pill">0</span>
+      </button>
+
       <div id="liveBanner" class="live-banner hidden">
         <span class="spinner"></span>
         <span id="liveBannerMsg">Traitement IA...</span>
       </div>
     </nav>
 
+    <!-- ===================================================================
+         ONGLET 1 — VUE D'ENSEMBLE
+         =================================================================== -->
     <section id="panel-overview" class="panel overview-panel">
       <div id="kpiGrid" class="kpi-grid"></div>
+
       <div class="overview-tables">
         <div class="card">
-          <h3>Focus Aéroports Civils (AD 2) <small>— clique sur un OACI pour ouvrir ses cartes &amp; tableaux</small></h3>
+          <h3>
+            Focus Aéroports Civils (AD 2)
+            <small>
+              — clique sur un OACI pour ouvrir ses cartes &amp; tableaux
+            </small>
+          </h3>
+
           <div class="table-scroll">
             <table class="data-table">
               <thead>
-                <tr><th>OACI</th><th>Aérodrome</th><th>Créées</th><th>Modif.</th><th>Suppr.</th><th>DATA</th><th>Texte</th><th>Diagnostic</th></tr>
+                <tr>
+                  <th>OACI</th>
+                  <th>Aérodrome</th>
+                  <th>Créées</th>
+                  <th>Modif.</th>
+                  <th>Suppr.</th>
+                  <th>DATA</th>
+                  <th>Texte</th>
+                  <th>Diagnostic</th>
+                </tr>
               </thead>
+
               <tbody id="adSummaryBody"></tbody>
             </table>
           </div>
         </div>
+
         <div class="card">
-          <h3>En-Route &amp; National (FRAO) <small>— clique sur une catégorie</small></h3>
+          <h3>
+            En-Route &amp; National (FRAO)
+            <small>— clique sur une catégorie</small>
+          </h3>
+
           <div class="table-scroll">
             <table class="data-table">
               <thead>
-                <tr><th>Catégorie</th><th>Changements actifs</th><th>Dont importants</th></tr>
+                <tr>
+                  <th>Catégorie</th>
+                  <th>Changements actifs</th>
+                  <th>Dont importants</th>
+                </tr>
               </thead>
+
               <tbody id="enrouteSummaryBody"></tbody>
             </table>
           </div>
@@ -92,12 +182,28 @@
       </div>
     </section>
 
+    <!-- ===================================================================
+         ONGLETS 2 À 6 — ÉCRAN SCINDÉ
+         =================================================================== -->
     <section id="panel-split" class="panel split-panel hidden">
+
+      <!-- Panneau gauche : liste des modifications -->
       <div class="left-pane">
         <div class="filters-bar">
-          <input id="searchInput" type="search" placeholder="Rechercher (OACI, FIX, fréquence, zone, mot-clé...)" />
-          <select id="groupFilter"><option value="">Tous</option></select>
-          <select id="subFilter" class="hidden"><option value="">Tous les types</option></select>
+          <input
+            id="searchInput"
+            type="search"
+            placeholder="Rechercher (OACI, FIX, fréquence, zone, mot-clé...)"
+          />
+
+          <select id="groupFilter">
+            <option value="">Tous</option>
+          </select>
+
+          <select id="subFilter" class="hidden">
+            <option value="">Tous les types</option>
+          </select>
+
           <select id="impFilter">
             <option value="">Toutes importances</option>
             <option value="Important">Important</option>
@@ -105,9 +211,12 @@
             <option value="Routine">Routine</option>
             <option value="Pagination">Pagination</option>
           </select>
+
           <label id="hideCheckedLabel" class="chk-inline hidden">
-            <input id="hideCheckedCheck" type="checkbox" /> Masquer relevées
+            <input id="hideCheckedCheck" type="checkbox" />
+            Masquer relevées
           </label>
+
           <span id="visibleCount" class="visible-count"></span>
         </div>
 
@@ -119,13 +228,60 @@
         </div>
       </div>
 
+      <!--
+        Poignée de redimensionnement.
+
+        - Glisser horizontalement : modifier la largeur des panneaux.
+        - Double-clic : rétablir la disposition par défaut.
+        - Flèches gauche/droite lorsque la poignée est sélectionnée :
+          ajustement au clavier.
+      -->
+      <div
+        id="splitResizer"
+        class="split-resizer"
+        role="separator"
+        aria-label="Redimensionner la liste et l'aperçu PDF"
+        aria-orientation="vertical"
+        aria-valuemin="30"
+        aria-valuemax="75"
+        aria-valuenow="59"
+        tabindex="0"
+        title="Glisser pour redimensionner — double-cliquer pour réinitialiser"
+      >
+        <span class="split-resizer-handle"></span>
+      </div>
+
+      <!-- Panneau droit : aperçu de la page PDF -->
       <aside class="right-pane">
         <div class="preview-header">
-          <div id="previewTitle" class="preview-title">Sélectionne une ligne à gauche pour afficher la page PDF</div>
+          <div id="previewTitle" class="preview-title">
+            Sélectionne une ligne à gauche pour afficher la page PDF
+          </div>
+
           <div class="zoom-controls">
-            <button id="zoomOutBtn" class="btn-icon" title="Dézoomer">−</button>
-            <button id="zoomFitBtn" class="btn-icon" title="Ajuster à la largeur">Ajuster</button>
-            <button id="zoomInBtn" class="btn-icon" title="Zoomer">+</button>
+            <button
+              id="zoomOutBtn"
+              class="btn-icon"
+              title="Dézoomer"
+            >
+              −
+            </button>
+
+            <button
+              id="zoomFitBtn"
+              class="btn-icon"
+              title="Ajuster à la largeur"
+            >
+              Ajuster
+            </button>
+
+            <button
+              id="zoomInBtn"
+              class="btn-icon"
+              title="Zoomer"
+            >
+              +
+            </button>
           </div>
         </div>
 
@@ -133,9 +289,16 @@
 
         <div id="previewCanvas" class="preview-canvas">
           <div id="previewPlaceholder" class="preview-placeholder">
-            Clique sur n'importe quelle modification à gauche (ou utilise les flèches ↑ ↓ du clavier) pour centrer automatiquement la page PDF sur la zone concernée.
+            Clique sur n'importe quelle modification à gauche
+            (ou utilise les flèches ↑ ↓ du clavier) pour centrer
+            automatiquement la page PDF sur la zone concernée.
           </div>
-          <img id="previewImg" class="hidden" alt="Aperçu page PDF" />
+
+          <img
+            id="previewImg"
+            class="hidden"
+            alt="Aperçu page PDF"
+          />
         </div>
       </aside>
     </section>

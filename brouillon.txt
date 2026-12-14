@@ -17,14 +17,15 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - Ajouter un petit bouton pour cocher et dire que la modif a été prise en compte et relevé et quand on clique dessus, la modif est ajouté dans une catégorie a part avec les modifs cocher relevées. En fait, j'aimerais faire un peu le meme systeme que celui que j'ai dans mon fichier relever airac actuel. Quand je coche une modif, elle se met en vert. Ici, j'aimerais faire la meme chose mais en plus de ca, j'aimerais que la modif ce répertori dans un onglet avec les autres modifs qui ont été relevée. 
 
+- Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
+
 
  + A regarder pourquoi le script n'a pas relever l'ajout de airway L16 page 108 dans le tableaux ? (Pour la ligne avec LACUN)
 
-
-
-- Ajouter le fait qu'on puisse faire varier la position de la délimitation dans la visualisation de la page et la liste des changements.
-
 - S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
+
+
+
 
 - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
@@ -41,6 +42,7 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 - Faire un petit menu au départ qui s'ouvre automatiquement au démarage et qui permet de soit placer un nouveau fichier a analyser soit de selectionner parmit une liste déroulante les dernière analyse de fichier si on a deja travaillé dessus et qu'on souhaite y retourner. Concretement, ce nouvel onglet de démarage permettra de pouvoir compartimenter les analyses pour pouvoir en recharger une rapidement et pouvoir continuer le relever si on l'a pas fini. Ainsi, il faut sauvegarder pour chaque analyse d'un fichier tous les paramètres et action de relevés qui ont été faite dessus pour pouvoir les retrouver plus tard. Aussi, dans ce menu de démarage, on doit pouvoir etre capable de gerer les différentes anayles de fichier et pouvoir en supprimer si on en a plus besoin ou si on veut repartir à 0 sur un amendement.
     * Dans ce menu, on poura également rajouter dans la suite, un petit logo avec le nom du projet ainsi qu'une référence à l'auteur du projet, cad moi.
     * J'imagine aussi qu'il serais pertinant de mettre à cet endroit le bouton pour fermer l'app.
+    * Aussi, il faudra rajouter un bouton pour pouvoir deselectionner un fichier pdf qu'on aurait selectionné avant de l'analyser pour le changer au besoin sans devoir relancer tout.
     * Qu'est ce que tu en penses si dans la suite, on rajouterait un bouton pour accèder au paramètre de l'app. Si on veut pouvoir modifier certains petit paramètres, ca peut rendre l'outil plus complet. Dit moi ce que tu en penses ?
 
 - Mettre un petit bouton qui permet de fermer la fenetre d'affichage de l'analyse du pdf et un autre pour fermer la web app. Ce bouton permettrait de revenir au menu de démarage lorsqu'on a ouvert une analyse de fichier et qu'on souhaite la refermer pour en ouvrir une autre.
