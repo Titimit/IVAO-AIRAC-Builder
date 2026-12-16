@@ -23,9 +23,9 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - S'occuper des fichiers du bulletin qui sont generés au debut de l'analyse et qui sont pas bien formulé.
 
+// - Recherche globale (Cartes + Textes) : dans ton guide du 12/2026 (étape 4), tu parlais du recoupement (ex. le point KANIG qui apparaît à la fois dans une STAR de Perpignan et dans ENR 3.2). Une barre de recherche transversale sur tout le cycle permettrait de repérer ces échos immédiatement. Concretement, il s'agirait d'avoir une barre de recherche en haut de la page pour permettre de faire ces recherches. Avec ce fonction, il faut qu'on puisse retrouver les pages d'une parties spécifique ou par rapport à un mot clé spécifique. Cette barre de recherche prendrais en compte aussi les changements qui ont été mit dans la catégorie 5. Ecartés et la catégorie SO.
 
 
-- Recherche globale (Cartes + Textes) : dans ton guide du 12/2026 (étape 4), tu parlais du recoupement (ex. le point KANIG qui apparaît à la fois dans une STAR de Perpignan et dans ENR 3.2). Une barre de recherche transversale sur tout le cycle permettrait de repérer ces échos immédiatement. Concretement, il s'agirait d'avoir une barre de recherche en haut de la page pour permettre de faire ces recherches. Avec ce fonction, il faut qu'on puisse retrouver les pages d'une parties spécifique ou par rapport à un mot clé spécifique. Cette barre de recherche prendrais en compte aussi les changements qui ont été mit dans la catégorie 5. Ecartés et la catégorie SO.
 
 - Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
 
