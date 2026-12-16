@@ -22,6 +22,10 @@ let selectedBulletinUid = null;
 let currentBulletinPage = null;
 let bulletinZoomPct = 100;
 
+/* Recherche globale */
+let globalResults = [];
+let globalActiveIndex = -1;
+
 
 /* ==========================================================================
    OUTILS GÉNÉRAUX
@@ -99,6 +103,178 @@ function scrollRowIntoView(
       });
     }
   });
+}
+
+
+/* ==========================================================================
+   NORMALISATION DE LA RECHERCHE
+   ========================================================================== */
+
+function normalizeSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[’']/g, " ")
+    .replace(/[^a-z0-9.-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+
+function compactSearchText(value) {
+  return normalizeSearchText(value).replace(
+    /[^a-z0-9.-]+/g,
+    ""
+  );
+}
+
+
+function highlightSearchMatches(
+  value,
+  queryWords
+) {
+  let output = esc(value);
+
+  for (const word of queryWords) {
+    if (!word || word.length < 2) {
+      continue;
+    }
+
+    const escapedWord = word.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
+
+    const pattern = new RegExp(
+      `(${escapedWord})`,
+      "gi"
+    );
+
+    output = output.replace(
+      pattern,
+      '<span class="global-result-highlight">$1</span>'
+    );
+  }
+
+  return output;
+}
+
+
+/* ==========================================================================
+   SCORING DE PROXIMITÉ — OPTION 1
+   ========================================================================== */
+
+/**
+ * Calcule un score de proximité entre la requête et une valeur.
+ *
+ * Niveaux :
+ * 100 : correspondance exacte complète
+ * 85  : requête contenue dans la valeur
+ * 65  : valeur significative contenue dans la requête
+ * 55  : préfixe proche (ex. LFP pour LFPG)
+ * 25  : préfixe large (ex. LF pour LFPG)
+ * 20  : correspondance courte (recherche courte comme LF)
+ */
+function getProximityScore(
+  rawValue,
+  query
+) {
+  const normalizedValue =
+    normalizeSearchText(rawValue);
+
+  const normalizedQuery =
+    normalizeSearchText(query);
+
+  const compactValue =
+    compactSearchText(rawValue);
+
+  const compactQuery =
+    compactSearchText(query);
+
+  if (
+    !normalizedValue ||
+    !normalizedQuery ||
+    !compactValue ||
+    !compactQuery
+  ) {
+    return 0;
+  }
+
+  if (
+    normalizedValue === normalizedQuery ||
+    compactValue === compactQuery
+  ) {
+    return 100;
+  }
+
+  if (compactValue.includes(compactQuery)) {
+    return 85;
+  }
+
+  if (
+    compactQuery.includes(compactValue) &&
+    compactValue.length >= 3
+  ) {
+    return 65;
+  }
+
+  if (compactQuery.length >= 4) {
+    const nearPrefix = compactQuery.slice(
+      0,
+      compactQuery.length - 1
+    );
+
+    if (
+      nearPrefix.length >= 3 &&
+      compactValue.includes(nearPrefix)
+    ) {
+      return 55;
+    }
+  }
+
+  if (compactQuery.length >= 3) {
+    const widePrefix = compactQuery.slice(
+      0,
+      2
+    );
+
+    if (
+      widePrefix.length === 2 &&
+      compactValue.includes(widePrefix)
+    ) {
+      return 25;
+    }
+  }
+
+  if (
+    compactQuery.length <= 3 &&
+    compactValue.includes(compactQuery)
+  ) {
+    return 20;
+  }
+
+  return 0;
+}
+
+
+/**
+ * Calcule le meilleur score parmi plusieurs champs.
+ */
+function getBestProximityScore(
+  values,
+  query
+) {
+  let bestScore = 0;
+
+  for (const value of values || []) {
+    bestScore = Math.max(
+      bestScore,
+      getProximityScore(value, query)
+    );
+  }
+
+  return bestScore;
 }
 
 
@@ -230,15 +406,6 @@ function applySplit(
     )
   );
 
-  resizer.setAttribute(
-    "aria-valuetext",
-    `Liste : ${Math.round(
-      config.currentPercent
-    )} %, aperçu : ${Math.round(
-      100 - config.currentPercent
-    )} %`
-  );
-
   if (save) {
     saveSplit(config);
   }
@@ -270,12 +437,12 @@ function getPointerSplitPercent(
     return config.currentPercent;
   }
 
-  const relativePosition =
-    clientX - rectangle.left;
-
   return clamp(
     (
-      relativePosition /
+      (
+        clientX -
+        rectangle.left
+      ) /
       rectangle.width
     ) * 100,
     config.minimumPercent,
@@ -601,6 +768,7 @@ async function init() {
   setupUploadEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
+  setupGlobalSearch();
 
   setupResizableSplit(
     mainSplitConfig
@@ -744,6 +912,8 @@ function setupUploadEvents() {
     "newPdfBtn",
     "click",
     () => {
+      closeGlobalSearch();
+
       showUploadView(
         Boolean(sessionData)
       );
@@ -797,6 +967,8 @@ async function uploadAndAnalyze() {
   }
 
   hideError();
+
+  closeGlobalSearch();
 
   $("startBtn").disabled = true;
 
@@ -957,6 +1129,8 @@ function startPolling(
    ========================================================================== */
 
 function showUploadView(canReturn) {
+  closeGlobalSearch();
+
   $("uploadView").classList.remove(
     "hidden"
   );
@@ -1053,6 +1227,8 @@ async function loadSession() {
   sessionData.bulletin_pages =
     sessionData.bulletin_pages ||
     [];
+
+  closeGlobalSearch();
 
   refreshCounters();
   renderOverview();
@@ -1542,12 +1718,6 @@ function selectBulletinPage(page) {
       </div>
     `;
 
-  /*
-   * L’aperçu du bulletin est volontairement chargé sans paramètre box.
-   * La page est donc affichée sans cadre ni fond mauve.
-   *
-   * page.bbox est conservée uniquement pour le centrage automatique.
-   */
   const image =
     $("bulletinPreviewImg");
 
@@ -1557,6 +1727,10 @@ function selectBulletinPage(page) {
     );
   };
 
+  /*
+   * Le bulletin est affiché sans cadre ni fond mauve.
+   * La bbox sert uniquement au centrage.
+   */
   image.src =
     `/api/page/${
       sessionData.session_id
@@ -1652,6 +1826,828 @@ function applyBulletinZoom(
 
 
 /* ==========================================================================
+   RECHERCHE GLOBALE
+   ========================================================================== */
+
+function setupGlobalSearch() {
+  const input = $("globalSearchInput");
+  const clearButton = $("globalSearchClear");
+
+  if (!input || !clearButton) {
+    console.error(
+      "Barre de recherche globale absente."
+    );
+    return;
+  }
+
+  input.addEventListener(
+    "focus",
+    () => {
+      openGlobalSearchPanel();
+    }
+  );
+
+  input.addEventListener(
+    "input",
+    () => {
+      renderGlobalSearch();
+    }
+  );
+
+  input.addEventListener(
+    "keydown",
+    handleGlobalSearchKeydown
+  );
+
+  clearButton.addEventListener(
+    "click",
+    () => {
+      input.value = "";
+      closeGlobalSearch();
+      input.focus();
+    }
+  );
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      const panel = $("globalSearchPanel");
+      const wrap = $("globalSearchWrap");
+
+      if (
+        panel &&
+        wrap &&
+        !panel.contains(event.target) &&
+        !wrap.contains(event.target)
+      ) {
+        closeGlobalSearch();
+      }
+    }
+  );
+}
+
+
+function openGlobalSearchPanel() {
+  $("globalSearchBackdrop")
+    .classList.remove("hidden");
+
+  $("globalSearchPanel")
+    .classList.remove("hidden");
+
+  $("globalSearchHint")
+    .classList.remove("hidden");
+
+  renderGlobalSearch();
+}
+
+
+function closeGlobalSearch() {
+  const panel = $("globalSearchPanel");
+  const backdrop = $("globalSearchBackdrop");
+
+  if (panel) {
+    panel.classList.add("hidden");
+  }
+
+  if (backdrop) {
+    backdrop.classList.add("hidden");
+  }
+
+  $("globalSearchHint")
+    .classList.add("hidden");
+
+  globalResults = [];
+  globalActiveIndex = -1;
+}
+
+
+function getQueryTokens(query) {
+  return normalizeSearchText(query)
+    .split(" ")
+    .filter(Boolean);
+}
+
+
+function buildItemSearchableText(item) {
+  const values = [
+    item.oaci,
+    item.ad_name,
+    item.category,
+    item.chapitre,
+    item.ref_aip,
+    item.page_label,
+    item.action,
+    item.nature,
+    item.importance,
+    item.summary,
+    item.extrait_brut,
+    item.exclude_reason,
+  ];
+
+  return normalizeSearchText(
+    values.join(" ")
+  );
+}
+
+
+function getItemDestination(item) {
+  if (item.scope === "enroute") {
+    return "enroute";
+  }
+
+  if (item.scope === "airport") {
+    return "airports";
+  }
+
+  if (item.scope === "military") {
+    return "military";
+  }
+
+  if (item.excluded) {
+    return "excluded";
+  }
+
+  return "enroute";
+}
+
+
+function getDestinationLabel(
+  destination
+) {
+  const labels = {
+    enroute: "En-Route",
+    airports: "Aéroports",
+    military: "Militaire",
+    excluded: "Écartés",
+    overview: "Bulletin",
+  };
+
+  return labels[destination] || "Cycle";
+}
+
+
+function getScopeLabel(item) {
+  if (item.scope === "airport") {
+    return (
+      `Aéroport civil ${item.oaci || ""}`
+        .trim()
+    );
+  }
+
+  if (item.scope === "military") {
+    return (
+      `Militaire ${item.oaci || ""}`
+        .trim()
+    );
+  }
+
+  if (item.scope === "enroute") {
+    return (
+      `En-Route ${item.category || ""}`
+        .trim()
+    );
+  }
+
+  return "Modification";
+}
+
+
+function getItemPriority(
+  item,
+  query
+) {
+  const oaciScore =
+    getProximityScore(
+      item.oaci || "",
+      query
+    );
+
+  const referenceScore =
+    getProximityScore(
+      item.ref_aip || "",
+      query
+    );
+
+  const summaryScore =
+    getProximityScore(
+      item.summary || "",
+      query
+    );
+
+  const rawScore =
+    getProximityScore(
+      item.extrait_brut || "",
+      query
+    );
+
+  const nameScore =
+    getProximityScore(
+      item.ad_name || "",
+      query
+    );
+
+  const categoryScore =
+    getProximityScore(
+      item.category || "",
+      query
+    );
+
+  let priority = Math.max(
+    oaciScore,
+    referenceScore * 0.95,
+    summaryScore * 0.85,
+    nameScore * 0.7,
+    rawScore * 0.65,
+    categoryScore * 0.4
+  );
+
+  if (
+    normalizeSearchText(item.oaci || "") ===
+    normalizeSearchText(query)
+  ) {
+    priority += 40;
+  }
+
+  if (
+    normalizeSearchText(
+      item.ref_aip || ""
+    ) === normalizeSearchText(query)
+  ) {
+    priority += 30;
+  }
+
+  if (
+    item.importance === "Important" &&
+    !item.excluded
+  ) {
+    priority += 5;
+  }
+
+  if (item.checked) {
+    priority += 4;
+  }
+
+  if (item.excluded) {
+    priority -= 12;
+  }
+
+  if (item.scope === "military") {
+    priority -= 6;
+  }
+
+  return priority;
+}
+
+
+function buildGlobalResults(query) {
+  const tokens = getQueryTokens(query);
+
+  if (!tokens.length) {
+    return {
+      results: [],
+      totalItems: 0,
+      totalBulletin: 0,
+    };
+  }
+
+  const queryCompact =
+    compactSearchText(query);
+
+  const itemResults = sessionData.items
+    .map((item) => {
+      const searchable =
+        buildItemSearchableText(item);
+
+      const searchableCompact =
+        searchable.replace(
+          /[^a-z0-9.-]+/g,
+          ""
+        );
+
+      const matches = tokens.every(
+        (token) =>
+          searchable.includes(token) ||
+          (
+            token.length >= 2 &&
+            searchableCompact.includes(
+              token
+            )
+          )
+      );
+
+      if (!matches) {
+        return null;
+      }
+
+      const destination =
+        getItemDestination(item);
+
+      return {
+        type: "item",
+        uid: item.uid,
+        item,
+        title:
+          item.ref_aip ||
+          item.category ||
+          "Modification",
+        detail:
+          item.summary ||
+          item.extrait_brut ||
+          "",
+        scopeLabel: getScopeLabel(item),
+        category: item.category,
+        importance: item.importance,
+        checked: item.checked,
+        excluded: item.excluded,
+        pageLabel: item.page_label,
+        destination,
+        destinationLabel:
+          getDestinationLabel(destination),
+        priority: getItemPriority(
+          item,
+          query
+        ),
+      };
+    })
+    .filter(Boolean);
+
+  const bulletinResults =
+    sessionData.bulletin_pages
+      .map((page) => {
+        const references =
+          Array.isArray(page.references)
+            ? page.references
+            : [];
+
+        const searchableReferences =
+          references.join(" ");
+
+        const searchable =
+          normalizeSearchText(
+            `
+              ${page.page_label}
+              ${page.content_label}
+              ${searchableReferences}
+            `
+          );
+
+        const searchableCompact =
+          searchable.replace(
+            /[^a-z0-9.-]+/g,
+            ""
+          );
+
+        const matches = tokens.every(
+          (token) =>
+            searchable.includes(token) ||
+            (
+              token.length >= 2 &&
+              searchableCompact.includes(
+                token
+              )
+            )
+        );
+
+        if (!matches) {
+          return null;
+        }
+
+        const strongQuery =
+          queryCompact.length >= 4 ||
+          /^LF[A-Z0-9]{2,}$/i.test(query) ||
+          /^(?:GEN|ENR|AD)\b/i.test(query);
+
+        if (!strongQuery) {
+          return null;
+        }
+
+        const bulletinPriority =
+          getBestProximityScore(
+            [
+              page.page_label,
+              page.content_label,
+              ...references,
+            ],
+            query
+          );
+
+        return {
+          type: "bulletin",
+          uid: page.uid,
+          page,
+          title: page.page_label,
+          detail:
+            `${
+              page.total_entries
+            } ligne(s) — ${
+              page.content_label ||
+              "Bulletin"
+            }`,
+          scopeLabel: "Bulletin AIRAC",
+          category: page.content_label,
+          pageLabel: page.page_label,
+          destination: "overview",
+          destinationLabel:
+            "Vue d’ensemble",
+          priority:
+            Math.min(
+              28,
+              bulletinPriority * 0.35
+            ),
+        };
+      })
+      .filter(Boolean);
+
+  const results = [
+    ...itemResults,
+    ...bulletinResults,
+  ];
+
+  results.sort((a, b) => {
+    if (b.priority !== a.priority) {
+      return b.priority - a.priority;
+    }
+
+    if (a.type !== b.type) {
+      if (a.type === "item") {
+        return -1;
+      }
+
+      if (b.type === "item") {
+        return 1;
+      }
+    }
+
+    return a.title.localeCompare(
+      b.title,
+      "fr",
+      {
+        sensitivity: "base",
+      }
+    );
+  });
+
+  return {
+    results,
+    totalItems: itemResults.length,
+    totalBulletin:
+      bulletinResults.length,
+  };
+}
+
+
+function renderGlobalSearch() {
+  if (!sessionData) {
+    return;
+  }
+
+  const query =
+    $("globalSearchInput")
+      .value
+      .trim();
+
+  const clearButton =
+    $("globalSearchClear");
+
+  clearButton.classList.toggle(
+    "hidden",
+    !query
+  );
+
+  if (!query) {
+    globalResults = [];
+    globalActiveIndex = -1;
+
+    $("globalSearchCount")
+      .textContent =
+        "0 résultat";
+
+    $("globalSearchResults")
+      .innerHTML = `
+        <div class="global-search-empty">
+          Saisis une référence, un code OACI,
+          une carte, une fréquence, un point
+          ou un mot-clé.
+        </div>
+      `;
+
+    return;
+  }
+
+  const {
+    results,
+    totalItems,
+    totalBulletin,
+  } = buildGlobalResults(query);
+
+  globalResults = results;
+  globalActiveIndex =
+    results.length ? 0 : -1;
+
+  const displayedResults =
+    globalResults.slice(0, 24);
+
+  $("globalSearchCount")
+    .textContent =
+      globalResults.length > 24
+        ? `24 affichés sur ${globalResults.length}`
+        : `${globalResults.length} résultat${
+            globalResults.length > 1
+              ? "s"
+              : ""
+          }`;
+
+  $("globalSearchSubtitle")
+    .textContent =
+      `${totalItems} modification(s) • ${totalBulletin} page(s) du bulletin`;
+
+  if (!globalResults.length) {
+    $("globalSearchResults")
+      .innerHTML = `
+        <div class="global-search-empty">
+          Aucun résultat pour
+          « ${esc(query)} ».
+        </div>
+      `;
+
+    return;
+  }
+
+  const queryWords =
+    getQueryTokens(query);
+
+  let currentSection = "";
+  let html = "";
+
+  displayedResults.forEach(
+    (result, index) => {
+      let section;
+
+      if (result.type === "bulletin") {
+        section = "Pages du bulletin AIRAC";
+      } else if (result.excluded) {
+        section = "Modifications écartées";
+      } else if (result.checked) {
+        section = "Modifications déjà relevées";
+      } else {
+        section = "Modifications extraites";
+      }
+
+      if (section !== currentSection) {
+        currentSection = section;
+
+        html += `
+          <div class="global-result-group">
+            ${esc(section)}
+          </div>
+        `;
+      }
+
+      const badges = [];
+
+      if (result.importance) {
+        badges.push(
+          badgeHtml(result.importance)
+        );
+      }
+
+      if (result.checked) {
+        badges.push(
+          `<span class="badge global-badge-checked">Relevée</span>`
+        );
+      }
+
+      if (result.excluded) {
+        badges.push(
+          `<span class="badge global-badge-excluded">Écartée</span>`
+        );
+      }
+
+      if (
+        result.type === "bulletin"
+      ) {
+        badges.push(
+          `<span class="badge global-badge-bulletin">Bulletin</span>`
+        );
+      }
+
+      html += `
+        <div
+          class="global-result-item ${
+            index === globalActiveIndex
+              ? "active"
+              : ""
+          }"
+          role="option"
+          aria-selected="${
+            index === globalActiveIndex
+          }"
+          data-global-index="${index}"
+        >
+          <div class="global-result-main">
+            <div class="global-result-topline">
+              ${badges.join("")}
+
+              <span class="global-result-title">
+                ${highlightSearchMatches(
+                  result.title,
+                  queryWords
+                )}
+              </span>
+            </div>
+
+            <div class="global-result-detail">
+              ${highlightSearchMatches(
+                result.detail,
+                queryWords
+              )}
+            </div>
+
+            <div class="global-result-meta">
+              <span>
+                ${esc(result.scopeLabel)}
+              </span>
+
+              <span>•</span>
+
+              <span>
+                ${esc(result.pageLabel)}
+              </span>
+            </div>
+          </div>
+
+          <div class="global-result-destination">
+            ${esc(
+              result.destinationLabel
+            )}
+          </div>
+        </div>
+      `;
+    }
+  );
+
+  $("globalSearchResults")
+    .innerHTML = html;
+
+  $("globalSearchResults")
+    .querySelectorAll(
+      ".global-result-item"
+    )
+    .forEach((element) => {
+      element.addEventListener(
+        "pointerdown",
+        (event) => {
+          event.preventDefault();
+        }
+      );
+
+      element.addEventListener(
+        "click",
+        () => {
+          openGlobalResult(
+            Number(
+              element.dataset.globalIndex
+            )
+          );
+        }
+      );
+    });
+}
+
+
+function handleGlobalSearchKeydown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeGlobalSearch();
+    return;
+  }
+
+  if (
+    !globalResults.length &&
+    event.key !== "Enter"
+  ) {
+    return;
+  }
+
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+
+    globalActiveIndex =
+      globalResults.length
+        ? (
+            globalActiveIndex + 1
+          ) % globalResults.length
+        : -1;
+
+    renderGlobalSearch();
+    focusActiveGlobalResult();
+
+    return;
+  }
+
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+
+    globalActiveIndex =
+      globalResults.length
+        ? (
+            globalActiveIndex - 1 +
+            globalResults.length
+          ) % globalResults.length
+        : -1;
+
+    renderGlobalSearch();
+    focusActiveGlobalResult();
+
+    return;
+  }
+
+  if (event.key === "Enter") {
+    event.preventDefault();
+
+    const index =
+      globalActiveIndex >= 0
+        ? globalActiveIndex
+        : 0;
+
+    openGlobalResult(index);
+  }
+}
+
+
+function focusActiveGlobalResult() {
+  const activeElement =
+    $("globalSearchResults")
+      .querySelector(
+        ".global-result-item.active"
+      );
+
+  if (activeElement) {
+    activeElement.scrollIntoView({
+      block: "nearest",
+      behavior: "auto",
+    });
+  }
+}
+
+
+function openGlobalResult(index) {
+  const result =
+    globalResults[index];
+
+  if (!result) {
+    return;
+  }
+
+  closeGlobalSearch();
+
+  if (result.type === "bulletin") {
+    switchTab("overview");
+
+    $("bulletinSearchInput")
+      .value = "";
+
+    renderBulletinInventory();
+    selectBulletinPage(result.page);
+
+    return;
+  }
+
+  const item = result.item;
+  const destination =
+    result.destination;
+
+  switchTab(destination);
+
+  $("groupFilter").value = "";
+  $("subFilter").value = "";
+  $("impFilter").value = "";
+  $("searchInput").value = "";
+
+  if (
+    destination === "enroute" ||
+    destination === "airports" ||
+    destination === "military"
+  ) {
+    $("hideCheckedCheck")
+      .checked = false;
+  }
+
+  renderMainTable();
+
+  const refreshedItem =
+    sessionData.items.find(
+      (candidate) =>
+        candidate.uid === item.uid
+    );
+
+  if (refreshedItem) {
+    selectMainRow(refreshedItem);
+  }
+}
+
+
+/* ==========================================================================
    ONGLETS MÉTIER
    ========================================================================== */
 
@@ -1662,6 +2658,8 @@ function setupWorkspaceEvents() {
       button.addEventListener(
         "click",
         () => {
+          closeGlobalSearch();
+
           switchTab(
             button.dataset.tab
           );
@@ -1736,6 +2734,8 @@ function setupWorkspaceEvents() {
 
 
 function switchTab(tab) {
+  closeGlobalSearch();
+
   activeTab = tab;
 
   document
@@ -2779,9 +3779,6 @@ function selectMainRow(row) {
   selectedUid = row.uid;
   currentSelectedRow = row;
 
-  /*
-   * Sélection et défilement automatique.
-   */
   scrollRowIntoView(
     "#splitTableBody tr[data-uid]",
     "uid",
@@ -2939,6 +3936,13 @@ function handleKeyboardNavigation(
       $("splitResizer") ||
     activeElement ===
       $("bulletinResizer")
+  ) {
+    return;
+  }
+
+  if (
+    activeElement ===
+    $("globalSearchInput")
   ) {
     return;
   }

@@ -75,6 +75,21 @@ LFKS
 LFPV
 """
 
+DEFAULT_EXCLUDED_DATA = """# Données techniques écartées automatiquement.
+# Format : MOTIF | Raison affichée
+#
+# La comparaison ignore :
+# - la casse ;
+# - les accents ;
+# - les espaces multiples ;
+# - la ponctuation simple autour du motif.
+#
+# Ajoute un # au début d'une ligne pour la désactiver.
+
+Température de référence | Température de référence (donnée administrative AD 2)
+Reference temperature | Température de référence (donnée administrative AD 2)
+Reference elevation | Température de référence (donnée administrative AD 2)
+"""
 
 DEFAULT_EXCLUDED_CHAPTERS = """# Chapitres AIP écartés automatiquement.
 # Format : PREFIXE | Raison affichée
@@ -195,6 +210,62 @@ def load_excluded_chapters(
                         "Chapitre exclu "
                         f"({normalized_prefix})"
                     ),
+                )
+            )
+
+    return rules
+
+
+def load_excluded_data_rules(
+    project_dir: Path,
+) -> list[tuple[str, str]]:
+    """
+    Lit donnees_exclues.txt et le crée avec les règles par défaut
+    s'il n'existe pas.
+
+    Chaque règle correspond à un champ technique précis présent
+    dans l'extrait d'une modification.
+    """
+    config_path = (
+        project_dir
+        / "donnees_exclues.txt"
+    )
+
+    if not config_path.exists():
+        config_path.write_text(
+            DEFAULT_EXCLUDED_DATA,
+            encoding="utf-8",
+        )
+
+    rules = []
+
+    for line in config_path.read_text(
+        encoding="utf-8"
+    ).splitlines():
+        clean_line = (
+            line.split("#", 1)[0].strip()
+        )
+
+        if not clean_line:
+            continue
+
+        if "|" in clean_line:
+            pattern, reason = [
+                part.strip()
+                for part in clean_line.split(
+                    "|",
+                    1,
+                )
+            ]
+        else:
+            pattern = clean_line
+            reason = clean_line
+
+        if pattern:
+            rules.append(
+                (
+                    pattern,
+                    reason or pattern,
                 )
             )
 
@@ -907,6 +978,56 @@ def get_enroute_category(
         return "Espaces ATS"
 
     return "Autres"
+
+
+def get_excluded_data_reason(
+    item: dict,
+    excluded_data_rules: list[
+        tuple[str, str]
+    ],
+) -> str | None:
+    """
+    Vérifie si l'extrait contient un champ technique configuré
+    comme non pertinent pour Aurora.
+
+    La règle est volontairement prudente :
+    - elle n'exclut jamais un simple mot générique ;
+    - elle vise un champ ou une ligne administrative précise ;
+    - elle conserve le contenu dans l'onglet Écartés, restorable
+      manuellement.
+    """
+    searchable_parts = [
+        item.get("ref_aip", ""),
+        item.get("summary", ""),
+        item.get("extrait_brut", ""),
+    ]
+
+    searchable_text = clean_str(
+        "\n".join(
+            part
+            for part in searchable_parts
+            if part
+        )
+    ).lower()
+
+    if not searchable_text:
+        return None
+
+    for pattern, reason in (
+        excluded_data_rules or []
+    ):
+        normalized_pattern = (
+            clean_str(pattern).lower()
+        )
+
+        if (
+            normalized_pattern
+            and normalized_pattern
+            in searchable_text
+        ):
+            return reason
+
+    return None
 
 
 def get_auto_exclude_reason(
@@ -2345,6 +2466,12 @@ def extract_airac_pdf(
         )
     )
 
+    excluded_data_rules = (
+        load_excluded_data_rules(
+            base_directory
+        )
+    )
+
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     mt_cache = {}
@@ -2407,6 +2534,7 @@ def extract_airac_pdf(
             None,
         )
 
+        # Déplacement automatique vers l'onglet Militaire (SO).
         if (
             item["scope"] == "airport"
             and item.get("oaci")
@@ -2424,35 +2552,53 @@ def extract_airac_pdf(
                     "skipped"
                 )
 
-        reason = get_auto_exclude_reason(
-            ref=item.get(
-                "ref_aip",
-                "",
-            ),
-            scope=item["scope"],
-            ad_name=item.get(
-                "ad_name",
-                "",
-            ),
-            note_chg=(
-                item.get("summary", "")
-                if item.get("category")
-                == "Carte"
-                else ""
-            ),
-            text_sample=item.get(
-                "extrait_brut",
-                "",
-            ),
-            is_pagination=item.get(
-                "is_pagination",
-                False,
-            ),
-            excluded_chapters=(
-                excluded_chapters
-            ),
+        # Priorité 1 :
+        # données techniques administratives explicitement
+        # configurées dans donnees_exclues.txt.
+        reason = get_excluded_data_reason(
+            item,
+            excluded_data_rules,
         )
 
+        # Priorité 2 :
+        # chapitres exclus et autres règles automatiques classiques.
+        if not reason:
+            reason = get_auto_exclude_reason(
+                ref=item.get(
+                    "ref_aip",
+                    "",
+                ),
+                scope=item["scope"],
+                ad_name=item.get(
+                    "ad_name",
+                    "",
+                ),
+                note_chg=(
+                    item.get(
+                        "summary",
+                        "",
+                    )
+                    if item.get(
+                        "category"
+                    ) == "Carte"
+                    else ""
+                ),
+                text_sample=item.get(
+                    "extrait_brut",
+                    "",
+                ),
+                is_pagination=item.get(
+                    "is_pagination",
+                    False,
+                ),
+                excluded_chapters=(
+                    excluded_chapters
+                ),
+            )
+
+        # Priorité 3 :
+        # raison spécifique fournie par un traitement particulier,
+        # notamment les pages en regard d'un ancien cycle.
         if not reason:
             reason = forced_reason
 
@@ -2480,6 +2626,7 @@ def extract_airac_pdf(
             )
 
         items.append(item)
+
 
     # -------------------------------------------------------------------------
     # INDEX DU BULLETIN POUR LE MOTEUR

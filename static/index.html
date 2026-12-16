@@ -12,11 +12,20 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=bulletin-pages-1"
+    href="/static/style.css?v=global-search-1"
   />
 </head>
 
 <body>
+  <!-- ===============================================================
+       FOND SOMBRE SEMI-TRANSPARENT DE LA RECHERCHE GLOBALE
+       =============================================================== -->
+  <div
+    id="globalSearchBackdrop"
+    class="global-search-backdrop hidden"
+    aria-hidden="true"
+  ></div>
+
   <!-- ===============================================================
        BARRE SUPÉRIEURE
        =============================================================== -->
@@ -36,6 +45,56 @@
       ></span>
     </div>
 
+    <!-- ============================================================
+         RECHERCHE GLOBALE DU CYCLE
+         ============================================================ -->
+    <div
+      id="globalSearchWrap"
+      class="global-search-wrap"
+    >
+      <label
+        class="global-search-label"
+        for="globalSearchInput"
+      >
+        Recherche globale
+      </label>
+
+      <div class="global-search-box">
+        <span
+          class="global-search-icon"
+          aria-hidden="true"
+        >
+          ⌕
+        </span>
+
+        <input
+          id="globalSearchInput"
+          class="global-search-input"
+          type="search"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Rechercher : GEN, ENR, fréquence..."
+        />
+
+        <button
+          id="globalSearchClear"
+          class="global-search-clear hidden"
+          type="button"
+          title="Effacer la recherche"
+          aria-label="Effacer la recherche"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div
+        id="globalSearchHint"
+        class="global-search-hint hidden"
+      >
+        ↑ ↓ : sélectionner — Entrée : ouvrir — Échap : fermer
+      </div>
+    </div>
+
     <div class="topbar-actions">
       <button
         id="retryAiBtn"
@@ -53,6 +112,54 @@
       </button>
     </div>
   </header>
+
+  <!-- ===============================================================
+       PANNEAU FLOTTANT DES RÉSULTATS DE LA RECHERCHE GLOBALE
+       =============================================================== -->
+  <section
+    id="globalSearchPanel"
+    class="global-search-panel hidden"
+    role="listbox"
+    aria-label="Résultats de la recherche globale"
+  >
+    <div class="global-search-panel-header">
+      <div>
+        <strong
+          id="globalSearchTitle"
+        >
+          Résultats du cycle
+        </strong>
+
+        <div
+          id="globalSearchSubtitle"
+          class="global-search-subtitle"
+        >
+          Modifications extraites et pages du bulletin
+        </div>
+      </div>
+
+      <span
+        id="globalSearchCount"
+        class="global-search-count"
+      >
+        0 résultat
+      </span>
+    </div>
+
+    <div
+      id="globalSearchResults"
+      class="global-search-results"
+      role="presentation"
+    >
+      <div
+        id="globalSearchEmpty"
+        class="global-search-empty"
+      >
+        Saisis une référence, un code OACI, une carte,
+        une fréquence, un point ou un mot-clé.
+      </div>
+    </div>
+  </section>
 
   <!-- ===============================================================
        ÉCRAN D'IMPORT DU PDF
@@ -264,15 +371,14 @@
       id="panel-overview"
       class="panel overview-panel"
     >
-      <!-- Indicateurs du cycle -->
+      <!-- Indicateurs -->
       <div
         id="kpiGrid"
         class="kpi-grid"
       ></div>
 
-      <!-- Résumés Aéroports / En-Route -->
+      <!-- Résumés -->
       <div class="overview-tables">
-        <!-- Aéroports civils -->
         <div class="card">
           <h3>
             Focus Aéroports Civils (AD 2)
@@ -303,7 +409,6 @@
           </div>
         </div>
 
-        <!-- En-Route -->
         <div class="card">
           <h3>
             En-Route &amp; National (FRAO)
@@ -330,7 +435,7 @@
       </div>
 
       <!-- ===========================================================
-           INVENTAIRE DU BULLETIN — UNE LIGNE PAR PAGE PHYSIQUE
+           PAGES DU BULLETIN AIRAC
            =========================================================== -->
       <div
         id="bulletinCard"
@@ -361,9 +466,6 @@
           id="bulletinSplit"
           class="bulletin-split"
         >
-          <!-- =======================================================
-               LISTE DES PAGES DU BULLETIN
-               ======================================================= -->
           <div class="bulletin-list-pane">
             <div class="bulletin-toolbar">
               <input
@@ -410,9 +512,6 @@
             </div>
           </div>
 
-          <!-- =======================================================
-               SÉPARATION REDIMENSIONNABLE DU BULLETIN
-               ======================================================= -->
           <div
             id="bulletinResizer"
             class="split-resizer bulletin-resizer"
@@ -428,9 +527,6 @@
             <span class="split-resizer-handle"></span>
           </div>
 
-          <!-- =======================================================
-               APERÇU PDF DU BULLETIN
-               ======================================================= -->
           <aside class="bulletin-preview-pane">
             <div class="preview-header">
               <div
@@ -481,8 +577,7 @@
                 class="preview-placeholder"
               >
                 Clique sur une page du bulletin pour
-                l'afficher et encadrer la zone contenant
-                ses lignes valides.
+                l'afficher et centrer l'aperçu.
               </div>
 
               <img
@@ -497,13 +592,12 @@
     </section>
 
     <!-- =============================================================
-         ONGLETS 2 À 6 — LISTE DES MODIFICATIONS ET APERÇU PDF
+         ONGLETS 2 À 6
          ============================================================= -->
     <section
       id="panel-split"
       class="panel split-panel hidden"
     >
-      <!-- Liste des changements -->
       <div class="left-pane">
         <div class="filters-bar">
           <input
@@ -576,12 +670,11 @@
         </div>
       </div>
 
-      <!-- Séparation redimensionnable principale -->
       <div
         id="splitResizer"
         class="split-resizer"
         role="separator"
-        aria-label="Redimensionner la liste des changements et l'aperçu PDF"
+        aria-label="Redimensionner la liste et l'aperçu PDF"
         aria-orientation="vertical"
         aria-valuemin="30"
         aria-valuemax="75"
@@ -592,7 +685,6 @@
         <span class="split-resizer-handle"></span>
       </div>
 
-      <!-- Aperçu PDF principal -->
       <aside class="right-pane">
         <div class="preview-header">
           <div
@@ -656,7 +748,6 @@
     </section>
   </main>
 
-  <!-- Version dans l'URL pour éviter un ancien cache navigateur -->
-  <script src="/static/app.js?v=bulletin-pages-1"></script>
+  <script src="/static/app.js?v=global-search-1"></script>
 </body>
 </html>
