@@ -10,10 +10,6 @@ let selectedFile = null;
 let activeTab = "overview";
 let pollTimer = null;
 
-/* Menu d'accueil */
-let savedAnalyses = [];
-let selectedAnalysisId = null;
-
 /* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
@@ -81,53 +77,204 @@ function addListener(
 }
 
 
-function showElement(id) {
-  $(id)?.classList.remove("hidden");
-}
-
-
-function hideElement(id) {
-  $(id)?.classList.add("hidden");
-}
-
-
 function scrollRowIntoView(
   selector,
   attributeName,
   uid
 ) {
-  document
-    .querySelectorAll(selector)
-    .forEach((row) => {
-      const selected =
-        row.dataset[attributeName] === uid;
+  const rows = document.querySelectorAll(
+    selector
+  );
 
-      row.classList.toggle(
-        "selected",
-        selected
-      );
+  rows.forEach((row) => {
+    const isSelected =
+      row.dataset[attributeName] === uid;
 
-      if (selected) {
-        row.scrollIntoView({
-          block: "nearest",
-          inline: "nearest",
-          behavior: "auto",
-        });
-      }
-    });
+    row.classList.toggle(
+      "selected",
+      isSelected
+    );
+
+    if (isSelected) {
+      row.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "auto",
+      });
+    }
+  });
 }
 
 
-function formatAnalysisOption(analysis) {
-  const cycle =
-    analysis.full_cycle ||
-    "Cycle inconnu";
+/* ==========================================================================
+   NORMALISATION DE LA RECHERCHE
+   ========================================================================== */
 
-  const filename =
-    analysis.filename ||
-    "PDF sans nom";
+function normalizeSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[’']/g, " ")
+    .replace(/[^a-z0-9.-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-  return `AIRAC ${cycle} — ${filename}`;
+
+function compactSearchText(value) {
+  return normalizeSearchText(value).replace(
+    /[^a-z0-9.-]+/g,
+    ""
+  );
+}
+
+
+function highlightSearchMatches(
+  value,
+  queryWords
+) {
+  let output = esc(value);
+
+  for (const word of queryWords) {
+    if (!word || word.length < 2) {
+      continue;
+    }
+
+    const escapedWord = word.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
+
+    const pattern = new RegExp(
+      `(${escapedWord})`,
+      "gi"
+    );
+
+    output = output.replace(
+      pattern,
+      '<span class="global-result-highlight">$1</span>'
+    );
+  }
+
+  return output;
+}
+
+
+/* ==========================================================================
+   SCORING DE PROXIMITÉ — OPTION 1
+   ========================================================================== */
+
+/**
+ * Calcule un score de proximité entre la requête et une valeur.
+ *
+ * Niveaux :
+ * 100 : correspondance exacte complète
+ * 85  : requête contenue dans la valeur
+ * 65  : valeur significative contenue dans la requête
+ * 55  : préfixe proche (ex. LFP pour LFPG)
+ * 25  : préfixe large (ex. LF pour LFPG)
+ * 20  : correspondance courte (recherche courte comme LF)
+ */
+function getProximityScore(
+  rawValue,
+  query
+) {
+  const normalizedValue =
+    normalizeSearchText(rawValue);
+
+  const normalizedQuery =
+    normalizeSearchText(query);
+
+  const compactValue =
+    compactSearchText(rawValue);
+
+  const compactQuery =
+    compactSearchText(query);
+
+  if (
+    !normalizedValue ||
+    !normalizedQuery ||
+    !compactValue ||
+    !compactQuery
+  ) {
+    return 0;
+  }
+
+  if (
+    normalizedValue === normalizedQuery ||
+    compactValue === compactQuery
+  ) {
+    return 100;
+  }
+
+  if (compactValue.includes(compactQuery)) {
+    return 85;
+  }
+
+  if (
+    compactQuery.includes(compactValue) &&
+    compactValue.length >= 3
+  ) {
+    return 65;
+  }
+
+  if (compactQuery.length >= 4) {
+    const nearPrefix = compactQuery.slice(
+      0,
+      compactQuery.length - 1
+    );
+
+    if (
+      nearPrefix.length >= 3 &&
+      compactValue.includes(nearPrefix)
+    ) {
+      return 55;
+    }
+  }
+
+  if (compactQuery.length >= 3) {
+    const widePrefix = compactQuery.slice(
+      0,
+      2
+    );
+
+    if (
+      widePrefix.length === 2 &&
+      compactValue.includes(widePrefix)
+    ) {
+      return 25;
+    }
+  }
+
+  if (
+    compactQuery.length <= 3 &&
+    compactValue.includes(compactQuery)
+  ) {
+    return 20;
+  }
+
+  return 0;
+}
+
+
+/**
+ * Calcule le meilleur score parmi plusieurs champs.
+ */
+function getBestProximityScore(
+  values,
+  query
+) {
+  let bestScore = 0;
+
+  for (const value of values || []) {
+    bestScore = Math.max(
+      bestScore,
+      getProximityScore(value, query)
+    );
+  }
+
+  return bestScore;
 }
 
 
@@ -161,8 +308,10 @@ const mainSplitConfig = {
 const bulletinSplitConfig = {
   containerId: "bulletinSplit",
   resizerId: "bulletinResizer",
-  cssVariable: "--bulletin-left-pane-width",
-  storageKey: "ivao-airac-bulletin-split",
+  cssVariable:
+    "--bulletin-left-pane-width",
+  storageKey:
+    "ivao-airac-bulletin-split",
   defaultPercent: 58,
   minimumPercent: 30,
   maximumPercent: 75,
@@ -183,15 +332,17 @@ const bulletinSplitConfig = {
 
 function getSavedSplit(config) {
   try {
-    const value = Number.parseFloat(
+    const storedValue =
       window.localStorage.getItem(
         config.storageKey
-      )
-    );
+      );
 
-    if (Number.isFinite(value)) {
+    const parsedValue =
+      Number.parseFloat(storedValue);
+
+    if (Number.isFinite(parsedValue)) {
       return clamp(
-        value,
+        parsedValue,
         config.minimumPercent,
         config.maximumPercent
       );
@@ -215,7 +366,7 @@ function saveSplit(config) {
     );
   } catch (error) {
     console.warn(
-      "Impossible d'enregistrer la disposition.",
+      "Impossible d’enregistrer la disposition.",
       error
     );
   }
@@ -249,7 +400,9 @@ function applySplit(
   resizer.setAttribute(
     "aria-valuenow",
     String(
-      Math.round(config.currentPercent)
+      Math.round(
+        config.currentPercent
+      )
     )
   );
 
@@ -284,12 +437,12 @@ function getPointerSplitPercent(
     return config.currentPercent;
   }
 
-  const relativePosition =
-    clientX - rectangle.left;
-
   return clamp(
     (
-      relativePosition /
+      (
+        clientX -
+        rectangle.left
+      ) /
       rectangle.width
     ) * 100,
     config.minimumPercent,
@@ -338,17 +491,17 @@ function stopResize(
     );
 
     if (
-      pointerId !== null
-      && typeof resizer.hasPointerCapture
-        === "function"
-      && resizer.hasPointerCapture(pointerId)
+      pointerId !== null &&
+      typeof resizer.hasPointerCapture ===
+        "function" &&
+      resizer.hasPointerCapture(pointerId)
     ) {
       try {
         resizer.releasePointerCapture(
           pointerId
         );
       } catch (error) {
-        /* Le navigateur a peut-être déjà libéré le pointeur. */
+        /* Le pointeur peut déjà avoir été libéré. */
       }
     }
   }
@@ -387,10 +540,12 @@ function setupResizableSplit(config) {
       }
 
       event.preventDefault();
+
       focusResizer(config);
 
       config.dragging = true;
-      config.pointerId = event.pointerId;
+      config.pointerId =
+        event.pointerId;
 
       document.body.classList.add(
         "split-resizing"
@@ -405,7 +560,7 @@ function setupResizableSplit(config) {
           event.pointerId
         );
       } catch (error) {
-        /* La capture du pointeur n'est pas obligatoire. */
+        /* La capture n’est pas obligatoire. */
       }
 
       applySplit(
@@ -422,8 +577,9 @@ function setupResizableSplit(config) {
     "pointermove",
     (event) => {
       if (
-        !config.dragging
-        || event.pointerId !== config.pointerId
+        !config.dragging ||
+        event.pointerId !==
+          config.pointerId
       ) {
         return;
       }
@@ -444,13 +600,19 @@ function setupResizableSplit(config) {
     "pointerup",
     (event) => {
       if (
-        event.pointerId !== config.pointerId
+        event.pointerId !==
+        config.pointerId
       ) {
         return;
       }
 
       event.preventDefault();
-      stopResize(config, event.pointerId);
+
+      stopResize(
+        config,
+        event.pointerId
+      );
+
       focusResizer(config);
     }
   );
@@ -458,7 +620,10 @@ function setupResizableSplit(config) {
   resizer.addEventListener(
     "pointercancel",
     (event) => {
-      stopResize(config, event.pointerId);
+      stopResize(
+        config,
+        event.pointerId
+      );
     }
   );
 
@@ -466,7 +631,10 @@ function setupResizableSplit(config) {
     "lostpointercapture",
     () => {
       if (config.dragging) {
-        stopResize(config, config.pointerId);
+        stopResize(
+          config,
+          config.pointerId
+        );
       }
     }
   );
@@ -500,24 +668,29 @@ function setupResizableSplit(config) {
 
       switch (event.key) {
         case "ArrowLeft":
-          targetPercent -= config.keyboardStep;
+          targetPercent -=
+            config.keyboardStep;
           break;
 
         case "ArrowRight":
-          targetPercent += config.keyboardStep;
+          targetPercent +=
+            config.keyboardStep;
           break;
 
         case "Home":
-          targetPercent = config.minimumPercent;
+          targetPercent =
+            config.minimumPercent;
           break;
 
         case "End":
-          targetPercent = config.maximumPercent;
+          targetPercent =
+            config.maximumPercent;
           break;
 
         case "Enter":
         case " ":
-          targetPercent = config.defaultPercent;
+          targetPercent =
+            config.defaultPercent;
           break;
 
         default:
@@ -543,7 +716,8 @@ function setupResizableSplit(config) {
    ========================================================================== */
 
 function badgeHtml(label) {
-  const safeLabel = String(label ?? "");
+  const safeLabel =
+    String(label ?? "");
 
   const classes = {
     Important: "b-imp",
@@ -568,9 +742,13 @@ function badgeHtml(label) {
   let cssClass =
     classes[safeLabel] || "b-pag";
 
-  if (safeLabel.includes("Ajout")) {
+  if (
+    safeLabel.includes("Ajout")
+  ) {
     cssClass = "b-add";
-  } else if (safeLabel.includes("Suppression")) {
+  } else if (
+    safeLabel.includes("Suppression")
+  ) {
     cssClass = "b-del";
   }
 
@@ -587,14 +765,18 @@ function badgeHtml(label) {
    ========================================================================== */
 
 async function init() {
-  setupStartupEvents();
   setupUploadEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
   setupGlobalSearch();
 
-  setupResizableSplit(mainSplitConfig);
-  setupResizableSplit(bulletinSplitConfig);
+  setupResizableSplit(
+    mainSplitConfig
+  );
+
+  setupResizableSplit(
+    bulletinSplitConfig
+  );
 
   window.addEventListener(
     "resize",
@@ -615,439 +797,197 @@ async function init() {
     }
   );
 
-  showStartView();
-
   try {
-    const response = await fetch("/api/status");
-    const status = await response.json();
+    const response = await fetch(
+      "/api/status"
+    );
+
+    const status =
+      await response.json();
 
     if (status.running) {
-      showStartStatus(
-        status.progress,
-        status.message
-      );
-
-      startPolling(false, false);
+      showUploadView(false);
+      startPolling();
+    } else if (
+      status.has_session
+    ) {
+      await loadSession();
+      showWorkspaceView();
     } else {
-      await refreshAnalyses(
-        status.current_analysis_id
-      );
+      showUploadView(false);
     }
   } catch (error) {
     console.error(error);
-    showStartError(
-      "Impossible de charger le menu de démarrage. "
-      + "Vérifie que le serveur local fonctionne."
+
+    showError(
+      "Impossible de contacter le serveur local."
     );
   }
 }
 
 
 /* ==========================================================================
-   MENU DE DÉMARRAGE
+   IMPORT DU PDF
    ========================================================================== */
 
-function setupStartupEvents() {
-  addListener(
-    "refreshAnalysesBtn",
-    "click",
-    () => refreshAnalyses()
-  );
+function setupUploadEvents() {
+  const dropZone = $("dropZone");
+  const fileInput = $("fileInput");
 
-  addListener(
-    "savedAnalysisSelect",
-    "change",
-    updateSelectedAnalysis
-  );
-
-  addListener(
-    "openAnalysisBtn",
-    "click",
-    openSelectedAnalysis
-  );
-
-  addListener(
-    "reanalyzeSavedBtn",
-    "click",
-    reanalyzeSelectedAnalysis
-  );
-
-  addListener(
-    "resetTrackingBtn",
-    "click",
-    resetSelectedAnalysisTracking
-  );
-
-  addListener(
-    "deleteAnalysisBtn",
-    "click",
-    deleteSelectedAnalysis
-  );
-
-  addListener(
-    "shutdownAppBtn",
-    "click",
-    shutdownApplication
-  );
-}
-
-
-function formatAnalysisOption(analysis) {
-  return (
-    `AIRAC ${
-      analysis.full_cycle || "Cycle inconnu"
-    } — ${
-      analysis.filename || "PDF sans nom"
-    }`
-  );
-}
-
-
-async function refreshAnalyses(
-  preferredAnalysisId = null
-) {
-  const select = $("savedAnalysisSelect");
-
-  if (!select) {
+  if (!dropZone || !fileInput) {
     console.error(
-      "Liste des analyses sauvegardées absente."
+      "Zone d’import absente."
     );
     return;
   }
 
-  select.disabled = true;
-  clearStartError();
+  dropZone.addEventListener(
+    "click",
+    () => fileInput.click()
+  );
 
-  try {
-    const response = await fetch("/api/analyses");
+  dropZone.addEventListener(
+    "dragover",
+    (event) => {
+      event.preventDefault();
 
-    if (!response.ok) {
-      const body = await response
-        .json()
-        .catch(() => ({}));
-
-      throw new Error(
-        body.detail ||
-        "Impossible de charger les analyses."
+      dropZone.classList.add(
+        "dragover"
       );
     }
+  );
 
-    const data = await response.json();
-
-    savedAnalyses =
-      Array.isArray(data.analyses)
-        ? data.analyses
-        : [];
-
-    const previousSelection =
-      preferredAnalysisId
-      || select.value
-      || selectedAnalysisId;
-
-    select.innerHTML = "";
-
-    if (!savedAnalyses.length) {
-      const option =
-        document.createElement("option");
-
-      option.value = "";
-      option.textContent =
-        "Aucune analyse sauvegardée";
-
-      select.appendChild(option);
-      select.disabled = true;
-      selectedAnalysisId = null;
-
-      updateSelectedAnalysis();
-      return;
+  dropZone.addEventListener(
+    "dragleave",
+    () => {
+      dropZone.classList.remove(
+        "dragover"
+      );
     }
+  );
 
-    for (const analysis of savedAnalyses) {
-      const option =
-        document.createElement("option");
+  dropZone.addEventListener(
+    "drop",
+    (event) => {
+      event.preventDefault();
 
-      option.value =
-        analysis.analysis_id;
-
-      option.textContent =
-        formatAnalysisOption(analysis);
-
-      select.appendChild(option);
-    }
-
-    const preferredExists =
-      savedAnalyses.some(
-        (analysis) =>
-          analysis.analysis_id ===
-          previousSelection
+      dropZone.classList.remove(
+        "dragover"
       );
 
-    select.value =
-      preferredExists
-        ? previousSelection
-        : savedAnalyses[0].analysis_id;
+      if (
+        event.dataTransfer.files[0]
+      ) {
+        setSelectedFile(
+          event.dataTransfer.files[0]
+        );
+      }
+    }
+  );
 
-    select.disabled = false;
-    selectedAnalysisId =
-      select.value || null;
+  fileInput.addEventListener(
+    "change",
+    () => {
+      if (fileInput.files[0]) {
+        setSelectedFile(
+          fileInput.files[0]
+        );
+      }
+    }
+  );
 
-    updateSelectedAnalysis();
-  } catch (error) {
-    console.error(error);
+  addListener(
+    "startBtn",
+    "click",
+    uploadAndAnalyze
+  );
 
-    savedAnalyses = [];
-    selectedAnalysisId = null;
+  addListener(
+    "backToSessionBtn",
+    "click",
+    showWorkspaceView
+  );
 
-    select.innerHTML = "";
+  addListener(
+    "newPdfBtn",
+    "click",
+    () => {
+      closeGlobalSearch();
 
-    const option =
-      document.createElement("option");
+      showUploadView(
+        Boolean(sessionData)
+      );
+    }
+  );
 
-    option.value = "";
-    option.textContent =
-      "Erreur de chargement des analyses";
-
-    select.appendChild(option);
-    select.disabled = true;
-
-    updateSelectedAnalysis();
-    showStartError(error.message);
-  }
-}
-
-
-function getSelectedAnalysis() {
-  const select =
-    $("savedAnalysisSelect");
-
-  if (!select || !select.value) {
-    return null;
-  }
-
-  return (
-    savedAnalyses.find(
-      (analysis) =>
-        analysis.analysis_id ===
-        select.value
-    ) || null
+  addListener(
+    "retryAiBtn",
+    "click",
+    retryFailedAi
   );
 }
 
 
-function updateSelectedAnalysis() {
-  const select =
-    $("savedAnalysisSelect");
-
-  if (!select) {
+function setSelectedFile(file) {
+  if (
+    !file.name
+      .toLowerCase()
+      .endsWith(".pdf")
+  ) {
+    showError(
+      "Merci de sélectionner un fichier PDF."
+    );
     return;
   }
 
-  selectedAnalysisId =
-    select.value || null;
+  hideError();
 
-  const analysis =
-    getSelectedAnalysis();
+  selectedFile = file;
 
-  if (!analysis) {
-    $("savedAnalysisDetails")
-      .textContent =
-        "Sélectionne une analyse sauvegardée pour la reprendre.";
+  const sizeMb = (
+    file.size /
+    (1024 * 1024)
+  ).toFixed(1);
 
-    $("openAnalysisBtn").disabled = true;
-    $("reanalyzeSavedBtn").disabled = true;
-    $("resetTrackingBtn").disabled = true;
-    $("deleteAnalysisBtn").disabled = true;
+  $("dropLabel").innerHTML = `
+    <strong>${esc(file.name)}</strong>
+    <br />
+    <span>
+      ${sizeMb} Mo — prêt à analyser
+    </span>
+  `;
 
-    return;
-  }
-
-  const hasPdf =
-    Boolean(analysis.pdf_exists);
-
-  const processing =
-    analysis.status === "processing";
-
-  const canOpen =
-    hasPdf
-    && !processing
-    && analysis.status !== "error";
-
-  $("openAnalysisBtn").disabled =
-    !canOpen;
-
-  $("reanalyzeSavedBtn").disabled =
-    !hasPdf || processing;
-
-  $("resetTrackingBtn").disabled =
-    !canOpen;
-
-  $("deleteAnalysisBtn").disabled =
-    processing;
-
-  const label =
-    formatAnalysisOption(analysis);
-
-  if (!hasPdf) {
-    $("savedAnalysisDetails")
-      .textContent =
-        `${label} — PDF source introuvable.`;
-    return;
-  }
-
-  if (processing) {
-    $("savedAnalysisDetails")
-      .textContent =
-        `${label} — traitement en cours.`;
-    return;
-  }
-
-  if (analysis.status === "error") {
-    $("savedAnalysisDetails")
-      .textContent =
-        `${label} — analyse interrompue. Tu peux réanalyser le PDF.`;
-    return;
-  }
-
-  $("savedAnalysisDetails")
-    .textContent =
-      `${label} — analyse et PDF sauvegardés localement.`;
+  $("startBtn").disabled = false;
 }
 
 
-async function openSelectedAnalysis() {
-  const analysis =
-    getSelectedAnalysis();
-
-  if (!analysis) {
+async function uploadAndAnalyze() {
+  if (!selectedFile) {
     return;
   }
 
-  if (!analysis.pdf_exists) {
-    showStartError(
-      "Le PDF source de cette analyse est introuvable."
-    );
-    return;
-  }
+  hideError();
 
-  clearStartError();
-  setStartupButtonsDisabled(true);
+  closeGlobalSearch();
 
-  try {
-    const response = await fetch(
-      `/api/analyses/${
-        encodeURIComponent(
-          analysis.analysis_id
-        )
-      }/open`,
-      {
-        method: "POST",
-      }
-    );
+  $("startBtn").disabled = true;
 
-    if (!response.ok) {
-      const body = await response
-        .json()
-        .catch(() => ({}));
+  $("progressBox").classList.remove(
+    "hidden"
+  );
 
-      throw new Error(
-        body.detail ||
-        "Impossible d'ouvrir cette analyse."
-      );
-    }
+  $("progressFill").style.width =
+    "3%";
 
-    await loadCurrentSession();
-    showWorkspaceView();
-  } catch (error) {
-    console.error(error);
-
-    setStartupButtonsDisabled(false);
-    showStartError(error.message);
-  }
-}
-
-
-async function deleteSelectedAnalysis() {
-  const analysis =
-    getSelectedAnalysis();
-
-  if (!analysis) {
-    return;
-  }
-
-  const confirmed =
-    window.confirm(
-      `Supprimer définitivement « ${
-        formatAnalysisOption(analysis)
-      } » ainsi que son PDF source ?`
-    );
-
-  if (!confirmed) {
-    return;
-  }
-
-  clearStartError();
-  setStartupButtonsDisabled(true);
-
-  try {
-    const response = await fetch(
-      `/api/analyses/${
-        encodeURIComponent(
-          analysis.analysis_id
-        )
-      }`,
-      {
-        method: "DELETE",
-      }
-    );
-
-    if (!response.ok) {
-      const body = await response
-        .json()
-        .catch(() => ({}));
-
-      throw new Error(
-        body.detail ||
-        "Impossible de supprimer cette analyse."
-      );
-    }
-
-    selectedAnalysisId = null;
-
-    await refreshAnalyses();
-
-    $("savedAnalysisDetails")
-      .textContent =
-        "L'analyse et son PDF source ont été supprimés.";
-  } catch (error) {
-    console.error(error);
-    showStartError(error.message);
-  } finally {
-    setStartupButtonsDisabled(false);
-    updateSelectedAnalysis();
-  }
-}
-
-
-async function reanalyzeSelectedAnalysis() {
-  const analysis =
-    getSelectedAnalysis();
-
-  if (!analysis) {
-    return;
-  }
-
-  const confirmed =
-    window.confirm(
-      `Réanalyser « ${
-        formatAnalysisOption(analysis)
-      } » ?\n\nLes coches et exclusions manuelles actuelles seront remplacées.`
-    );
-
-  if (!confirmed) {
-    return;
-  }
+  $("progressMsg").textContent =
+    "Envoi du PDF vers le moteur local...";
 
   const formData = new FormData();
+
+  formData.append(
+    "file",
+    selectedFile
+  );
 
   formData.append(
     "use_ai",
@@ -1056,78 +996,9 @@ async function reanalyzeSelectedAnalysis() {
       : "false"
   );
 
-  startSavedAnalysisJob(
-    `/api/analyses/${
-      encodeURIComponent(
-        analysis.analysis_id
-      )
-    }/reanalyze`,
-    formData,
-    "Nouvelle analyse du PDF..."
-  );
-}
-
-
-async function resetSelectedAnalysisTracking() {
-  const analysis =
-    getSelectedAnalysis();
-
-  if (!analysis) {
-    return;
-  }
-
-  const confirmed =
-    window.confirm(
-      `Réinitialiser le suivi de « ${
-        formatAnalysisOption(analysis)
-      } » ?\n\nToutes les coches et exclusions manuelles seront annulées. Les exclusions automatiques seront recalculées. L’IA utilisera le cache disponible.`
-    );
-
-  if (!confirmed) {
-    return;
-  }
-
-  const formData = new FormData();
-
-  formData.append(
-    "use_ai",
-    $("useAiCheckbox").checked
-      ? "true"
-      : "false"
-  );
-
-  startSavedAnalysisJob(
-    `/api/analyses/${
-      encodeURIComponent(
-        analysis.analysis_id
-      )
-    }/reset-tracking`,
-    formData,
-    "Réinitialisation du suivi..."
-  );
-}
-
-
-async function startSavedAnalysisJob(
-  url,
-  formData,
-  message
-) {
-  if (!getSelectedAnalysis()) {
-    return;
-  }
-
-  clearStartError();
-  setStartupButtonsDisabled(true);
-
-  showStartStatus(
-    2,
-    message
-  );
-
   try {
     const response = await fetch(
-      url,
+      "/api/analyze",
       {
         method: "POST",
         body: formData,
@@ -1141,182 +1012,49 @@ async function startSavedAnalysisJob(
 
       throw new Error(
         body.detail ||
-        "Impossible de lancer cette opération."
+          "Erreur pendant l’analyse."
       );
     }
 
-    startPolling(false, true);
+    startPolling();
   } catch (error) {
-    console.error(error);
+    showError(error.message);
 
-    setStartupButtonsDisabled(false);
-    showStartError(error.message);
+    $("startBtn").disabled = false;
   }
 }
 
 
-async function shutdownApplication() {
-  const confirmed =
-    window.confirm(
-      "Arrêter le serveur local ? Le navigateur restera ouvert, mais l’application cessera de fonctionner."
-    );
+async function retryFailedAi() {
+  $("retryAiBtn").disabled = true;
 
-  if (!confirmed) {
+  const response = await fetch(
+    "/api/retry-ai",
+    {
+      method: "POST",
+    }
+  );
+
+  if (!response.ok) {
+    $("retryAiBtn").disabled =
+      false;
     return;
   }
 
-  try {
-    await fetch(
-      "/api/shutdown",
-      {
-        method: "POST",
-      }
-    );
-  } catch (error) {
-    /*
-     * Le serveur peut s'arrêter avant que le navigateur
-     * ne reçoive sa réponse.
-     */
-  }
+  $("liveBanner").classList.remove(
+    "hidden"
+  );
 
-  $("startStatusCard")
-    .classList.remove("hidden");
-
-  $("progressBox")
-    .classList.add("hidden");
-
-  $("errorBanner")
-    .classList.remove("hidden");
-
-  $("errorBanner").textContent =
-    "Arrêt du serveur demandé. Tu peux fermer cet onglet. Pour relancer l’application, démarre web_app.py depuis VS Code.";
+  startPolling(true);
 }
 
 
 /* ==========================================================================
-   PROGRESSION
+   SUIVI DU TRAITEMENT
    ========================================================================== */
 
-function showStartView() {
-  closeGlobalSearch();
-
-  $("startView")
-    .classList.remove("hidden");
-
-  $("workspaceView")
-    .classList.add("hidden");
-
-  $("globalSearchWrap")
-    ?.classList.add("hidden");
-
-  $("newPdfBtn")
-    .classList.add("hidden");
-
-  clearStartStatus();
-}
-
-
-function showWorkspaceView() {
-  $("startView")
-    .classList.add("hidden");
-
-  $("workspaceView")
-    .classList.remove("hidden");
-
-  $("globalSearchWrap")
-    ?.classList.remove("hidden");
-
-  $("newPdfBtn")
-    .classList.remove("hidden");
-
-  $("progressBox")
-    .classList.add("hidden");
-
-  applySplit(
-    mainSplitConfig,
-    mainSplitConfig.currentPercent
-  );
-
-  applySplit(
-    bulletinSplitConfig,
-    bulletinSplitConfig.currentPercent
-  );
-}
-
-
-function showStartStatus(
-  percentage,
-  message
-) {
-  $("startStatusCard")
-    .classList.remove("hidden");
-
-  $("progressBox")
-    .classList.remove("hidden");
-
-  $("progressFill").style.width =
-    `${clamp(percentage, 0, 100)}%`;
-
-  $("progressMsg").textContent =
-    message;
-}
-
-
-function clearStartStatus() {
-  $("progressBox")
-    ?.classList.add("hidden");
-
-  $("startStatusCard")
-    ?.classList.add("hidden");
-}
-
-
-function showStartError(message) {
-  $("startStatusCard")
-    .classList.remove("hidden");
-
-  $("errorBanner").textContent =
-    message;
-
-  $("errorBanner")
-    .classList.remove("hidden");
-}
-
-
-function clearStartError() {
-  $("errorBanner")
-    ?.classList.add("hidden");
-
-  $("errorBanner")
-    ?.textContent = "";
-}
-
-
-function setStartupButtonsDisabled(disabled) {
-  const ids = [
-    "refreshAnalysesBtn",
-    "openAnalysisBtn",
-    "reanalyzeSavedBtn",
-    "resetTrackingBtn",
-    "deleteAnalysisBtn",
-    "startBtn",
-    "clearSelectedPdfBtn",
-    "shutdownAppBtn",
-  ];
-
-  for (const id of ids) {
-    const element = $(id);
-
-    if (element) {
-      element.disabled = disabled;
-    }
-  }
-}
-
-
 function startPolling(
-  inWorkspace = false,
-  openWorkspaceOnSuccess = true
+  inWorkspace = false
 ) {
   clearInterval(pollTimer);
 
@@ -1334,62 +1072,51 @@ function startPolling(
           $("liveBannerMsg").textContent =
             `${status.message} (${status.progress}%)`;
         } else {
-          showStartStatus(
-            status.progress,
-            status.message
+          $("progressBox").classList.remove(
+            "hidden"
           );
+
+          $("progressFill").style.width =
+            `${status.progress}%`;
+
+          $("progressMsg").textContent =
+            status.message;
         }
 
-        if (status.running) {
-          return;
-        }
+        if (!status.running) {
+          clearInterval(pollTimer);
 
-        clearInterval(pollTimer);
+          $("liveBanner").classList.add(
+            "hidden"
+          );
 
-        $("retryAiBtn").disabled =
-          false;
+          $("retryAiBtn").disabled =
+            false;
 
-        setStartupButtonsDisabled(
-          false
-        );
-
-        await refreshAnalyses(
-          status.analysis_id
-        );
-
-        if (status.error) {
-          if (inWorkspace) {
+          if (status.error) {
             showError(status.error);
-          } else {
-            showStartError(status.error);
+
+            $("startBtn").disabled =
+              false;
+
+            return;
           }
 
-          return;
-        }
-
-        if (
-          openWorkspaceOnSuccess
-          && status.has_session
-        ) {
-          await loadCurrentSession();
-          showWorkspaceView();
-        } else {
-          showStartView();
+          if (
+            status.has_session
+          ) {
+            await loadSession();
+            showWorkspaceView();
+          }
         }
       } catch (error) {
         clearInterval(pollTimer);
 
         console.error(error);
 
-        setStartupButtonsDisabled(
-          false
+        showError(
+          `Erreur de chargement : ${error.message}`
         );
-
-        if (inWorkspace) {
-          showError(error.message);
-        } else {
-          showStartError(error.message);
-        }
       }
     },
     800
@@ -1398,10 +1125,83 @@ function startPolling(
 
 
 /* ==========================================================================
-   CHARGEMENT D'UNE SESSION ACTIVE
+   AFFICHAGE DES VUES
    ========================================================================== */
 
-async function loadCurrentSession() {
+function showUploadView(canReturn) {
+  closeGlobalSearch();
+
+  $("uploadView").classList.remove(
+    "hidden"
+  );
+
+  $("workspaceView").classList.add(
+    "hidden"
+  );
+
+  $("newPdfBtn").classList.add(
+    "hidden"
+  );
+
+  $("backToSessionBtn")
+    .classList.toggle(
+      "hidden",
+      !canReturn
+    );
+}
+
+
+function showWorkspaceView() {
+  $("uploadView").classList.add(
+    "hidden"
+  );
+
+  $("workspaceView").classList.remove(
+    "hidden"
+  );
+
+  $("newPdfBtn").classList.remove(
+    "hidden"
+  );
+
+  $("progressBox").classList.add(
+    "hidden"
+  );
+
+  applySplit(
+    mainSplitConfig,
+    mainSplitConfig.currentPercent
+  );
+
+  applySplit(
+    bulletinSplitConfig,
+    bulletinSplitConfig.currentPercent
+  );
+}
+
+
+function showError(message) {
+  $("errorBanner").textContent =
+    message;
+
+  $("errorBanner").classList.remove(
+    "hidden"
+  );
+}
+
+
+function hideError() {
+  $("errorBanner").classList.add(
+    "hidden"
+  );
+}
+
+
+/* ==========================================================================
+   CHARGEMENT DE LA SESSION
+   ========================================================================== */
+
+async function loadSession() {
   const response = await fetch(
     "/api/session"
   );
@@ -1410,7 +1210,7 @@ async function loadCurrentSession() {
     const body = await response.text();
 
     throw new Error(
-      `Impossible de charger la session : ${body}`
+      `Session inaccessible : ${body}`
     );
   }
 
@@ -1421,19 +1221,19 @@ async function loadCurrentSession() {
     sessionData.items || [];
 
   sessionData.bulletin_events =
-    sessionData.bulletin_events || [];
+    sessionData.bulletin_events ||
+    [];
 
   sessionData.bulletin_pages =
-    sessionData.bulletin_pages || [];
+    sessionData.bulletin_pages ||
+    [];
 
   closeGlobalSearch();
-
-  activeTab = "overview";
 
   refreshCounters();
   renderOverview();
   renderBulletinInventory();
-  switchTab("overview");
+  switchTab(activeTab);
 }
 
 
@@ -1474,7 +1274,8 @@ function refreshCounters() {
 
   $("bulletinOverviewCount")
     .textContent =
-      sessionData.bulletin_pages.length;
+      sessionData.bulletin_pages
+        .length;
 
   const failed =
     kpis.ai_failed || 0;
@@ -1500,12 +1301,13 @@ function renderOverview() {
     sessionData.ad_summary || [];
 
   const enrouteSummary =
-    sessionData.enroute_summary || [];
+    sessionData.enroute_summary ||
+    [];
 
-  const activeTotal =
-    (kpis.enroute_total || 0)
-    + (kpis.airports_total || 0)
-    + (kpis.military_total || 0);
+  const totalActive =
+    (kpis.enroute_total || 0) +
+    (kpis.airports_total || 0) +
+    (kpis.military_total || 0);
 
   const indicators = [
     [
@@ -1541,20 +1343,25 @@ function renderOverview() {
       "Militaire",
       kpis.military_total || 0,
       `${
-        kpis.military_airports_count || 0
+        kpis.military_airports_count ||
+        0
       } base(s)`,
     ],
     [
       "Relevées ✓",
       kpis.checked_total || 0,
-      `sur ${activeTotal} active(s)`,
+      `sur ${totalActive} active(s)`,
     ],
   ];
 
   $("kpiGrid").innerHTML =
     indicators
       .map(
-        ([label, value, subtitle]) => `
+        ([
+          label,
+          value,
+          subtitle,
+        ]) => `
           <div class="kpi-card">
             <div class="kpi-label">
               ${esc(label)}
@@ -1589,13 +1396,19 @@ function renderOverview() {
                   </span>
                 </td>
 
-                <td>${esc(airport.name)}</td>
+                <td>
+                  ${esc(airport.name)}
+                </td>
+
                 <td>${airport.new}</td>
                 <td>${airport.mod}</td>
                 <td>${airport.del}</td>
                 <td>${airport.data}</td>
                 <td>${airport.txt}</td>
-                <td>${esc(airport.diag)}</td>
+
+                <td>
+                  ${esc(airport.diag)}
+                </td>
               </tr>
             `
           )
@@ -1624,12 +1437,19 @@ function renderOverview() {
                       category.category
                     )}"
                   >
-                    ${esc(category.category)}
+                    ${esc(
+                      category.category
+                    )}
                   </span>
                 </td>
 
-                <td>${category.total}</td>
-                <td>${category.important}</td>
+                <td>
+                  ${category.total}
+                </td>
+
+                <td>
+                  ${category.important}
+                </td>
               </tr>
             `
           )
@@ -1647,13 +1467,12 @@ function renderOverview() {
 
   document
     .querySelectorAll(
-      "#adSummaryBody [data-oaci]"
+      "[data-oaci]"
     )
     .forEach((element) => {
       element.addEventListener(
         "click",
         () => {
-          closeGlobalSearch();
           switchTab("airports");
 
           $("groupFilter").value =
@@ -1666,13 +1485,12 @@ function renderOverview() {
 
   document
     .querySelectorAll(
-      "#enrouteSummaryBody [data-category]"
+      "[data-category]"
     )
     .forEach((element) => {
       element.addEventListener(
         "click",
         () => {
-          closeGlobalSearch();
           switchTab("enroute");
 
           $("groupFilter").value =
@@ -1686,7 +1504,7 @@ function renderOverview() {
 
 
 /* ==========================================================================
-   BULLETIN
+   PAGES DU BULLETIN
    ========================================================================== */
 
 function setupBulletinEvents() {
@@ -1773,7 +1591,8 @@ function renderBulletinInventory() {
             colspan="6"
             class="empty-table-message"
           >
-            Aucune page du bulletin ne correspond à la recherche.
+            Aucune page du bulletin ne
+            correspond à la recherche.
           </td>
         </tr>
       `;
@@ -1787,9 +1606,12 @@ function renderBulletinInventory() {
         .map(
           (page) => `
             <tr
-              data-bulletin-uid="${page.uid}"
+              data-bulletin-uid="${
+                page.uid
+              }"
               class="${
-                page.uid === selectedBulletinUid
+                page.uid ===
+                selectedBulletinUid
                   ? "selected"
                   : ""
               }"
@@ -1800,11 +1622,25 @@ function renderBulletinInventory() {
                 </strong>
               </td>
 
-              <td>${page.total_entries}</td>
-              <td>${page.replacements}</td>
-              <td>${page.new_pages}</td>
-              <td>${page.deletions}</td>
-              <td>${esc(page.content_label)}</td>
+              <td>
+                ${page.total_entries}
+              </td>
+
+              <td>
+                ${page.replacements}
+              </td>
+
+              <td>
+                ${page.new_pages}
+              </td>
+
+              <td>
+                ${page.deletions}
+              </td>
+
+              <td>
+                ${esc(page.content_label)}
+              </td>
             </tr>
           `
         )
@@ -1822,11 +1658,14 @@ function renderBulletinInventory() {
             bulletinVisibleRows.find(
               (candidate) =>
                 candidate.uid ===
-                tableRow.dataset.bulletinUid
+                tableRow.dataset
+                  .bulletinUid
             );
 
           if (page) {
-            selectBulletinPage(page);
+            selectBulletinPage(
+              page
+            );
           }
         }
       );
@@ -1835,8 +1674,11 @@ function renderBulletinInventory() {
 
 
 function selectBulletinPage(page) {
-  selectedBulletinUid = page.uid;
-  currentBulletinPage = page;
+  selectedBulletinUid =
+    page.uid;
+
+  currentBulletinPage =
+    page;
 
   scrollRowIntoView(
     "#bulletinTableBody tr[data-bulletin-uid]",
@@ -1863,10 +1705,14 @@ function selectBulletinPage(page) {
       <div>
         <strong>Remplacements :</strong>
         ${page.replacements}
+
         &nbsp; | &nbsp;
+
         <strong>Nouvelles :</strong>
         ${page.new_pages}
+
         &nbsp; | &nbsp;
+
         <strong>Suppressions :</strong>
         ${page.deletions}
       </div>
@@ -1876,10 +1722,15 @@ function selectBulletinPage(page) {
     $("bulletinPreviewImg");
 
   image.onload = () => {
-    centerBulletinPreview(page);
+    centerBulletinPreview(
+      page
+    );
   };
 
-  /* Bulletin affiché sans cadre ni fond mauve. */
+  /*
+   * Le bulletin est affiché sans cadre ni fond mauve.
+   * La bbox sert uniquement au centrage.
+   */
   image.src =
     `/api/page/${
       sessionData.session_id
@@ -1890,7 +1741,9 @@ function selectBulletinPage(page) {
   image.style.width =
     `${bulletinZoomPct}%`;
 
-  image.classList.remove("hidden");
+  image.classList.remove(
+    "hidden"
+  );
 
   $("bulletinPreviewPlaceholder")
     .classList.add("hidden");
@@ -1950,7 +1803,8 @@ function applyBulletinZoom(
   percentage,
   recenter
 ) {
-  bulletinZoomPct = percentage;
+  bulletinZoomPct =
+    percentage;
 
   $("bulletinPreviewImg")
     .style.width =
@@ -1976,28 +1830,28 @@ function applyBulletinZoom(
    ========================================================================== */
 
 function setupGlobalSearch() {
-  const input =
-    $("globalSearchInput");
-
-  const clearButton =
-    $("globalSearchClear");
+  const input = $("globalSearchInput");
+  const clearButton = $("globalSearchClear");
 
   if (!input || !clearButton) {
     console.error(
       "Barre de recherche globale absente."
     );
-
     return;
   }
 
   input.addEventListener(
     "focus",
-    openGlobalSearchPanel
+    () => {
+      openGlobalSearchPanel();
+    }
   );
 
   input.addEventListener(
     "input",
-    renderGlobalSearch
+    () => {
+      renderGlobalSearch();
+    }
   );
 
   input.addEventListener(
@@ -2009,40 +1863,22 @@ function setupGlobalSearch() {
     "click",
     () => {
       input.value = "";
-
-      openGlobalSearchPanel();
-      renderGlobalSearch();
-
+      closeGlobalSearch();
       input.focus();
     }
   );
 
-  $("globalSearchBackdrop")
-    ?.addEventListener(
-      "click",
-      closeGlobalSearch
-    );
-
   document.addEventListener(
     "pointerdown",
     (event) => {
-      const panel =
-        $("globalSearchPanel");
-
-      const wrap =
-        $("globalSearchWrap");
+      const panel = $("globalSearchPanel");
+      const wrap = $("globalSearchWrap");
 
       if (
-        !panel
-        || !wrap
-        || panel.classList.contains("hidden")
-      ) {
-        return;
-      }
-
-      if (
-        !panel.contains(event.target)
-        && !wrap.contains(event.target)
+        panel &&
+        wrap &&
+        !panel.contains(event.target) &&
+        !wrap.contains(event.target)
       ) {
         closeGlobalSearch();
       }
@@ -2052,272 +1888,69 @@ function setupGlobalSearch() {
 
 
 function openGlobalSearchPanel() {
-  if (!sessionData) {
-    return;
-  }
-
   $("globalSearchBackdrop")
-    ?.classList.remove("hidden");
+    .classList.remove("hidden");
 
   $("globalSearchPanel")
-    ?.classList.remove("hidden");
+    .classList.remove("hidden");
 
   $("globalSearchHint")
-    ?.classList.remove("hidden");
+    .classList.remove("hidden");
 
   renderGlobalSearch();
 }
 
 
 function closeGlobalSearch() {
-  $("globalSearchPanel")
-    ?.classList.add("hidden");
+  const panel = $("globalSearchPanel");
+  const backdrop = $("globalSearchBackdrop");
 
-  $("globalSearchBackdrop")
-    ?.classList.add("hidden");
+  if (panel) {
+    panel.classList.add("hidden");
+  }
+
+  if (backdrop) {
+    backdrop.classList.add("hidden");
+  }
 
   $("globalSearchHint")
-    ?.classList.add("hidden");
+    .classList.add("hidden");
 
   globalResults = [];
   globalActiveIndex = -1;
 }
 
 
-function getSearchableItemFields(item) {
-  return {
-    oaci: item.oaci || "",
-    reference: item.ref_aip || "",
-    airportName: item.ad_name || "",
-    category: item.category || "",
-    chapter: item.chapitre || "",
-    page: item.page_label || "",
-    action: item.action || "",
-    nature: item.nature || "",
-    importance: item.importance || "",
-    summary: item.summary || "",
-    raw: item.extrait_brut || "",
-    excludeReason:
-      item.exclude_reason || "",
-  };
+function getQueryTokens(query) {
+  return normalizeSearchText(query)
+    .split(" ")
+    .filter(Boolean);
 }
 
 
-function recordMatchesTokens(
-  fields,
-  tokens
-) {
-  const values = Array.isArray(fields)
-    ? fields
-    : Object.values(fields);
+function buildItemSearchableText(item) {
+  const values = [
+    item.oaci,
+    item.ad_name,
+    item.category,
+    item.chapitre,
+    item.ref_aip,
+    item.page_label,
+    item.action,
+    item.nature,
+    item.importance,
+    item.summary,
+    item.extrait_brut,
+    item.exclude_reason,
+  ];
 
-  const normalizedValues =
-    values.map(normalizeSearchText);
-
-  const compactValues =
-    values.map(compactSearchText);
-
-  return tokens.every((token) => {
-    const compactToken =
-      compactSearchText(token);
-
-    return (
-      normalizedValues.some(
-        (value) =>
-          value.includes(token)
-      )
-      || (
-        compactToken.length >= 2
-        && compactValues.some(
-          (value) =>
-            value.includes(compactToken)
-        )
-      )
-    );
-  });
-}
-
-
-function getRecordMatch(
-  fields,
-  tokens
-) {
-  const values = Array.isArray(fields)
-    ? fields
-    : Object.values(fields);
-
-  /* Niveau exact */
-  if (
-    recordMatchesTokens(
-      values,
-      tokens
-    )
-  ) {
-    return {
-      tier: 0,
-      matchedPrefix: "",
-    };
-  }
-
-  /*
-   * Les niveaux de repli ne concernent que les requêtes OACI
-   * complètes, par exemple LFPG.
-   */
-  const oaciToken =
-    tokens.find(
-      (token) =>
-        /^LF[A-Z]{2}$/i.test(
-          compactSearchText(token)
-        )
-    );
-
-  if (!oaciToken) {
-    return null;
-  }
-
-  const compactOaci =
-    compactSearchText(oaciToken);
-
-  const otherTokens =
-    tokens.filter(
-      (token) =>
-        token !== oaciToken
-    );
-
-  if (
-    !recordMatchesTokens(
-      values,
-      otherTokens
-    )
-  ) {
-    return null;
-  }
-
-  /*
-   * Pour un OACI approximatif, ne tester que les références,
-   * l'OACI, le nom du terrain et le chapitre.
-   * On évite ainsi que les champs longs d'observations rendent
-   * presque tous les résultats pertinents.
-   */
-  let identityFields;
-
-  if (!Array.isArray(fields)) {
-    identityFields = [
-      fields.oaci || "",
-      fields.reference || "",
-      fields.airportName || "",
-      fields.chapter || "",
-    ];
-  } else {
-    identityFields = fields;
-  }
-
-  const compactIdentityFields =
-    identityFields.map(
-      compactSearchText
-    );
-
-  /* Exemple LFPG -> LFP */
-  const nearPrefix =
-    compactOaci.slice(0, 3);
-
-  if (
-    nearPrefix.length === 3
-    && compactIdentityFields.some(
-      (value) =>
-        value.includes(nearPrefix)
-    )
-  ) {
-    return {
-      tier: 1,
-      matchedPrefix: nearPrefix,
-    };
-  }
-
-  /* Exemple LFPG -> LF */
-  const broadPrefix =
-    compactOaci.slice(0, 2);
-
-  if (
-    broadPrefix.length === 2
-    && compactIdentityFields.some(
-      (value) =>
-        value.includes(broadPrefix)
-    )
-  ) {
-    return {
-      tier: 2,
-      matchedPrefix: broadPrefix,
-    };
-  }
-
-  return null;
-}
-
-
-function getProximityScore(
-  value,
-  query
-) {
-  const compactValue =
-    compactSearchText(value);
-
-  const compactQuery =
-    compactSearchText(query);
-
-  if (
-    !compactValue
-    || !compactQuery
-  ) {
-    return 0;
-  }
-
-  if (compactValue === compactQuery) {
-    return 100;
-  }
-
-  if (
-    compactValue.includes(
-      compactQuery
-    )
-  ) {
-    return 85;
-  }
-
-  if (
-    compactQuery.includes(compactValue)
-    && compactValue.length >= 3
-  ) {
-    return 65;
-  }
-
-  if (
-    compactQuery.length >= 4
-    && compactValue.includes(
-      compactQuery.slice(0, 3)
-    )
-  ) {
-    return 55;
-  }
-
-  if (
-    compactQuery.length >= 3
-    && compactValue.includes(
-      compactQuery.slice(0, 2)
-    )
-  ) {
-    return 25;
-  }
-
-  return 0;
+  return normalizeSearchText(
+    values.join(" ")
+  );
 }
 
 
 function getItemDestination(item) {
-  if (item.excluded) {
-    return "excluded";
-  }
-
   if (item.scope === "enroute") {
     return "enroute";
   }
@@ -2330,40 +1963,49 @@ function getItemDestination(item) {
     return "military";
   }
 
+  if (item.excluded) {
+    return "excluded";
+  }
+
   return "enroute";
 }
 
 
-function getDestinationLabel(destination) {
+function getDestinationLabel(
+  destination
+) {
   const labels = {
     enroute: "En-Route",
     airports: "Aéroports",
     military: "Militaire",
     excluded: "Écartés",
-    overview: "Vue d’ensemble",
+    overview: "Bulletin",
   };
 
   return labels[destination] || "Cycle";
 }
 
 
-function getItemScopeLabel(item) {
+function getScopeLabel(item) {
   if (item.scope === "airport") {
     return (
       `Aéroport civil ${item.oaci || ""}`
-    ).trim();
+        .trim()
+    );
   }
 
   if (item.scope === "military") {
     return (
       `Militaire ${item.oaci || ""}`
-    ).trim();
+        .trim()
+    );
   }
 
   if (item.scope === "enroute") {
     return (
       `En-Route ${item.category || ""}`
-    ).trim();
+        .trim()
+    );
   }
 
   return "Modification";
@@ -2372,68 +2014,73 @@ function getItemScopeLabel(item) {
 
 function getItemPriority(
   item,
-  fields,
-  query,
-  tier
+  query
 ) {
-  const tierBase = {
-    0: 3000,
-    1: 2000,
-    2: 1000,
-  }[tier] || 0;
-
-  const scores = [
+  const oaciScore =
     getProximityScore(
-      fields.oaci,
+      item.oaci || "",
       query
-    ) * 2,
+    );
 
+  const referenceScore =
     getProximityScore(
-      fields.reference,
+      item.ref_aip || "",
       query
-    ) * 1.6,
+    );
 
+  const summaryScore =
     getProximityScore(
-      fields.airportName,
+      item.summary || "",
       query
-    ),
+    );
 
+  const rawScore =
     getProximityScore(
-      fields.summary,
+      item.extrait_brut || "",
       query
-    ) * 0.55,
+    );
 
+  const nameScore =
     getProximityScore(
-      fields.raw,
+      item.ad_name || "",
       query
-    ) * 0.25,
-  ];
+    );
 
-  let priority =
-    tierBase
-    + Math.max(...scores);
+  const categoryScore =
+    getProximityScore(
+      item.category || "",
+      query
+    );
+
+  let priority = Math.max(
+    oaciScore,
+    referenceScore * 0.95,
+    summaryScore * 0.85,
+    nameScore * 0.7,
+    rawScore * 0.65,
+    categoryScore * 0.4
+  );
 
   if (
-    compactSearchText(fields.oaci)
-    === compactSearchText(query)
+    normalizeSearchText(item.oaci || "") ===
+    normalizeSearchText(query)
   ) {
-    priority += 120;
+    priority += 40;
   }
 
   if (
-    compactSearchText(fields.reference)
-      .includes(
-        compactSearchText(query)
-      )
+    normalizeSearchText(
+      item.ref_aip || ""
+    ) === normalizeSearchText(query)
   ) {
-    priority += 60;
+    priority += 30;
   }
 
   if (
-    item.importance === "Important"
-    && !item.excluded
+    item.importance === "Important" &&
+    !item.excluded
   ) {
-    priority += 8;
+    priority += 5;
   }
 
   if (item.checked) {
@@ -2441,296 +2088,211 @@ function getItemPriority(
   }
 
   if (item.excluded) {
-    priority -= 20;
+    priority -= 12;
   }
 
   if (item.scope === "military") {
-    priority -= 5;
+    priority -= 6;
   }
 
   return priority;
 }
 
 
-function getBulletinPriority(
-  page,
-  query,
-  tier
-) {
-  const tierBase = {
-    0: 2400,
-    1: 1500,
-    2: 600,
-  }[tier] || 0;
-
-  const references =
-    Array.isArray(page.references)
-      ? page.references
-      : [];
-
-  const referenceScore = Math.max(
-    0,
-    ...references.map(
-      (reference) =>
-        getProximityScore(
-          reference,
-          query
-        )
-    )
-  );
-
-  return (
-    tierBase
-    + referenceScore * 1.4
-  );
-}
-
-
 function buildGlobalResults(query) {
-  const tokens =
-    getQueryTokens(query);
+  const tokens = getQueryTokens(query);
 
   if (!tokens.length) {
     return {
       results: [],
       totalItems: 0,
       totalBulletin: 0,
-      tier: null,
-      matchedPrefix: "",
     };
   }
 
-  const itemCandidates = [];
+  const queryCompact =
+    compactSearchText(query);
 
-  for (const item of sessionData.items) {
-    const fields =
-      getSearchableItemFields(item);
+  const itemResults = sessionData.items
+    .map((item) => {
+      const searchable =
+        buildItemSearchableText(item);
 
-    const match =
-      getRecordMatch(
-        fields,
-        tokens
+      const searchableCompact =
+        searchable.replace(
+          /[^a-z0-9.-]+/g,
+          ""
+        );
+
+      const matches = tokens.every(
+        (token) =>
+          searchable.includes(token) ||
+          (
+            token.length >= 2 &&
+            searchableCompact.includes(
+              token
+            )
+          )
       );
 
-    if (!match) {
-      continue;
-    }
+      if (!matches) {
+        return null;
+      }
 
-    const destination =
-      getItemDestination(item);
+      const destination =
+        getItemDestination(item);
 
-    itemCandidates.push({
-      type: "item",
-      uid: item.uid,
-      item,
-      fields,
-      title:
-        item.ref_aip
-        || item.category
-        || "Modification",
-      detail:
-        item.summary
-        || item.extrait_brut
-        || "",
-      scopeLabel:
-        getItemScopeLabel(item),
-      category: item.category,
-      importance: item.importance,
-      checked: Boolean(item.checked),
-      excluded: Boolean(item.excluded),
-      pageLabel: item.page_label,
-      destination,
-      destinationLabel:
-        getDestinationLabel(destination),
-      tier: match.tier,
-      matchedPrefix:
-        match.matchedPrefix,
-      priority: getItemPriority(
+      return {
+        type: "item",
+        uid: item.uid,
         item,
-        fields,
-        query,
-        match.tier
-      ),
-    });
-  }
+        title:
+          item.ref_aip ||
+          item.category ||
+          "Modification",
+        detail:
+          item.summary ||
+          item.extrait_brut ||
+          "",
+        scopeLabel: getScopeLabel(item),
+        category: item.category,
+        importance: item.importance,
+        checked: item.checked,
+        excluded: item.excluded,
+        pageLabel: item.page_label,
+        destination,
+        destinationLabel:
+          getDestinationLabel(destination),
+        priority: getItemPriority(
+          item,
+          query
+        ),
+      };
+    })
+    .filter(Boolean);
 
-  const bulletinCandidates = [];
+  const bulletinResults =
+    sessionData.bulletin_pages
+      .map((page) => {
+        const references =
+          Array.isArray(page.references)
+            ? page.references
+            : [];
 
-  for (
-    const page
-    of sessionData.bulletin_pages
-  ) {
-    const references =
-      Array.isArray(page.references)
-        ? page.references
-        : [];
+        const searchableReferences =
+          references.join(" ");
 
-    const fields = [
-      page.page_label || "",
-      page.content_label || "",
-      references.join(" "),
-    ];
+        const searchable =
+          normalizeSearchText(
+            `
+              ${page.page_label}
+              ${page.content_label}
+              ${searchableReferences}
+            `
+          );
 
-    const match =
-      getRecordMatch(
-        fields,
-        tokens
-      );
+        const searchableCompact =
+          searchable.replace(
+            /[^a-z0-9.-]+/g,
+            ""
+          );
 
-    if (!match) {
-      continue;
-    }
+        const matches = tokens.every(
+          (token) =>
+            searchable.includes(token) ||
+            (
+              token.length >= 2 &&
+              searchableCompact.includes(
+                token
+              )
+            )
+        );
 
-    bulletinCandidates.push({
-      type: "bulletin",
-      uid: page.uid,
-      page,
-      title:
-        page.page_label
-        || `Bulletin p.${page.bulletin_page}`,
-      detail:
-        `${page.total_entries || 0} ligne(s) — ${
-          page.content_label || "Bulletin"
-        }`,
-      scopeLabel: "Bulletin AIRAC",
-      category: page.content_label,
-      pageLabel:
-        page.page_label
-        || `Bulletin p.${page.bulletin_page}`,
-      destination: "overview",
-      destinationLabel:
-        "Vue d’ensemble",
-      tier: match.tier,
-      matchedPrefix:
-        match.matchedPrefix,
-      priority: getBulletinPriority(
-        page,
-        query,
-        match.tier
-      ),
-    });
-  }
+        if (!matches) {
+          return null;
+        }
 
-  const candidates = [
-    ...itemCandidates,
-    ...bulletinCandidates,
+        const strongQuery =
+          queryCompact.length >= 4 ||
+          /^LF[A-Z0-9]{2,}$/i.test(query) ||
+          /^(?:GEN|ENR|AD)\b/i.test(query);
+
+        if (!strongQuery) {
+          return null;
+        }
+
+        const bulletinPriority =
+          getBestProximityScore(
+            [
+              page.page_label,
+              page.content_label,
+              ...references,
+            ],
+            query
+          );
+
+        return {
+          type: "bulletin",
+          uid: page.uid,
+          page,
+          title: page.page_label,
+          detail:
+            `${
+              page.total_entries
+            } ligne(s) — ${
+              page.content_label ||
+              "Bulletin"
+            }`,
+          scopeLabel: "Bulletin AIRAC",
+          category: page.content_label,
+          pageLabel: page.page_label,
+          destination: "overview",
+          destinationLabel:
+            "Vue d’ensemble",
+          priority:
+            Math.min(
+              28,
+              bulletinPriority * 0.35
+            ),
+        };
+      })
+      .filter(Boolean);
+
+  const results = [
+    ...itemResults,
+    ...bulletinResults,
   ];
 
-  if (!candidates.length) {
-    return {
-      results: [],
-      totalItems: 0,
-      totalBulletin: 0,
-      tier: null,
-      matchedPrefix: "",
-    };
-  }
+  results.sort((a, b) => {
+    if (b.priority !== a.priority) {
+      return b.priority - a.priority;
+    }
 
-  /*
-   * N'affiche que le meilleur niveau trouvé :
-   * 1. LFPG exact ;
-   * 2. si aucun résultat, LFP ;
-   * 3. si aucun résultat, LF.
-   */
-  const bestTier = Math.min(
-    ...candidates.map(
-      (result) => result.tier
-    )
-  );
+    if (a.type !== b.type) {
+      if (a.type === "item") {
+        return -1;
+      }
 
-  const results =
-    candidates
-      .filter(
-        (result) =>
-          result.tier === bestTier
-      )
-      .sort((a, b) => {
-        if (
-          b.priority !== a.priority
-        ) {
-          return b.priority - a.priority;
-        }
+      if (b.type === "item") {
+        return 1;
+      }
+    }
 
-        if (a.type !== b.type) {
-          return a.type === "item"
-            ? -1
-            : 1;
-        }
-
-        return a.title.localeCompare(
-          b.title,
-          "fr",
-          {
-            sensitivity: "base",
-          }
-        );
-      });
+    return a.title.localeCompare(
+      b.title,
+      "fr",
+      {
+        sensitivity: "base",
+      }
+    );
+  });
 
   return {
     results,
-
-    totalItems:
-      results.filter(
-        (result) =>
-          result.type === "item"
-      ).length,
-
+    totalItems: itemResults.length,
     totalBulletin:
-      results.filter(
-        (result) =>
-          result.type === "bulletin"
-      ).length,
-
-    tier: bestTier,
-
-    matchedPrefix:
-      results[0]?.matchedPrefix || "",
+      bulletinResults.length,
   };
-}
-
-
-function getGlobalSection(result) {
-  if (result.type === "bulletin") {
-    return "Pages du bulletin AIRAC";
-  }
-
-  if (result.excluded) {
-    return "Modifications écartées";
-  }
-
-  if (result.checked) {
-    return "Modifications déjà relevées";
-  }
-
-  if (
-    result.item?.scope === "military"
-  ) {
-    return "Modifications militaires (SO)";
-  }
-
-  return "Modifications actives";
-}
-
-
-function getMatchDescription(
-  tier,
-  matchedPrefix
-) {
-  if (tier === 1) {
-    return (
-      "Aucune correspondance exacte — "
-      + `résultats proches (${matchedPrefix})`
-    );
-  }
-
-  if (tier === 2) {
-    return (
-      "Aucune correspondance plus proche — "
-      + `résultats élargis (${matchedPrefix})`
-    );
-  }
-
-  return "Correspondances exactes";
 }
 
 
@@ -2744,22 +2306,21 @@ function renderGlobalSearch() {
       .value
       .trim();
 
-  $("globalSearchClear")
-    .classList.toggle(
-      "hidden",
-      !query
-    );
+  const clearButton =
+    $("globalSearchClear");
+
+  clearButton.classList.toggle(
+    "hidden",
+    !query
+  );
 
   if (!query) {
     globalResults = [];
     globalActiveIndex = -1;
 
     $("globalSearchCount")
-      .textContent = "0 résultat";
-
-    $("globalSearchSubtitle")
       .textContent =
-        "Modifications extraites et pages du bulletin";
+        "0 résultat";
 
     $("globalSearchResults")
       .innerHTML = `
@@ -2773,41 +2334,17 @@ function renderGlobalSearch() {
     return;
   }
 
-  if (
-    compactSearchText(query).length < 2
-  ) {
-    globalResults = [];
-    globalActiveIndex = -1;
+  const {
+    results,
+    totalItems,
+    totalBulletin,
+  } = buildGlobalResults(query);
 
-    $("globalSearchCount")
-      .textContent = "0 résultat";
-
-    $("globalSearchSubtitle")
-      .textContent =
-        "Saisis au moins deux caractères";
-
-    $("globalSearchResults")
-      .innerHTML = `
-        <div class="global-search-empty">
-          Saisis au moins deux caractères
-          pour lancer la recherche.
-        </div>
-      `;
-
-    return;
-  }
-
-  const search =
-    buildGlobalResults(query);
-
-  globalResults = search.results;
-
+  globalResults = results;
   globalActiveIndex =
-    globalResults.length
-      ? 0
-      : -1;
+    results.length ? 0 : -1;
 
-  const displayed =
+  const displayedResults =
     globalResults.slice(0, 24);
 
   $("globalSearchCount")
@@ -2815,25 +2352,21 @@ function renderGlobalSearch() {
       globalResults.length > 24
         ? `24 affichés sur ${globalResults.length}`
         : `${globalResults.length} résultat${
-            globalResults.length === 1
-              ? ""
-              : "s"
+            globalResults.length > 1
+              ? "s"
+              : ""
           }`;
 
   $("globalSearchSubtitle")
     .textContent =
-      `${search.totalItems} modification(s) • `
-      + `${search.totalBulletin} page(s) du bulletin • `
-      + getMatchDescription(
-          search.tier,
-          search.matchedPrefix
-        );
+      `${totalItems} modification(s) • ${totalBulletin} page(s) du bulletin`;
 
   if (!globalResults.length) {
     $("globalSearchResults")
       .innerHTML = `
         <div class="global-search-empty">
-          Aucun résultat pour « ${esc(query)} ».
+          Aucun résultat pour
+          « ${esc(query)} ».
         </div>
       `;
 
@@ -2841,29 +2374,27 @@ function renderGlobalSearch() {
   }
 
   const queryWords =
-    search.tier > 0
-      && search.matchedPrefix
-      ? [
-          search.matchedPrefix,
-          ...getQueryTokens(query).filter(
-            (token) =>
-              !/^LF[A-Z]{2}$/i.test(
-                compactSearchText(token)
-              )
-          ),
-        ]
-      : getQueryTokens(query);
+    getQueryTokens(query);
 
-  let previousSection = "";
+  let currentSection = "";
   let html = "";
 
-  displayed.forEach(
+  displayedResults.forEach(
     (result, index) => {
-      const section =
-        getGlobalSection(result);
+      let section;
 
-      if (section !== previousSection) {
-        previousSection = section;
+      if (result.type === "bulletin") {
+        section = "Pages du bulletin AIRAC";
+      } else if (result.excluded) {
+        section = "Modifications écartées";
+      } else if (result.checked) {
+        section = "Modifications déjà relevées";
+      } else {
+        section = "Modifications extraites";
+      }
+
+      if (section !== currentSection) {
+        currentSection = section;
 
         html += `
           <div class="global-result-group">
@@ -2892,15 +2423,16 @@ function renderGlobalSearch() {
         );
       }
 
-      if (result.type === "bulletin") {
+      if (
+        result.type === "bulletin"
+      ) {
         badges.push(
           `<span class="badge global-badge-bulletin">Bulletin</span>`
         );
       }
 
       html += `
-        <button
-          type="button"
+        <div
           class="global-result-item ${
             index === globalActiveIndex
               ? "active"
@@ -2912,8 +2444,8 @@ function renderGlobalSearch() {
           }"
           data-global-index="${index}"
         >
-          <span class="global-result-main">
-            <span class="global-result-topline">
+          <div class="global-result-main">
+            <div class="global-result-topline">
               ${badges.join("")}
 
               <span class="global-result-title">
@@ -2922,16 +2454,16 @@ function renderGlobalSearch() {
                   queryWords
                 )}
               </span>
-            </span>
+            </div>
 
-            <span class="global-result-detail">
+            <div class="global-result-detail">
               ${highlightSearchMatches(
                 result.detail,
                 queryWords
               )}
-            </span>
+            </div>
 
-            <span class="global-result-meta">
+            <div class="global-result-meta">
               <span>
                 ${esc(result.scopeLabel)}
               </span>
@@ -2941,13 +2473,15 @@ function renderGlobalSearch() {
               <span>
                 ${esc(result.pageLabel)}
               </span>
-            </span>
-          </span>
+            </div>
+          </div>
 
-          <span class="global-result-destination">
-            ${esc(result.destinationLabel)}
-          </span>
-        </button>
+          <div class="global-result-destination">
+            ${esc(
+              result.destinationLabel
+            )}
+          </div>
+        </div>
       `;
     }
   );
@@ -2957,7 +2491,7 @@ function renderGlobalSearch() {
 
   $("globalSearchResults")
     .querySelectorAll(
-      "[data-global-index]"
+      ".global-result-item"
     )
     .forEach((element) => {
       element.addEventListener(
@@ -2978,22 +2512,6 @@ function renderGlobalSearch() {
         }
       );
     });
-
-  focusActiveGlobalResult();
-}
-
-
-function focusActiveGlobalResult() {
-  const activeElement =
-    $("globalSearchResults")
-      ?.querySelector(
-        ".global-result-item.active"
-      );
-
-  activeElement?.scrollIntoView({
-    block: "nearest",
-    behavior: "auto",
-  });
 }
 
 
@@ -3004,7 +2522,10 @@ function handleGlobalSearchKeydown(event) {
     return;
   }
 
-  if (!globalResults.length) {
+  if (
+    !globalResults.length &&
+    event.key !== "Enter"
+  ) {
     return;
   }
 
@@ -3012,11 +2533,15 @@ function handleGlobalSearchKeydown(event) {
     event.preventDefault();
 
     globalActiveIndex =
-      (
-        globalActiveIndex + 1
-      ) % globalResults.length;
+      globalResults.length
+        ? (
+            globalActiveIndex + 1
+          ) % globalResults.length
+        : -1;
 
     renderGlobalSearch();
+    focusActiveGlobalResult();
+
     return;
   }
 
@@ -3024,12 +2549,16 @@ function handleGlobalSearchKeydown(event) {
     event.preventDefault();
 
     globalActiveIndex =
-      (
-        globalActiveIndex - 1
-        + globalResults.length
-      ) % globalResults.length;
+      globalResults.length
+        ? (
+            globalActiveIndex - 1 +
+            globalResults.length
+          ) % globalResults.length
+        : -1;
 
     renderGlobalSearch();
+    focusActiveGlobalResult();
+
     return;
   }
 
@@ -3042,6 +2571,22 @@ function handleGlobalSearchKeydown(event) {
         : 0;
 
     openGlobalResult(index);
+  }
+}
+
+
+function focusActiveGlobalResult() {
+  const activeElement =
+    $("globalSearchResults")
+      .querySelector(
+        ".global-result-item.active"
+      );
+
+  if (activeElement) {
+    activeElement.scrollIntoView({
+      block: "nearest",
+      behavior: "auto",
+    });
   }
 }
 
@@ -3063,10 +2608,7 @@ function openGlobalResult(index) {
       .value = "";
 
     renderBulletinInventory();
-
-    selectBulletinPage(
-      result.page
-    );
+    selectBulletinPage(result.page);
 
     return;
   }
@@ -3083,11 +2625,9 @@ function openGlobalResult(index) {
   $("searchInput").value = "";
 
   if (
-    [
-      "enroute",
-      "airports",
-      "military",
-    ].includes(destination)
+    destination === "enroute" ||
+    destination === "airports" ||
+    destination === "military"
   ) {
     $("hideCheckedCheck")
       .checked = false;
@@ -3095,15 +2635,1289 @@ function openGlobalResult(index) {
 
   renderMainTable();
 
-  const currentItem =
+  const refreshedItem =
     sessionData.items.find(
       (candidate) =>
         candidate.uid === item.uid
     );
 
-  if (currentItem) {
-    selectMainRow(currentItem);
+  if (refreshedItem) {
+    selectMainRow(refreshedItem);
   }
+}
+
+
+/* ==========================================================================
+   ONGLETS MÉTIER
+   ========================================================================== */
+
+function setupWorkspaceEvents() {
+  document
+    .querySelectorAll(".tab")
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        () => {
+          closeGlobalSearch();
+
+          switchTab(
+            button.dataset.tab
+          );
+        }
+      );
+    });
+
+  [
+    "searchInput",
+    "groupFilter",
+    "subFilter",
+    "impFilter",
+    "hideCheckedCheck",
+  ].forEach((id) => {
+    addListener(
+      id,
+      "input",
+      renderMainTable
+    );
+
+    addListener(
+      id,
+      "change",
+      renderMainTable
+    );
+  });
+
+  addListener(
+    "zoomInBtn",
+    "click",
+    () => {
+      applyZoom(
+        Math.min(
+          240,
+          zoomPct + 20
+        ),
+        false
+      );
+    }
+  );
+
+  addListener(
+    "zoomOutBtn",
+    "click",
+    () => {
+      applyZoom(
+        Math.max(
+          50,
+          zoomPct - 20
+        ),
+        false
+      );
+    }
+  );
+
+  addListener(
+    "zoomFitBtn",
+    "click",
+    () => {
+      applyZoom(
+        100,
+        true
+      );
+    }
+  );
+
+  document.addEventListener(
+    "keydown",
+    handleKeyboardNavigation
+  );
+}
+
+
+function switchTab(tab) {
+  closeGlobalSearch();
+
+  activeTab = tab;
+
+  document
+    .querySelectorAll(".tab")
+    .forEach((button) => {
+      button.classList.toggle(
+        "active",
+        button.dataset.tab === tab
+      );
+    });
+
+  $("panel-overview")
+    .classList.toggle(
+      "hidden",
+      tab !== "overview"
+    );
+
+  $("panel-split")
+    .classList.toggle(
+      "hidden",
+      tab === "overview"
+    );
+
+  if (
+    tab === "overview" ||
+    !sessionData
+  ) {
+    applySplit(
+      bulletinSplitConfig,
+      bulletinSplitConfig
+        .currentPercent
+    );
+
+    return;
+  }
+
+  $("searchInput").value = "";
+  $("subFilter").value = "";
+  $("impFilter").value = "";
+
+  $("hideCheckedCheck")
+    .checked = false;
+
+  const workTab = [
+    "enroute",
+    "airports",
+    "military",
+  ].includes(tab);
+
+  $("hideCheckedLabel")
+    .classList.toggle(
+      "hidden",
+      !workTab
+    );
+
+  if (tab === "enroute") {
+    const categories = [
+      ...new Set(
+        sessionData.items
+          .filter(
+            (item) =>
+              !item.excluded &&
+              item.scope ===
+                "enroute"
+          )
+          .map(
+            (item) =>
+              item.category
+          )
+      ),
+    ];
+
+    $("groupFilter").innerHTML =
+      `
+        <option value="">
+          Toutes catégories
+        </option>
+      ` +
+      categories
+        .map(
+          (category) => `
+            <option value="${
+              esc(category)
+            }">
+              ${esc(category)}
+            </option>
+          `
+        )
+        .join("");
+
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
+  } else if (
+    tab === "airports" ||
+    tab === "military"
+  ) {
+    const scope =
+      tab === "military"
+        ? "military"
+        : "airport";
+
+    const oacis = [
+      ...new Set(
+        sessionData.items
+          .filter(
+            (item) =>
+              !item.excluded &&
+              item.scope === scope
+          )
+          .map(
+            (item) => item.oaci
+          )
+          .filter(Boolean)
+      ),
+    ].sort();
+
+    $("groupFilter").innerHTML =
+      `
+        <option value="">
+          Tous les aérodromes
+        </option>
+      ` +
+      oacis
+        .map(
+          (oaci) => `
+            <option value="${
+              esc(oaci)
+            }">
+              ${esc(oaci)}
+            </option>
+          `
+        )
+        .join("");
+
+    $("subFilter").innerHTML = `
+      <option value="">
+        Tous les types
+      </option>
+
+      <option value="Carte">
+        Cartes
+      </option>
+
+      <option value="Tableau DATA">
+        Tableaux DATA
+      </option>
+
+      <option value="Texte AD 2">
+        Textes AD 2
+      </option>
+    `;
+
+    $("subFilter")
+      .classList.remove("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
+  } else if (
+    tab === "checked"
+  ) {
+    $("groupFilter").innerHTML = `
+      <option value="">
+        Toutes les sections
+      </option>
+
+      <option value="enroute">
+        En-Route
+      </option>
+
+      <option value="airport">
+        Aéroports civils
+      </option>
+
+      <option value="military">
+        Militaire
+      </option>
+    `;
+
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.remove("hidden");
+
+  } else {
+    $("groupFilter").innerHTML = `
+      <option value="">
+        Tous les écartés
+      </option>
+
+      <option value="auto">
+        Automatiques
+      </option>
+
+      <option value="manual">
+        Manuels
+      </option>
+    `;
+
+    $("subFilter")
+      .classList.add("hidden");
+
+    $("impFilter")
+      .classList.add("hidden");
+  }
+
+  selectedUid = null;
+  currentSelectedRow = null;
+
+  resetPreview();
+  renderMainTable();
+
+  applySplit(
+    mainSplitConfig,
+    mainSplitConfig.currentPercent
+  );
+}
+
+
+/* ==========================================================================
+   TABLEAU PRINCIPAL
+   ========================================================================== */
+
+function rowClasses(row) {
+  const classes = [];
+
+  if (
+    row.checked &&
+    activeTab !== "excluded"
+  ) {
+    classes.push("checked");
+  }
+
+  if (
+    row.uid === selectedUid
+  ) {
+    classes.push("selected");
+  }
+
+  return classes.join(" ");
+}
+
+
+function actionButtons(row) {
+  return `
+    <div class="row-actions">
+      <button
+        class="btn-check ${
+          row.checked
+            ? "is-checked"
+            : ""
+        }"
+        data-check="${row.uid}"
+        title="${
+          row.checked
+            ? "Retirer des relevées"
+            : "Marquer comme relevée"
+        }"
+      >
+        ✓
+      </button>
+
+      <button
+        class="btn-del"
+        data-delete="${row.uid}"
+        title="Écarter ce changement"
+      >
+        ✕
+      </button>
+    </div>
+  `;
+}
+
+
+function matchesMainFilters(
+  row,
+  query,
+  group,
+  subtype,
+  importance,
+  hideChecked
+) {
+  if (
+    hideChecked &&
+    row.checked
+  ) {
+    return false;
+  }
+
+  if (
+    importance &&
+    row.importance !== importance
+  ) {
+    return false;
+  }
+
+  if (
+    subtype &&
+    row.category !== subtype
+  ) {
+    return false;
+  }
+
+  if (group) {
+    if (
+      activeTab === "enroute" &&
+      row.category !== group
+    ) {
+      return false;
+    }
+
+    if (
+      [
+        "airports",
+        "military",
+      ].includes(activeTab) &&
+      row.oaci !== group
+    ) {
+      return false;
+    }
+
+    if (
+      activeTab === "checked" &&
+      row.scope !== group
+    ) {
+      return false;
+    }
+
+    if (
+      activeTab === "excluded" &&
+      row.exclude_source !== group
+    ) {
+      return false;
+    }
+  }
+
+  if (!query) {
+    return true;
+  }
+
+  return `
+    ${row.oaci}
+    ${row.ad_name}
+    ${row.category}
+    ${row.ref_aip}
+    ${row.action}
+    ${row.importance}
+    ${row.summary}
+    ${row.extrait_brut}
+    ${row.exclude_reason}
+  `
+    .toLowerCase()
+    .includes(query);
+}
+
+
+function renderMainTable() {
+  if (
+    !sessionData ||
+    activeTab === "overview"
+  ) {
+    return;
+  }
+
+  const query =
+    $("searchInput")
+      .value
+      .trim()
+      .toLowerCase();
+
+  const group =
+    $("groupFilter").value;
+
+  const subtype =
+    $("subFilter").value;
+
+  const importance =
+    $("impFilter").value;
+
+  const hideChecked =
+    $("hideCheckedCheck")
+      .checked;
+
+  if (activeTab === "enroute") {
+    renderEnrouteTable(
+      query,
+      group,
+      importance,
+      hideChecked
+    );
+
+  } else if (
+    [
+      "airports",
+      "military",
+    ].includes(activeTab)
+  ) {
+    renderAirportTable(
+      query,
+      group,
+      subtype,
+      importance,
+      hideChecked
+    );
+
+  } else if (
+    activeTab === "checked"
+  ) {
+    renderCheckedTable(
+      query,
+      group,
+      importance
+    );
+
+  } else {
+    renderExcludedTable(
+      query,
+      group
+    );
+  }
+
+  $("visibleCount").textContent =
+    `${visibleRows.length} élément(s)`;
+
+  attachMainTableEvents();
+}
+
+
+function renderEnrouteTable(
+  query,
+  group,
+  importance,
+  hideChecked
+) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.scope === "enroute" &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          importance,
+          hideChecked
+        )
+    );
+
+  $("splitTableHead").innerHTML = `
+    <tr>
+      <th>Catégorie</th>
+      <th>Référence</th>
+      <th>Page</th>
+      <th>Action</th>
+      <th>Importance</th>
+      <th>Synthèse</th>
+      <th></th>
+    </tr>
+  `;
+
+  $("splitTableBody").innerHTML =
+    visibleRows
+      .map(
+        (row) => `
+          <tr
+            data-uid="${row.uid}"
+            class="${rowClasses(row)}"
+          >
+            <td>
+              ${badgeHtml(row.category)}
+            </td>
+
+            <td>
+              <strong>
+                ${esc(row.ref_aip)}
+              </strong>
+            </td>
+
+            <td>
+              ${esc(row.page_label)}
+            </td>
+
+            <td>
+              ${badgeHtml(row.action)}
+            </td>
+
+            <td>
+              ${badgeHtml(
+                row.importance
+              )}
+            </td>
+
+            <td>
+              ${esc(
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
+              )}
+            </td>
+
+            <td>
+              ${actionButtons(row)}
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+}
+
+
+function renderAirportTable(
+  query,
+  group,
+  subtype,
+  importance,
+  hideChecked
+) {
+  const scope =
+    activeTab === "military"
+      ? "military"
+      : "airport";
+
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.scope === scope &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          subtype,
+          importance,
+          hideChecked
+        )
+    );
+
+  $("splitTableHead").innerHTML = `
+    <tr>
+      <th>OACI</th>
+      <th>Type</th>
+      <th>Carte / Page</th>
+      <th>Page</th>
+      <th>Action</th>
+      <th>Importance</th>
+      <th>Détail</th>
+      <th></th>
+    </tr>
+  `;
+
+  $("splitTableBody").innerHTML =
+    visibleRows
+      .map(
+        (row) => `
+          <tr
+            data-uid="${row.uid}"
+            class="${rowClasses(row)}"
+          >
+            <td>
+              <strong>
+                ${esc(row.oaci)}
+              </strong>
+
+              <br />
+
+              <small>
+                ${esc(row.ad_name)}
+              </small>
+            </td>
+
+            <td>
+              ${badgeHtml(row.category)}
+            </td>
+
+            <td>
+              <strong>
+                ${esc(row.ref_aip)}
+              </strong>
+            </td>
+
+            <td>
+              ${esc(row.page_label)}
+            </td>
+
+            <td>
+              ${badgeHtml(row.action)}
+            </td>
+
+            <td>
+              ${badgeHtml(
+                row.importance
+              )}
+            </td>
+
+            <td>
+              ${esc(
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
+              )}
+            </td>
+
+            <td>
+              ${actionButtons(row)}
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+}
+
+
+function renderCheckedTable(
+  query,
+  group,
+  importance
+) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        !row.excluded &&
+        row.checked &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          importance,
+          false
+        )
+    );
+
+  $("splitTableHead").innerHTML = `
+    <tr>
+      <th>Section</th>
+      <th>Référence</th>
+      <th>Page</th>
+      <th>Action</th>
+      <th>Importance</th>
+      <th>Détail</th>
+      <th></th>
+    </tr>
+  `;
+
+  $("splitTableBody").innerHTML =
+    visibleRows.length
+      ? visibleRows
+          .map(
+            (row) => `
+              <tr
+                data-uid="${row.uid}"
+                class="${rowClasses(row)}"
+              >
+                <td>
+                  ${
+                    row.scope ===
+                    "enroute"
+                      ? badgeHtml(
+                          row.category
+                        )
+                      : esc(row.oaci)
+                  }
+                </td>
+
+                <td>
+                  ${esc(row.ref_aip)}
+                </td>
+
+                <td>
+                  ${esc(row.page_label)}
+                </td>
+
+                <td>
+                  ${badgeHtml(row.action)}
+                </td>
+
+                <td>
+                  ${badgeHtml(
+                    row.importance
+                  )}
+                </td>
+
+                <td>
+                  ${esc(
+                    row.summary ||
+                    row.extrait_brut
+                      .slice(0, 150)
+                  )}
+                </td>
+
+                <td>
+                  <button
+                    class="btn-restore"
+                    data-uncheck="${
+                      row.uid
+                    }"
+                  >
+                    ↩ Retirer
+                  </button>
+                </td>
+              </tr>
+            `
+          )
+          .join("")
+      : `
+          <tr>
+            <td
+              colspan="7"
+              class="empty-table-message"
+            >
+              Aucune modification relevée.
+            </td>
+          </tr>
+        `;
+}
+
+
+function renderExcludedTable(
+  query,
+  group
+) {
+  visibleRows =
+    sessionData.items.filter(
+      (row) =>
+        row.excluded &&
+        matchesMainFilters(
+          row,
+          query,
+          group,
+          "",
+          "",
+          false
+        )
+    );
+
+  $("splitTableHead").innerHTML = `
+    <tr>
+      <th>Origine</th>
+      <th>Raison</th>
+      <th>Référence</th>
+      <th>Page</th>
+      <th>Détail</th>
+      <th></th>
+    </tr>
+  `;
+
+  $("splitTableBody").innerHTML =
+    visibleRows
+      .map(
+        (row) => `
+          <tr
+            data-uid="${row.uid}"
+            class="${
+              row.uid === selectedUid
+                ? "selected"
+                : ""
+            }"
+          >
+            <td>
+              ${badgeHtml(
+                row.exclude_source ===
+                "manual"
+                  ? "Manuel"
+                  : "Auto"
+              )}
+            </td>
+
+            <td>
+              ${esc(
+                row.exclude_reason
+              )}
+            </td>
+
+            <td>
+              ${esc(row.ref_aip)}
+            </td>
+
+            <td>
+              ${esc(row.page_label)}
+            </td>
+
+            <td>
+              ${esc(
+                row.summary ||
+                row.extrait_brut
+                  .slice(0, 150)
+              )}
+            </td>
+
+            <td>
+              <button
+                class="btn-restore"
+                data-restore="${row.uid}"
+              >
+                ↩ Restaurer
+              </button>
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+}
+
+
+/* ==========================================================================
+   ÉVÉNEMENTS DU TABLEAU PRINCIPAL
+   ========================================================================== */
+
+function attachMainTableEvents() {
+  document
+    .querySelectorAll(
+      "#splitTableBody tr[data-uid]"
+    )
+    .forEach((rowElement) => {
+      rowElement.addEventListener(
+        "click",
+        (event) => {
+          if (
+            event.target.closest(
+              "button"
+            )
+          ) {
+            return;
+          }
+
+          const row =
+            visibleRows.find(
+              (candidate) =>
+                candidate.uid ===
+                rowElement.dataset.uid
+            );
+
+          if (row) {
+            selectMainRow(row);
+          }
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-check]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          const row =
+            sessionData.items.find(
+              (candidate) =>
+                candidate.uid ===
+                button.dataset.check
+            );
+
+          if (row) {
+            toggleCheck(
+              row.uid,
+              !row.checked
+            );
+          }
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-delete]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleExclude(
+            button.dataset.delete,
+            true
+          );
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-restore]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleExclude(
+            button.dataset.restore,
+            false
+          );
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-uncheck]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleCheck(
+            button.dataset.uncheck,
+            false
+          );
+        }
+      );
+    });
+}
+
+
+/* ==========================================================================
+   COCHER / ÉCARTER
+   ========================================================================== */
+
+async function toggleCheck(
+  uid,
+  checked
+) {
+  const response = await fetch(
+    `/api/item/${uid}/check`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type":
+          "application/json",
+      },
+      body: JSON.stringify({
+        checked,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result =
+    await response.json();
+
+  const index =
+    sessionData.items.findIndex(
+      (item) =>
+        item.uid === uid
+    );
+
+  if (index >= 0) {
+    sessionData.items[index] =
+      result.item;
+  }
+
+  sessionData.kpis =
+    result.kpis;
+
+  refreshCounters();
+  renderOverview();
+  renderMainTable();
+}
+
+
+async function toggleExclude(
+  uid,
+  excluded
+) {
+  const response = await fetch(
+    `/api/item/${uid}/exclude`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type":
+          "application/json",
+      },
+      body: JSON.stringify({
+        excluded,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result =
+    await response.json();
+
+  const index =
+    sessionData.items.findIndex(
+      (item) =>
+        item.uid === uid
+    );
+
+  if (index >= 0) {
+    sessionData.items[index] =
+      result.item;
+  }
+
+  sessionData.kpis =
+    result.kpis;
+
+  sessionData.ad_summary =
+    result.ad_summary;
+
+  sessionData.enroute_summary =
+    result.enroute_summary;
+
+  refreshCounters();
+  renderOverview();
+
+  if (selectedUid === uid) {
+    selectedUid = null;
+    currentSelectedRow = null;
+    resetPreview();
+  }
+
+  renderMainTable();
+}
+
+
+/* ==========================================================================
+   APERÇU PDF PRINCIPAL
+   ========================================================================== */
+
+function selectMainRow(row) {
+  selectedUid = row.uid;
+  currentSelectedRow = row;
+
+  scrollRowIntoView(
+    "#splitTableBody tr[data-uid]",
+    "uid",
+    row.uid
+  );
+
+  $("previewTitle").textContent =
+    `${row.ref_aip} — ${
+      row.page_label
+    }`;
+
+  $("previewDetail").classList.remove(
+    "hidden"
+  );
+
+  $("previewDetail").innerHTML = `
+    <strong>Synthèse :</strong>
+    ${esc(
+      row.summary ||
+      "(Pas encore résumée)"
+    )}
+  `;
+
+  const boxParameter =
+    row.bbox
+      ? `?box=${row.bbox.join(",")}`
+      : "";
+
+  const image =
+    $("previewImg");
+
+  image.onload = () => {
+    centerMainPreview(row);
+  };
+
+  image.src =
+    `/api/page/${
+      sessionData.session_id
+    }/${
+      row.pdf_page_num
+    }${boxParameter}`;
+
+  image.style.width =
+    `${zoomPct}%`;
+
+  image.classList.remove(
+    "hidden"
+  );
+
+  $("previewPlaceholder")
+    .classList.add("hidden");
+}
+
+
+function centerMainPreview(row) {
+  const canvas =
+    $("previewCanvas");
+
+  const image =
+    $("previewImg");
+
+  if (
+    !row?.bbox ||
+    !image.offsetHeight
+  ) {
+    canvas.scrollTo({
+      top: 0,
+      behavior: "auto",
+    });
+
+    return;
+  }
+
+  const middleY =
+    (
+      row.bbox[1] +
+      row.bbox[3]
+    ) / 2;
+
+  const ratio =
+    clamp(
+      middleY /
+        (row.page_h || 842),
+      0,
+      1
+    );
+
+  const target = Math.max(
+    0,
+    image.offsetHeight * ratio -
+      canvas.clientHeight / 2 +
+      16
+  );
+
+  canvas.scrollTo({
+    top: target,
+    behavior: "auto",
+  });
+}
+
+
+function applyZoom(
+  percentage,
+  recenter
+) {
+  zoomPct = percentage;
+
+  $("previewImg").style.width =
+    `${percentage}%`;
+
+  if (
+    recenter &&
+    currentSelectedRow
+  ) {
+    window.requestAnimationFrame(
+      () => {
+        centerMainPreview(
+          currentSelectedRow
+        );
+      }
+    );
+  }
+}
+
+
+function resetPreview() {
+  $("previewTitle").textContent =
+    "Sélectionne une ligne pour afficher la page PDF";
+
+  $("previewDetail").classList.add(
+    "hidden"
+  );
+
+  $("previewImg").classList.add(
+    "hidden"
+  );
+
+  $("previewPlaceholder")
+    .classList.remove("hidden");
 }
 
 
@@ -3111,17 +3925,24 @@ function openGlobalResult(index) {
    NAVIGATION AU CLAVIER
    ========================================================================== */
 
-function handleKeyboardNavigation(event) {
-  const focusedElement =
+function handleKeyboardNavigation(
+  event
+) {
+  const activeElement =
     document.activeElement;
 
   if (
-    focusedElement ===
-      $("splitResizer")
-    || focusedElement ===
+    activeElement ===
+      $("splitResizer") ||
+    activeElement ===
       $("bulletinResizer")
-    || focusedElement ===
-      $("globalSearchInput")
+  ) {
+    return;
+  }
+
+  if (
+    activeElement ===
+    $("globalSearchInput")
   ) {
     return;
   }
@@ -3133,15 +3954,15 @@ function handleKeyboardNavigation(event) {
       "TEXTAREA",
       "BUTTON",
     ].includes(
-      focusedElement?.tagName
+      activeElement?.tagName
     )
   ) {
     return;
   }
 
   if (
-    event.key !== "ArrowUp"
-    && event.key !== "ArrowDown"
+    event.key !== "ArrowUp" &&
+    event.key !== "ArrowDown"
   ) {
     return;
   }
@@ -3184,7 +4005,9 @@ function handleKeyboardNavigation(event) {
     );
   }
 
-  if (activeTab === "overview") {
+  if (
+    activeTab === "overview"
+  ) {
     selectBulletinPage(
       rows[index]
     );

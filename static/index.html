@@ -12,12 +12,14 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=analysis-manager-1"
+    href="/static/style.css?v=global-search-1"
   />
 </head>
 
 <body>
-  <!-- Fond de la recherche globale -->
+  <!-- ===============================================================
+       FOND SOMBRE SEMI-TRANSPARENT DE LA RECHERCHE GLOBALE
+       =============================================================== -->
   <div
     id="globalSearchBackdrop"
     class="global-search-backdrop hidden"
@@ -43,10 +45,12 @@
       ></span>
     </div>
 
-    <!-- Recherche globale, affichée dans l'espace de travail seulement -->
+    <!-- ============================================================
+         RECHERCHE GLOBALE DU CYCLE
+         ============================================================ -->
     <div
       id="globalSearchWrap"
-      class="global-search-wrap hidden"
+      class="global-search-wrap"
     >
       <label
         class="global-search-label"
@@ -69,7 +73,7 @@
           type="search"
           autocomplete="off"
           spellcheck="false"
-          placeholder="Rechercher : KANIG, LACUN, LFMP, ENR 3.2, fréquence..."
+          placeholder="Rechercher : GEN, ENR, fréquence..."
         />
 
         <button
@@ -104,12 +108,14 @@
         id="newPdfBtn"
         class="btn btn-ghost hidden"
       >
-        Menu des analyses
+        + Charger un autre PDF
       </button>
     </div>
   </header>
 
-  <!-- Résultats de la recherche globale -->
+  <!-- ===============================================================
+       PANNEAU FLOTTANT DES RÉSULTATS DE LA RECHERCHE GLOBALE
+       =============================================================== -->
   <section
     id="globalSearchPanel"
     class="global-search-panel hidden"
@@ -118,7 +124,9 @@
   >
     <div class="global-search-panel-header">
       <div>
-        <strong id="globalSearchTitle">
+        <strong
+          id="globalSearchTitle"
+        >
           Résultats du cycle
         </strong>
 
@@ -141,8 +149,12 @@
     <div
       id="globalSearchResults"
       class="global-search-results"
+      role="presentation"
     >
-      <div class="global-search-empty">
+      <div
+        id="globalSearchEmpty"
+        class="global-search-empty"
+      >
         Saisis une référence, un code OACI, une carte,
         une fréquence, un point ou un mot-clé.
       </div>
@@ -150,196 +162,82 @@
   </section>
 
   <!-- ===============================================================
-       MENU D'ACCUEIL ET GESTION DES ANALYSES
+       ÉCRAN D'IMPORT DU PDF
        =============================================================== -->
   <main
-    id="startView"
-    class="start-view"
+    id="uploadView"
+    class="upload-view"
   >
-    <div class="start-page-header">
-      <div class="start-brand-mark">
-        <span class="brand-dot"></span>
-        <span>IVAO France</span>
+    <div class="upload-card">
+      <h1>
+        Analyser un amendement AIRAC du SIA
+      </h1>
+
+      <p class="subtitle">
+        Dépose le PDF mensuel d'amendement de l'AIP France
+        pour trier En-Route (FRAO), Aéroports Civils,
+        Militaire (SO) et écarter automatiquement les
+        informations qui ne concernent pas la mise à jour
+        des fichiers secteurs Aurora.
+      </p>
+
+      <div
+        id="dropZone"
+        class="drop-zone"
+      >
+        <input
+          id="fileInput"
+          type="file"
+          accept=".pdf"
+          hidden
+        />
+
+        <div class="drop-icon">
+          📄
+        </div>
+
+        <div
+          id="dropLabel"
+          class="drop-label"
+        >
+          Glisse-dépose ton fichier PDF ici
+
+          <br />
+
+          <span>
+            ou clique pour parcourir ton Mac
+          </span>
+        </div>
       </div>
 
-      <h1>Analyseur AIRAC</h1>
+      <label class="toggle-ai">
+        <input
+          id="useAiCheckbox"
+          type="checkbox"
+          checked
+        />
 
-      <p>
-        Reprends une analyse existante ou commence un nouvel
-        amendement AIRAC.
-      </p>
-    </div>
+        Activer la synthèse IA Gemini sur les tableaux
+        DATA et les textes civils
+      </label>
 
-    <div class="start-page-grid">
-      <!-- Analyses déjà sauvegardées -->
-      <section class="card saved-analyses-card">
-        <div class="start-section-heading">
-          <div>
-            <h2>Reprendre une analyse</h2>
-
-            <p class="start-section-description">
-              Sélectionne un amendement déjà enregistré pour
-              poursuivre le relevé.
-            </p>
-          </div>
-
-          <button
-            id="refreshAnalysesBtn"
-            class="btn btn-secondary"
-            type="button"
-            title="Actualiser la liste des analyses"
-          >
-            ↻ Actualiser
-          </button>
-        </div>
-
-        <label
-          class="field-label"
-          for="savedAnalysisSelect"
-        >
-          Analyses sauvegardées
-        </label>
-
-        <select
-          id="savedAnalysisSelect"
-          class="analysis-select"
-          size="7"
-          aria-label="Choisir une analyse sauvegardée"
-        >
-          <option value="">
-            Chargement des analyses...
-          </option>
-        </select>
-
-        <div
-          id="savedAnalysisDetails"
-          class="saved-analysis-details"
-        >
-          Sélectionne une analyse pour afficher ses informations.
-        </div>
-
-        <div class="analysis-actions">
-          <button
-            id="openAnalysisBtn"
-            class="btn btn-primary"
-            type="button"
-            disabled
-          >
-            Ouvrir / Reprendre
-          </button>
-
-          <button
-            id="reanalyzeSavedBtn"
-            class="btn btn-reanalyze"
-            type="button"
-            disabled
-          >
-            Réanalyser le PDF
-          </button>
-
-          <button
-            id="resetTrackingBtn"
-            class="btn btn-reset"
-            type="button"
-            disabled
-          >
-            Réinitialiser le suivi
-          </button>
-
-          <button
-            id="deleteAnalysisBtn"
-            class="btn btn-danger"
-            type="button"
-            disabled
-          >
-            Supprimer l'analyse
-          </button>
-        </div>
-      </section>
-
-      <!-- Nouvelle analyse -->
-      <section class="card new-analysis-card">
-        <div class="start-section-heading">
-          <div>
-            <h2>Nouvelle analyse</h2>
-
-            <p class="start-section-description">
-              Choisis un PDF d'amendement AIRAC à analyser.
-            </p>
-          </div>
-        </div>
-
-        <div
-          id="dropZone"
-          class="drop-zone"
-        >
-          <input
-            id="fileInput"
-            type="file"
-            accept=".pdf"
-            hidden
-          />
-
-          <div class="drop-icon">📄</div>
-
-          <div
-            id="dropLabel"
-            class="drop-label"
-          >
-            Glisse-dépose ton PDF ici
-            <br />
-            <span>
-              ou clique pour parcourir ton Mac
-            </span>
-          </div>
-        </div>
-
-        <div
-          id="selectedPdfControls"
-          class="selected-pdf-controls hidden"
-        >
-          <div
-            id="selectedPdfName"
-            class="selected-pdf-name"
-          ></div>
-
-          <button
-            id="clearSelectedPdfBtn"
-            class="btn btn-clear-file"
-            type="button"
-            title="Retirer le fichier sélectionné"
-          >
-            ✕ Retirer
-          </button>
-        </div>
-
-        <label class="toggle-ai">
-          <input
-            id="useAiCheckbox"
-            type="checkbox"
-            checked
-          />
-
-          Activer la synthèse IA Gemini sur les tableaux DATA
-          et les textes civils
-        </label>
-
+      <div class="upload-actions">
         <button
           id="startBtn"
-          class="btn btn-primary start-analysis-btn"
-          type="button"
+          class="btn btn-primary"
           disabled
         >
           Lancer l'analyse
         </button>
-      </section>
-    </div>
 
-    <!-- Progression et erreurs d'import, d'analyse ou de gestion -->
-    <section
-      id="startStatusCard"
-      class="card start-status-card hidden"
-    >
+        <button
+          id="backToSessionBtn"
+          class="btn btn-ghost hidden"
+        >
+          Revenir au dernier cycle chargé
+        </button>
+      </div>
+
       <div
         id="progressBox"
         class="progress-box hidden"
@@ -363,31 +261,19 @@
         id="errorBanner"
         class="error-banner hidden"
       ></div>
-    </section>
-
-    <footer class="start-page-footer">
-      <span>
-        Application locale — les analyses sont enregistrées
-        sur cet ordinateur.
-      </span>
-
-      <button
-        id="shutdownAppBtn"
-        class="btn btn-shutdown"
-        type="button"
-      >
-        Arrêter l'application
-      </button>
-    </footer>
+    </div>
   </main>
 
   <!-- ===============================================================
-       ESPACE DE TRAVAIL D'UNE ANALYSE
+       ESPACE DE TRAVAIL
        =============================================================== -->
   <main
     id="workspaceView"
     class="workspace hidden"
   >
+    <!-- =============================================================
+         ONGLETS
+         ============================================================= -->
     <nav class="tabs-bar">
       <button
         class="tab active"
@@ -479,17 +365,19 @@
     </nav>
 
     <!-- =============================================================
-         VUE D'ENSEMBLE
+         ONGLET 1 — VUE D'ENSEMBLE
          ============================================================= -->
     <section
       id="panel-overview"
       class="panel overview-panel"
     >
+      <!-- Indicateurs -->
       <div
         id="kpiGrid"
         class="kpi-grid"
       ></div>
 
+      <!-- Résumés -->
       <div class="overview-tables">
         <div class="card">
           <h3>
@@ -497,7 +385,7 @@
 
             <small>
               — clique sur un OACI pour consulter ses
-              cartes et tableaux
+              cartes et ses tableaux
             </small>
           </h3>
 
@@ -546,7 +434,9 @@
         </div>
       </div>
 
-      <!-- Pages du bulletin, une ligne par page physique -->
+      <!-- ===========================================================
+           PAGES DU BULLETIN AIRAC
+           =========================================================== -->
       <div
         id="bulletinCard"
         class="card bulletin-card"
@@ -566,8 +456,8 @@
 
             <p class="bulletin-card-subtitle">
               Une ligne correspond à une page physique du
-              bulletin. La recherche globale peut également
-              retrouver les références présentes sur ces pages.
+              bulletin. Les lignes détaillées du tableau restent
+              utilisées en interne par le moteur d'analyse.
             </p>
           </div>
         </div>
@@ -581,7 +471,7 @@
               <input
                 id="bulletinSearchInput"
                 type="search"
-                placeholder="Rechercher une référence dans les pages du bulletin..."
+                placeholder="Rechercher une référence présente dans une page du bulletin..."
               />
 
               <span
@@ -686,8 +576,8 @@
                 id="bulletinPreviewPlaceholder"
                 class="preview-placeholder"
               >
-                Clique sur une page du bulletin pour l'afficher
-                et centrer l'aperçu sur son tableau.
+                Clique sur une page du bulletin pour
+                l'afficher et centrer l'aperçu.
               </div>
 
               <img
@@ -702,7 +592,7 @@
     </section>
 
     <!-- =============================================================
-         ONGLETS MÉTIER
+         ONGLETS 2 À 6
          ============================================================= -->
     <section
       id="panel-split"
@@ -784,7 +674,7 @@
         id="splitResizer"
         class="split-resizer"
         role="separator"
-        aria-label="Redimensionner la liste des changements et l'aperçu PDF"
+        aria-label="Redimensionner la liste et l'aperçu PDF"
         aria-orientation="vertical"
         aria-valuemin="30"
         aria-valuemax="75"
@@ -801,7 +691,7 @@
             id="previewTitle"
             class="preview-title"
           >
-            Sélectionne une ligne pour afficher la page PDF
+            Sélectionne une ligne à gauche pour afficher la page PDF
           </div>
 
           <div class="zoom-controls">
@@ -844,8 +734,8 @@
             id="previewPlaceholder"
             class="preview-placeholder"
           >
-            Clique sur une modification pour afficher et
-            centrer automatiquement la zone concernée.
+            Clique sur une modification pour afficher
+            et centrer automatiquement la zone concernée.
           </div>
 
           <img
@@ -858,7 +748,6 @@
     </section>
   </main>
 
-  <!-- Incrément de version pour éviter le cache du navigateur -->
-  <script src="/static/app.js?v=global-search-2"></script>
+  <script src="/static/app.js?v=global-search-1"></script>
 </body>
 </html>
