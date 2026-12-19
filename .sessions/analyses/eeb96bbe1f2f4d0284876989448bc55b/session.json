@@ -60,7 +60,7 @@
         0
       ],
       "uid": "i73",
-      "checked": false,
+      "checked": true,
       "excluded": false,
       "exclude_source": null,
       "exclude_reason": "",
@@ -99,7 +99,7 @@
         0
       ],
       "uid": "i74",
-      "checked": false,
+      "checked": true,
       "excluded": false,
       "exclude_source": null,
       "exclude_reason": "",
@@ -138,7 +138,7 @@
         0
       ],
       "uid": "i80",
-      "checked": false,
+      "checked": true,
       "excluded": false,
       "exclude_source": null,
       "exclude_reason": "",
@@ -535,7 +535,7 @@
         0
       ],
       "uid": "i6",
-      "checked": false,
+      "checked": true,
       "excluded": false,
       "exclude_source": null,
       "exclude_reason": "",
@@ -36128,7 +36128,7 @@
     "airports_count": 19,
     "military_total": 72,
     "military_airports_count": 14,
-    "checked_total": 0,
+    "checked_total": 4,
     "excluded_total": 369,
     "excluded_auto": 369,
     "excluded_manual": 0,
@@ -36451,6 +36451,6 @@
     ]
   },
   "created_at": "2026-12-19T14:49:11+00:00",
-  "last_opened_at": "2026-12-19T15:05:31+00:00",
-  "updated_at": "2026-12-19T15:05:31+00:00"
+  "last_opened_at": "2026-12-19T15:18:56+00:00",
+  "updated_at": "2026-12-19T15:19:17+00:00"
 }
