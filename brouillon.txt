@@ -1,5 +1,3 @@
-
-
 # Amélioration possible :
 
 // - Dans l'onglet 2, Cartes AD 2, le script comprend mal ce qu'on doit récupérer, en fait, la ou il y a une modification, il y a écrit en bas de la page "AMDT XX/XX CHG : nom du changement". Ainsi, le modèle selectionne beaucoup de page qui ont une barre horizontale en fin de page mais parmit elles, certaines n'ont pas de modif en réalité.
