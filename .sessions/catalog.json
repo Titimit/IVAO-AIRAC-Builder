@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "analyses": [
+    {
+      "analysis_id": "9be67ba8f32f4fdea34a29687f31f0fa",
+      "filename": "airac.pdf",
+      "full_cycle": "13/2026",
+      "short_cycle": "13/26",
+      "eff_date": "24 DEC 2026",
+      "total_pages": 248,
+      "item_count": 278,
+      "checked_count": 2,
+      "created_at": "2026-12-19T14:32:56+00:00",
+      "updated_at": "2026-12-19T15:05:25+00:00",
+      "last_opened_at": "2026-12-19T15:05:25+00:00",
+      "status": "ready"
+    },
+    {
+      "analysis_id": "eeb96bbe1f2f4d0284876989448bc55b",
+      "filename": "airac2.pdf",
+      "full_cycle": "12/2026",
+      "short_cycle": "12/26",
+      "eff_date": "26 NOV 2026",
+      "total_pages": 776,
+      "item_count": 646,
+      "checked_count": 4,
+      "created_at": "2026-12-19T14:49:11+00:00",
+      "updated_at": "2026-12-19T15:19:17+00:00",
+      "last_opened_at": "2026-12-19T15:18:56+00:00",
+      "status": "ready"
+    }
+  ]
+}

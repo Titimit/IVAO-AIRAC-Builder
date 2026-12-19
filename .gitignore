@@ -1,0 +1,6 @@
+.sessions/
+__pycache__/
+*.pyc
+cache_ia_airac.json
+.venv/
+.env
