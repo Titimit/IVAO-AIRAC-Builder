@@ -21,6 +21,7 @@ from airac_engine import (
     load_excluded_data_rules,
     load_military_oaci,
     recompute_summaries,
+    regenerate_item_summary,
     render_page_png,
     row_cache_key,
     run_ai_enrichment,
@@ -791,6 +792,109 @@ def set_item_excluded(uid: str, body: ExcludePayload):
             "kpis": CURRENT_SESSION["kpis"],
             "ad_summary": CURRENT_SESSION["ad_summary"],
             "enroute_summary": CURRENT_SESSION["enroute_summary"],
+        }
+
+
+REGEN_IN_FLIGHT: set[str] = set()
+
+
+def friendly_ai_error(err: Exception) -> str:
+    """Traduit les erreurs Gemini en message clair et actionnable."""
+    text = str(err)
+    lowered = text.lower()
+
+    if (
+        "401" in text
+        or "unauthenticated" in lowered
+        or "api key not valid" in lowered
+        or "access_token_type" in lowered
+    ):
+        return (
+            "La clé API Gemini est refusée par Google (401). "
+            "Le fichier .env doit contenir une clé Google AI Studio valide : "
+            "une ligne GEMINI_API_KEY=AIza… récupérable gratuitement sur "
+            "aistudio.google.com/apikey. Après modification, redémarre l'application."
+        )
+
+    if (
+        "429" in lowered
+        or "quota" in lowered
+        or "resource_exhausted" in lowered
+    ):
+        return (
+            "Quota Gemini atteint ou dépassé (429). "
+            "Réessaie plus tard, ou vérifie les quotas de ta clé sur "
+            "aistudio.google.com."
+        )
+
+    if "absente" in lowered:
+        return text
+
+    if len(text) > 300:
+        text = text[:300] + "…"
+
+    return f"Échec de la relance IA : {text}"
+
+
+@app.post("/api/item/{uid}/regenerate")
+def regenerate_item(uid: str):
+    """Relance l'IA sur une seule ligne : remplace durablement son résumé.
+
+    Le cache IA n'est pas modifié (la nouvelle version reste propre à
+    l'analyse ouverte) ; seule la ligne visée est régénérée.
+    """
+    guard_no_running_job("Un traitement est déjà en cours.")
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        session = CURRENT_SESSION
+        target = next((it for it in session["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+        if (
+            target.get("scope") == "military"
+            or target.get("category") == "Carte"
+            or target.get("is_pagination")
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Cette ligne ne prend pas de synthèse IA.",
+            )
+        if uid in REGEN_IN_FLIGHT:
+            raise HTTPException(
+                status_code=409,
+                detail="Une relance est déjà en cours pour cette ligne.",
+            )
+        REGEN_IN_FLIGHT.add(uid)
+
+    try:
+        new_summary = regenerate_item_summary(target, project_dir=BASE_DIR)
+    except Exception as err:
+        with STATE_LOCK:
+            REGEN_IN_FLIGHT.discard(uid)
+        print(f"[regenerate:{uid}] erreur brute : {err}", flush=True)
+        raise HTTPException(
+            status_code=502,
+            detail=friendly_ai_error(err),
+        )
+
+    with STATE_LOCK:
+        REGEN_IN_FLIGHT.discard(uid)
+        target["summary"] = new_summary
+        target["ai_status"] = "done"
+        recompute_summaries(session)
+        if CURRENT_SESSION is session:
+            save_session(session)
+        else:
+            # L'analyse n'est plus la session active : on persiste sans réactiver.
+            persist_session(session)
+        return {
+            "ok": True,
+            "item": target,
+            "kpis": session["kpis"],
+            "ad_summary": session["ad_summary"],
+            "enroute_summary": session["enroute_summary"],
         }
 
 
