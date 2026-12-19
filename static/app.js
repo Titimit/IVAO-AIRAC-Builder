@@ -17,6 +17,9 @@ let selectedAnalysisId = null;
 /* Base de référence (cycle précédent) */
 let baseStatus = null;
 
+/* Comparaison avant/après (vue côte à côte + plein écran) */
+let compareState = null;
+
 /* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
@@ -774,6 +777,7 @@ function badgeHtml(label) {
 async function init() {
   setupHomeEvents();
   setupBaseEvents();
+  setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
   setupGlobalSearch();
@@ -3902,8 +3906,7 @@ function compareButtonHtml(row) {
 
 function showBasePreview(
   title,
-  html,
-  imageUrl
+  html
 ) {
   const root = $("basePreview");
 
@@ -3914,26 +3917,298 @@ function showBasePreview(
 
   $("basePreviewText").innerHTML =
     html || "";
+}
 
-  const image = $("basePreviewImg");
 
-  if (imageUrl) {
-    image.src = imageUrl;
-    image.classList.remove("hidden");
-  } else {
-    image.removeAttribute("src");
-    image.classList.add("hidden");
-  }
+function hideCompareView() {
+  $("compareView").classList.add("hidden");
+
+  $("previewCanvas").classList.remove(
+    "hidden"
+  );
+
+  $("compareImgBase").removeAttribute("src");
+  $("compareImgNew").removeAttribute("src");
+
+  compareState = null;
+
+  closeCompareFs();
 }
 
 
 function hideBasePreview() {
   $("basePreview").classList.add("hidden");
 
-  const image = $("basePreviewImg");
+  hideCompareView();
+}
 
-  image.removeAttribute("src");
-  image.classList.add("hidden");
+
+/* Vue côte à côte : base à gauche, amendement à droite, même
+   échelle et défilement synchronisé pour garder les lignes alignées. */
+function showCompareView(
+  baseUrl,
+  newUrl,
+  baseInfo,
+  item
+) {
+  compareState = {
+    baseUrl,
+    newUrl,
+    baseLabel:
+      `${baseInfo.ref}` +
+      (baseInfo.date
+        ? ` (${baseInfo.date})`
+        : ""),
+    newLabel:
+      `${item.ref_aip} — ${item.page_label}`,
+    blink: false,
+  };
+
+  $("compareLabelBase").textContent =
+    `Base — ${compareState.baseLabel}`;
+
+  $("compareLabelNew").textContent =
+    `Amendement — ${compareState.newLabel}`;
+
+  $("compareImgBase").src = baseUrl;
+  $("compareImgNew").src = newUrl;
+
+  $("previewCanvas").classList.add(
+    "hidden"
+  );
+
+  $("compareView").classList.remove(
+    "hidden"
+  );
+
+  applyZoom(zoomPct, false);
+}
+
+
+/* Défilement synchronisé (position absolue, bornée) : les deux
+   pages A4 à la même largeur gardent leurs lignes alignées. */
+function linkScroll(source, target) {
+  let locked = false;
+
+  const sync = (from, to) => {
+    if (locked) {
+      return;
+    }
+
+    locked = true;
+
+    const max =
+      to.scrollHeight - to.clientHeight;
+
+    to.scrollTop =
+      max > 0
+        ? Math.min(from.scrollTop, max)
+        : 0;
+
+    window.requestAnimationFrame(() => {
+      locked = false;
+    });
+  };
+
+  source.addEventListener(
+    "scroll",
+    () => sync(source, target)
+  );
+
+  target.addEventListener(
+    "scroll",
+    () => sync(target, source)
+  );
+}
+
+
+function setupCompareEvents() {
+  linkScroll(
+    $("compareColBase"),
+    $("compareColNew")
+  );
+
+  linkScroll(
+    $("fsScrollBase"),
+    $("fsScrollNew")
+  );
+
+  $("compareFsBtn").addEventListener(
+    "click",
+    openCompareFs
+  );
+
+  $("fsCloseBtn").addEventListener(
+    "click",
+    closeCompareFs
+  );
+
+  $("fsBlinkBtn").addEventListener(
+    "click",
+    () => {
+      if (compareState && compareState.blink) {
+        swapFsVersion();
+      } else {
+        toggleFsBlink();
+      }
+    }
+  );
+
+  $("fsImgBase").addEventListener(
+    "click",
+    () => {
+      if (compareState && compareState.blink) {
+        swapFsVersion();
+      }
+    }
+  );
+
+  $("fsZoomInBtn").addEventListener(
+    "click",
+    () =>
+      applyZoom(
+        Math.min(400, zoomPct + 20),
+        false
+      )
+  );
+
+  $("fsZoomOutBtn").addEventListener(
+    "click",
+    () =>
+      applyZoom(
+        Math.max(40, zoomPct - 20),
+        false
+      )
+  );
+
+  $("fsZoomFitBtn").addEventListener(
+    "click",
+    () => applyZoom(100, false)
+  );
+}
+
+
+function onFsKeydown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeCompareFs();
+    return;
+  }
+
+  if (
+    event.key === " " &&
+    compareState &&
+    compareState.blink
+  ) {
+    event.preventDefault();
+    swapFsVersion();
+  }
+}
+
+
+function openCompareFs() {
+  if (!compareState) {
+    return;
+  }
+
+  $("compareFsTitle").textContent =
+    `Comparaison — Base ${compareState.baseLabel}` +
+    ` vs Amendement ${compareState.newLabel}`;
+
+  $("fsHeadBase").textContent =
+    `Base — ${compareState.baseLabel}`;
+
+  $("fsImgBase").src = compareState.baseUrl;
+  $("fsImgBase").dataset.version = "base";
+  $("fsImgNew").src = compareState.newUrl;
+
+  $("compareFsCols").classList.remove(
+    "blink"
+  );
+
+  $("fsBlinkBtn").classList.remove("is-on");
+  $("fsBlinkBtn").textContent =
+    "◉ Avant/après";
+
+  compareState.blink = false;
+
+  $("compareFs").classList.remove("hidden");
+
+  applyZoom(zoomPct, false);
+
+  document.addEventListener(
+    "keydown",
+    onFsKeydown
+  );
+}
+
+
+function closeCompareFs() {
+  const root = $("compareFs");
+
+  if (root.classList.contains("hidden")) {
+    return;
+  }
+
+  root.classList.add("hidden");
+
+  document.removeEventListener(
+    "keydown",
+    onFsKeydown
+  );
+}
+
+
+/* Bascule avant/après : un seul cadre, la position de défilement est
+   conservée — idéal pour repérer un changement par clignement. */
+function toggleFsBlink() {
+  if (!compareState) {
+    return;
+  }
+
+  compareState.blink = true;
+
+  $("compareFsCols").classList.add("blink");
+
+  $("fsBlinkBtn").classList.add("is-on");
+
+  const img = $("fsImgBase");
+  img.src = compareState.baseUrl;
+  img.dataset.version = "base";
+
+  $("fsHeadBase").textContent =
+    `Base — ${compareState.baseLabel}` +
+    " (Espace ou clic : basculer)";
+}
+
+
+function swapFsVersion() {
+  if (
+    !compareState ||
+    !compareState.blink
+  ) {
+    return;
+  }
+
+  const img = $("fsImgBase");
+  const showingBase =
+    img.dataset.version !== "new";
+
+  if (showingBase) {
+    img.src = compareState.newUrl;
+    img.dataset.version = "new";
+
+    $("fsHeadBase").textContent =
+      `Amendement — ${compareState.newLabel}` +
+      " (Espace ou clic : basculer)";
+  } else {
+    img.src = compareState.baseUrl;
+    img.dataset.version = "base";
+
+    $("fsHeadBase").textContent =
+      `Base — ${compareState.baseLabel}` +
+      " (Espace ou clic : basculer)";
+  }
 }
 
 
@@ -4005,18 +4280,31 @@ async function compareItem(uid) {
         `Comparaison au cycle de base — ${baseLabel}`,
         `${warningHtml}<strong>« ancien → nouveau » :</strong><br/>${esc(
           result.item.summary || ""
-        )}`,
-        `/api/base/image?ref=${encodeURIComponent(
-          result.base.ref
         )}`
       );
+
+      const boxParameter = result.item.bbox
+        ? `?box=${result.item.bbox.join(",")}`
+        : "";
+
+      showCompareView(
+        `/api/base/image?ref=${encodeURIComponent(
+          result.base.ref
+        )}`,
+        `/api/page/${sessionData.session_id}/${
+          result.item.pdf_page_num
+        }${boxParameter}`,
+        result.base,
+        result.item
+      );
     } else {
+      hideCompareView();
+
       showBasePreview(
         "Comparaison au cycle de base",
         `${warningHtml}${esc(
           result.message || ""
-        )}`,
-        null
+        )}`
       );
     }
   } catch (error) {
@@ -5315,6 +5603,16 @@ function applyZoom(
 
   $("previewImg").style.width =
     `${percentage}%`;
+
+  /* Zoom partagé : les vues de comparaison restent à la même échelle. */
+  [
+    "compareImgBase",
+    "compareImgNew",
+    "fsImgBase",
+    "fsImgNew",
+  ].forEach((id) => {
+    $(id).style.width = `${percentage}%`;
+  });
 
   if (
     recenter &&

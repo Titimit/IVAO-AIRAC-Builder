@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp-1"
+    href="/static/style.css?v=cmp2-1"
   />
 </head>
 
@@ -911,6 +911,21 @@
         ></div>
 
         <div
+          id="basePreview"
+          class="base-preview hidden"
+        >
+          <div
+            id="basePreviewTitle"
+            class="base-preview-title"
+          ></div>
+
+          <div
+            id="basePreviewText"
+            class="base-preview-text"
+          ></div>
+        </div>
+
+        <div
           id="previewCanvas"
           class="preview-canvas"
         >
@@ -930,24 +945,55 @@
         </div>
 
         <div
-          id="basePreview"
-          class="base-preview hidden"
+          id="compareView"
+          class="compare-view hidden"
         >
-          <div
-            id="basePreviewTitle"
-            class="base-preview-title"
-          ></div>
+          <div class="compare-toolbar">
+            <span
+              id="compareLabelBase"
+              class="compare-label"
+            >
+              Base
+            </span>
 
-          <div
-            id="basePreviewText"
-            class="base-preview-text"
-          ></div>
+            <button
+              id="compareFsBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+              title="Afficher les deux pages en plein écran"
+            >
+              ⛶ Plein écran
+            </button>
 
-          <img
-            id="basePreviewImg"
-            class="base-preview-img hidden"
-            alt="Version de base de la page"
-          />
+            <span
+              id="compareLabelNew"
+              class="compare-label"
+            >
+              Amendement
+            </span>
+          </div>
+
+          <div class="compare-cols">
+            <div
+              id="compareColBase"
+              class="compare-col"
+            >
+              <img
+                id="compareImgBase"
+                alt="Version de base de la page"
+              />
+            </div>
+
+            <div
+              id="compareColNew"
+              class="compare-col"
+            >
+              <img
+                id="compareImgNew"
+                alt="Version amendement de la page"
+              />
+            </div>
+          </div>
         </div>
       </aside>
     </section>
@@ -982,6 +1028,102 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp-1"></script>
+  <!-- ===============================================================
+       COMPARAISON AVANT / APRÈS — PLEIN ÉCRAN
+       =============================================================== -->
+  <div
+    id="compareFs"
+    class="compare-fs hidden"
+  >
+    <div class="compare-fs-bar">
+      <strong id="compareFsTitle"></strong>
+
+      <div class="compare-fs-tools">
+        <button
+          id="fsZoomOutBtn"
+          class="btn-icon"
+          title="Dézoomer"
+        >
+          −
+        </button>
+
+        <button
+          id="fsZoomFitBtn"
+          class="btn-icon"
+          title="Ajuster à la largeur"
+        >
+          Ajuster
+        </button>
+
+        <button
+          id="fsZoomInBtn"
+          class="btn-icon"
+          title="Zoomer"
+        >
+          +
+        </button>
+
+        <button
+          id="fsBlinkBtn"
+          class="btn btn-ghost-soft"
+          type="button"
+          title="Alterner avant/après dans le même cadre (Espace)"
+        >
+          ◉ Avant/après
+        </button>
+
+        <button
+          id="fsCloseBtn"
+          class="btn btn-primary"
+          type="button"
+        >
+          Fermer (Échap)
+        </button>
+      </div>
+    </div>
+
+    <div
+      id="compareFsCols"
+      class="compare-fs-cols"
+    >
+      <div class="compare-fs-col">
+        <div
+          id="fsHeadBase"
+          class="compare-fs-head"
+        ></div>
+
+        <div
+          id="fsScrollBase"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgBase"
+            alt="Version de base de la page"
+          />
+        </div>
+      </div>
+
+      <div
+        id="fsColNew"
+        class="compare-fs-col"
+      >
+        <div class="compare-fs-head">
+          Amendement
+        </div>
+
+        <div
+          id="fsScrollNew"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgNew"
+            alt="Version amendement de la page"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=cmp2-1"></script>
 </body>
 </html>

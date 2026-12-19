@@ -1869,3 +1869,160 @@ body.split-resizing img {
   border-radius: 8px;
   white-space: normal;
 }
+
+/* --- Comparaison avant/après : vue côte à côte --- */
+
+.compare-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #e2e8f0;
+}
+
+.compare-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.compare-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px;
+}
+
+.compare-col {
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.compare-col img {
+  display: block;
+  width: 100%;
+}
+
+/* --- Comparaison avant/après : plein écran --- */
+
+.compare-fs {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(15, 23, 42, 0.97);
+  display: flex;
+  flex-direction: column;
+}
+
+.compare-fs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(2, 6, 23, 0.9);
+  color: #e2e8f0;
+}
+
+.compare-fs-bar strong {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-fs-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.compare-fs-tools .btn-icon {
+  background: transparent;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+.compare-fs-tools .btn-ghost-soft {
+  background: transparent;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+.compare-fs-tools .btn.is-on {
+  background: #14532d;
+  border-color: #22c55e;
+  color: #dcfce7;
+}
+
+.compare-fs-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 10px;
+}
+
+.compare-fs-cols.blink {
+  grid-template-columns: 1fr;
+}
+
+.compare-fs-cols.blink .compare-fs-col:nth-child(2) {
+  display: none;
+}
+
+.compare-fs-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.compare-fs-head {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-fs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.compare-fs-scroll img {
+  display: block;
+  width: 100%;
+}
+
+.compare-fs-cols.blink .compare-fs-scroll img {
+  cursor: pointer;
+}
