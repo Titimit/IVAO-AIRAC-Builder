@@ -5111,6 +5111,7 @@ function renderCheckedTable(
                 </td>
 
                 <td>
+                  ${compareButtonHtml(row)}
                   <button
                     class="btn-restore"
                     data-uncheck="${
@@ -5211,6 +5212,7 @@ function renderExcludedTable(
             </td>
 
             <td>
+              ${compareButtonHtml(row)}
               <button
                 class="btn-restore"
                 data-restore="${row.uid}"
