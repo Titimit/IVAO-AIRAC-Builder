@@ -4344,66 +4344,111 @@ def render_page_png(
         list[float] | None
     ) = None,
     dpi: int = 155,
+    doc: "pymupdf.Document | None" = None,
 ) -> bytes:
+    """Rend une page du PDF en PNG.
+
+    Si `doc` (document pymupdf déjà ouvert) est fourni, il est utilisé tel
+    quel et laissé ouvert ; sinon le fichier est ouvert pour cet appel.
+    """
+    if doc is not None:
+        return _render_page_png_from_doc(
+            doc,
+            page_num,
+            highlight_box,
+            dpi,
+        )
+
     with pymupdf.open(
         pdf_path
-    ) as doc:
-        page_index = max(
-            0,
-            min(
-                page_num - 1,
-                len(doc) - 1,
-            ),
+    ) as opened_doc:
+        return _render_page_png_from_doc(
+            opened_doc,
+            page_num,
+            highlight_box,
+            dpi,
         )
 
-        page = doc[
-            page_index
+
+def _render_page_png_from_doc(
+    doc,
+    page_num: int,
+    highlight_box: (
+        list[float] | None
+    ),
+    dpi: int,
+) -> bytes:
+    page_index = max(
+        0,
+        min(
+            page_num - 1,
+            len(doc) - 1,
+        ),
+    )
+
+    page = doc[page_index]
+
+    highlighted = bool(
+        highlight_box
+        and len(highlight_box) == 4
+    )
+
+    if highlighted:
+        # Sauvegarde des flux de contenu pour annuler le tracé ensuite :
+        # le document reste ouvert et réutilisé, il ne doit pas garder la
+        # marque de l'encadré pour les rendus suivants de la page.
+        streams_before = [
+            doc.xref_stream(xref)
+            for xref in page.get_contents()
         ]
 
-        if (
+        rect = pymupdf.Rect(
             highlight_box
-            and len(
-                highlight_box
-            ) == 4
-        ):
-            rect = pymupdf.Rect(
-                highlight_box
-            )
-
-            expanded = pymupdf.Rect(
-                rect.x0 - 4,
-                rect.y0 - 4,
-                rect.x1 + 4,
-                rect.y1 + 4,
-            )
-
-            shape = page.new_shape()
-
-            shape.draw_rect(
-                expanded
-            )
-
-            shape.finish(
-                color=(
-                    0.88,
-                    0.0,
-                    0.45,
-                ),
-                fill=(
-                    0.95,
-                    0.1,
-                    0.55,
-                ),
-                fill_opacity=0.10,
-                width=2.2,
-            )
-
-            shape.commit()
-
-        pixmap = page.get_pixmap(
-            dpi=dpi
         )
 
-        return pixmap.tobytes(
-            "png"
+        expanded = pymupdf.Rect(
+            rect.x0 - 4,
+            rect.y0 - 4,
+            rect.x1 + 4,
+            rect.y1 + 4,
         )
+
+        shape = page.new_shape()
+
+        shape.draw_rect(
+            expanded
+        )
+
+        shape.finish(
+            color=(
+                0.88,
+                0.0,
+                0.45,
+            ),
+            fill=(
+                0.95,
+                0.1,
+                0.55,
+            ),
+            fill_opacity=0.10,
+            width=2.2,
+        )
+
+        shape.commit()
+
+    pixmap = page.get_pixmap(
+        dpi=dpi
+    )
+
+    if highlighted:
+        # Annule le tracé de l'encadré : restauration des flux de contenu.
+        for index, xref in enumerate(page.get_contents()):
+            if index < len(streams_before):
+                doc.update_stream(xref, streams_before[index])
+            else:
+                # Flux ajouté par le tracé : on le vide.
+                doc.update_stream(xref, b"")
+
+    return pixmap.tobytes(
+        "png"
+    )
