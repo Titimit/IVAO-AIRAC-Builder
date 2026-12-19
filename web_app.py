@@ -18,15 +18,22 @@ from pydantic import BaseModel
 import uvicorn
 
 from airac_engine import (
+    build_base_store,
+    compare_item_to_base,
     extract_airac_pdf,
+    extract_page_reference,
+    find_base_page,
+    load_base_meta,
     load_excluded_chapters,
     load_excluded_data_rules,
     load_military_oaci,
+    normalize_cycle,
     recompute_summaries,
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
     run_ai_enrichment,
+    transfer_pages_to_base,
 )
 
 BASE_DIR = Path(__file__).parent
@@ -36,6 +43,7 @@ ANALYSES_DIR = SESSIONS_DIR / "analyses"
 CATALOG_FILE = SESSIONS_DIR / "catalog.json"
 LEGACY_SESSION_FILE = SESSIONS_DIR / "last_session.json"
 CACHE_IA_FILE = BASE_DIR / "cache_ia_airac.json"
+BASE_STORE = BASE_DIR / "base"
 
 SESSIONS_DIR.mkdir(exist_ok=True)
 ANALYSES_DIR.mkdir(exist_ok=True)
@@ -1018,6 +1026,387 @@ def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)
                 PAGE_CACHE.popitem(last=False)
 
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+# --- Base de référence (cycle précédent) : magasin de pages + comparaison ---
+# Le dossier base/ conserve la dernière version connue de chaque page AIP
+# (image JPEG + texte), indexée par référence. Il est alimenté par un import
+# initial (gros PDF) puis par des transferts depuis les analyses ; chaque
+# écriture précise son numéro de cycle AIRAC (rappel mensuel de mise à jour).
+
+
+class BaseTransferPayload(BaseModel):
+    analysis_id: str
+    cycle: str
+
+
+def base_status_payload() -> dict:
+    meta = load_base_meta(BASE_STORE) or {}
+    loaded = bool(meta) and (BASE_STORE / "index.json").exists()
+    cycle_num = int(meta.get("cycle_num") or 0)
+    # Le cycle est un numéro mensuel (cycle 12 ≈ décembre) : la base est
+    # considérée à jour quand son numéro correspond au mois en cours.
+    current_month = datetime.now().month
+
+    ops = meta.get("ops") or []
+    return {
+        "loaded": loaded,
+        "cycle": meta.get("cycle", ""),
+        "cycle_num": cycle_num,
+        "page_count": meta.get("page_count", 0),
+        "created_at": meta.get("created_at", ""),
+        "updated_at": meta.get("updated_at", ""),
+        "last_op": ops[-1] if ops else {},
+        "current_month": current_month,
+        "stale": bool(loaded and cycle_num and cycle_num != current_month),
+    }
+
+
+@app.get("/api/base/status")
+def api_base_status():
+    return base_status_payload()
+
+
+@app.post("/api/base/import")
+async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
+    """Import initial : remplace la base par la découpe du PDF fourni."""
+    guard_no_running_job("Un traitement est déjà en cours.")
+
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Merci de fournir un fichier .pdf.")
+
+    _, cycle_num = normalize_cycle(cycle)
+    if not cycle_num:
+        raise HTTPException(
+            status_code=400,
+            detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
+        )
+
+    safe_name = Path(file.filename).name
+    tmp_pdf = BASE_DIR / f".base_import_{uuid.uuid4().hex}.pdf"
+    tmp_pdf.write_bytes(await file.read())
+
+    set_job(running=True, progress=1, message="Préparation de l'import de la base...", error=None)
+
+    def worker():
+        try:
+            result = build_base_store(
+                tmp_pdf,
+                BASE_STORE,
+                cycle,
+                on_progress=lambda p, m: set_job(progress=p, message=m),
+                source_name=safe_name,
+            )
+            set_job(
+                running=False,
+                progress=100,
+                message=(
+                    f"Base importée : {result['pages']} pages "
+                    f"(cycle {result['cycle']})."
+                ),
+            )
+        except Exception as err:
+            set_job(
+                running=False,
+                progress=0,
+                message="Erreur pendant l'import de la base.",
+                error=str(err),
+            )
+        finally:
+            try:
+                tmp_pdf.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/base/transfer")
+def api_base_transfer(body: BaseTransferPayload):
+    """Transfert : met la base à jour avec les pages d'une analyse d'amendement."""
+    guard_no_running_job("Un traitement est déjà en cours.")
+
+    session_path = analysis_session_file(body.analysis_id)
+    pdf_path = analysis_pdf_file(body.analysis_id)
+    if not session_path.exists() or not pdf_path.exists():
+        raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
+
+    _, cycle_num = normalize_cycle(body.cycle)
+    if not cycle_num:
+        raise HTTPException(
+            status_code=400,
+            detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
+        )
+
+    session = load_analysis_session(body.analysis_id)
+    source_name = session.get("filename") or pdf_path.name
+
+    set_job(running=True, progress=1, message="Transfert des pages vers la base...", error=None)
+
+    def worker():
+        try:
+            result = transfer_pages_to_base(
+                pdf_path,
+                BASE_STORE,
+                body.cycle,
+                on_progress=lambda p, m: set_job(progress=p, message=m),
+                source_name=source_name,
+            )
+            set_job(
+                running=False,
+                progress=100,
+                message=(
+                    f"Base mise à jour : {result['added']} page(s) ajoutée(s), "
+                    f"{result['updated']} remplacée(s) (cycle {result['cycle']})."
+                ),
+            )
+        except Exception as err:
+            set_job(
+                running=False,
+                progress=0,
+                message="Erreur pendant le transfert vers la base.",
+                error=str(err),
+            )
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True}
+
+
+@app.delete("/api/base")
+def api_base_delete():
+    """Supprime la base de référence (confirmation gérée par l'interface)."""
+    guard_no_running_job(
+        "Un traitement est en cours : impossible de supprimer la base maintenant."
+    )
+    if BASE_STORE.exists():
+        shutil.rmtree(BASE_STORE)
+    return {"ok": True}
+
+
+@app.get("/api/base/image")
+def api_base_image(ref: str = Query(...)):
+    """Image JPEG de la page de base (aperçu de la comparaison)."""
+    entry = find_base_page(BASE_STORE, ref)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Page introuvable dans la base.")
+
+    image_path = BASE_STORE / entry["image"]
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="Image de la page introuvable.")
+
+    return Response(
+        content=image_path.read_bytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+COMPARE_IN_FLIGHT: set[str] = set()
+
+
+@app.post("/api/item/{uid}/compare")
+def compare_item(uid: str):
+    """Compare la ligne sélectionnée à la page de la base (cycle précédent).
+
+    Le type de contenu fixe l'unité comparée : les images pour les cartes,
+    les textes pour les tableaux. Seule la modification de la ligne est
+    comparée. En cas de référence absente / illisible ou de cas limites
+    (carte créée, carte supprimée), un statut explicite est renvoyé et la
+    synthèse actuelle est conservée.
+    """
+    guard_no_running_job("Un traitement est déjà en cours.")
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+    if not (load_base_meta(BASE_STORE) or {}):
+        raise HTTPException(status_code=400, detail="Aucune base de référence chargée.")
+
+    with STATE_LOCK:
+        session = CURRENT_SESSION
+        target = next((it for it in session["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+        if target.get("is_pagination"):
+            raise HTTPException(
+                status_code=400,
+                detail="Les lignes de pagination ne se comparent pas.",
+            )
+        if uid in COMPARE_IN_FLIGHT:
+            raise HTTPException(
+                status_code=409,
+                detail="Une comparaison est déjà en cours pour cette ligne.",
+            )
+        COMPARE_IN_FLIGHT.add(uid)
+
+    def finish(payload: dict) -> dict:
+        with STATE_LOCK:
+            COMPARE_IN_FLIGHT.discard(uid)
+        return payload
+
+    try:
+        pdf_path = Path(session["pdf_path"])
+        if not pdf_path.exists():
+            raise HTTPException(status_code=404, detail="Fichier PDF introuvable.")
+
+        # Référence de la page d'amendement (haut-droite), même extraction
+        # que pour les pages de la base.
+        with RENDER_LOCK:
+            doc = _get_open_doc(session.get("session_id"), pdf_path)
+            page_index = max(
+                0,
+                min(int(target.get("pdf_page_num") or 1) - 1, len(doc) - 1),
+            )
+            ref_info = extract_page_reference(doc[page_index])
+
+        if not ref_info["ok"]:
+            return finish(
+                {
+                    "ok": True,
+                    "status": "unreadable",
+                    "message": (
+                        f"Référence de page illisible ({ref_info['reason']}) : "
+                        "comparaison impossible, synthèse actuelle conservée."
+                    ),
+                    "item": target,
+                }
+            )
+
+        # Carte supprimée (NIL) : pas de nouvelle version à comparer.
+        action = (target.get("action") or "").lower()
+        if target.get("category") == "Carte" and re.search(
+            r"supprim|effac|\bnil\b", action
+        ):
+            return finish(
+                {
+                    "ok": True,
+                    "status": "deleted",
+                    "message": (
+                        "Page supprimée indiquée dans le bulletin : "
+                        "aucune nouvelle version à comparer."
+                    ),
+                    "item": target,
+                }
+            )
+
+        entry = find_base_page(BASE_STORE, ref_info["ref"])
+
+        if not entry:
+            if target.get("category") == "Carte":
+                return finish(
+                    {
+                        "ok": True,
+                        "status": "first_version",
+                        "message": (
+                            f"Première version : aucune version de base "
+                            f"pour « {ref_info['ref']} »."
+                        ),
+                        "item": target,
+                    }
+                )
+            return finish(
+                {
+                    "ok": True,
+                    "status": "ref_absent",
+                    "message": (
+                        f"Référence « {ref_info['ref']} » absente de la base : "
+                        "synthèse actuelle conservée sans comparaison."
+                    ),
+                    "item": target,
+                }
+            )
+
+        # La base et l'amendement portent la même date : probablement le
+        # mauvais PDF de base (même cycle), avertissement non bloquant.
+        warning = ""
+        if (
+            entry.get("date_iso")
+            and ref_info.get("date_iso")
+            and entry["date_iso"] == ref_info["date_iso"]
+        ):
+            warning = (
+                "La page de la base porte la même date que celle de "
+                f"l'amendement ({entry['date_iso']}) : la base semble du même "
+                "cycle (mauvais PDF de base ?)."
+            )
+
+        base_image = None
+        new_image = None
+        base_text = ""
+
+        if target.get("category") == "Carte":
+            image_path = BASE_STORE / entry["image"]
+            if not image_path.exists():
+                raise HTTPException(
+                    status_code=404,
+                    detail="Image de la base introuvable.",
+                )
+            base_image = image_path.read_bytes()
+
+            with RENDER_LOCK:
+                doc = _get_open_doc(session.get("session_id"), pdf_path)
+                new_image = render_page_png(
+                    pdf_path,
+                    page_num=int(target.get("pdf_page_num") or 1),
+                    doc=doc,
+                )
+        else:
+            text_path = BASE_STORE / entry["text"]
+            base_text = (
+                text_path.read_text(encoding="utf-8") if text_path.exists() else ""
+            )
+
+        try:
+            new_summary = compare_item_to_base(
+                target,
+                project_dir=BASE_DIR,
+                base_text=base_text,
+                base_image=base_image,
+                new_image=new_image,
+                base_date=entry.get("date", ""),
+                new_date=ref_info.get("date", ""),
+            )
+        except Exception as err:
+            with STATE_LOCK:
+                COMPARE_IN_FLIGHT.discard(uid)
+            print(f"[compare:{uid}] erreur brute : {err}", flush=True)
+            raise HTTPException(status_code=502, detail=friendly_ai_error(err))
+
+        with STATE_LOCK:
+            COMPARE_IN_FLIGHT.discard(uid)
+            target["summary"] = new_summary
+            target["ai_status"] = "done"
+            target["compare"] = {
+                "ref": entry.get("ref", ref_info["ref"]),
+                "date": entry.get("date", ""),
+                "date_iso": entry.get("date_iso", ""),
+                "at": now_iso(),
+            }
+            recompute_summaries(session)
+            if CURRENT_SESSION is session:
+                save_session(session)
+            else:
+                persist_session(session)
+            return {
+                "ok": True,
+                "status": "ok",
+                "item": target,
+                "warning": warning,
+                "base": {
+                    "ref": entry.get("ref", ""),
+                    "date": entry.get("date", ""),
+                },
+                "kpis": session["kpis"],
+                "ad_summary": session["ad_summary"],
+                "enroute_summary": session["enroute_summary"],
+            }
+    except HTTPException:
+        with STATE_LOCK:
+            COMPARE_IN_FLIGHT.discard(uid)
+        raise
+    except Exception as err:
+        with STATE_LOCK:
+            COMPARE_IN_FLIGHT.discard(uid)
+        raise HTTPException(status_code=500, detail=str(err))
 
 
 if __name__ == "__main__":

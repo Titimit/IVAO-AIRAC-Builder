@@ -14,6 +14,9 @@ let pollTimer = null;
 let catalogData = { analyses: [] };
 let selectedAnalysisId = null;
 
+/* Base de référence (cycle précédent) */
+let baseStatus = null;
+
 /* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
@@ -770,6 +773,7 @@ function badgeHtml(label) {
 
 async function init() {
   setupHomeEvents();
+  setupBaseEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
   setupGlobalSearch();
@@ -805,6 +809,7 @@ async function init() {
     /* Toujours démarrer sur le menu d'accueil :
        aucun chargement automatique de la dernière session. */
     await refreshCatalog();
+    await refreshBaseStatus();
     showHomeView();
 
     const response = await fetch(
@@ -1115,7 +1120,8 @@ async function retryFailedAi() {
    ========================================================================== */
 
 function startPolling(
-  inWorkspace = false
+  inWorkspace = false,
+  onDone = null
 ) {
   clearInterval(pollTimer);
 
@@ -1160,6 +1166,11 @@ function startPolling(
             $("startBtn").disabled =
               false;
 
+            return;
+          }
+
+          if (onDone) {
+            await onDone(status);
             return;
           }
 
@@ -1498,6 +1509,7 @@ function updateAnalysisButtons() {
     "reanalyzeBtn",
     "resetTrackingBtn",
     "deleteAnalysisBtn",
+    "transferBaseBtn",
   ].forEach((id) => {
     $(id).disabled = !hasSelection;
   });
@@ -1616,6 +1628,7 @@ function showDialog({
   detail,
   options,
   buttons,
+  input,
 }) {
   return new Promise((resolve) => {
     const backdrop = $("dialogBackdrop");
@@ -1633,6 +1646,44 @@ function showDialog({
 
     if (oldDetail) {
       oldDetail.remove();
+    }
+
+    const oldInput =
+      backdrop.querySelector(
+        ".dialog-input"
+      );
+
+    if (oldInput) {
+      oldInput.remove();
+    }
+
+    let inputElement = null;
+
+    if (input) {
+      inputElement =
+        document.createElement("input");
+
+      inputElement.type = "text";
+      inputElement.className =
+        "dialog-input";
+      inputElement.value =
+        input.value || "";
+      inputElement.placeholder =
+        input.placeholder || "";
+
+      inputElement.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            close("ok");
+          }
+        }
+      );
+
+      $("dialogMessage").after(
+        inputElement
+      );
     }
 
     if (detail) {
@@ -1704,6 +1755,9 @@ function showDialog({
       resolve({
         button: buttonId,
         options: resolvedOptions,
+        input: inputElement
+          ? inputElement.value
+          : undefined,
       });
     };
 
@@ -3818,6 +3872,503 @@ async function regenerateItem(uid) {
 }
 
 
+/* ==========================================================================
+   COMPARAISON AVEC LA BASE DE RÉFÉRENCE (BOUTON ⇄)
+   ========================================================================== */
+
+function isCompareEligible(row) {
+  return Boolean(
+    baseStatus &&
+      baseStatus.loaded &&
+      !row.is_pagination
+  );
+}
+
+
+function compareButtonHtml(row) {
+  if (!isCompareEligible(row)) {
+    return "";
+  }
+
+  return `
+    <button
+      class="btn-cmp"
+      data-compare="${row.uid}"
+      title="Comparer au cycle de base (ancien → nouveau)"
+    >⇄</button>
+  `;
+}
+
+
+function showBasePreview(
+  title,
+  html,
+  imageUrl
+) {
+  const root = $("basePreview");
+
+  root.classList.remove("hidden");
+
+  $("basePreviewTitle").textContent =
+    title || "";
+
+  $("basePreviewText").innerHTML =
+    html || "";
+
+  const image = $("basePreviewImg");
+
+  if (imageUrl) {
+    image.src = imageUrl;
+    image.classList.remove("hidden");
+  } else {
+    image.removeAttribute("src");
+    image.classList.add("hidden");
+  }
+}
+
+
+function hideBasePreview() {
+  $("basePreview").classList.add("hidden");
+
+  const image = $("basePreviewImg");
+
+  image.removeAttribute("src");
+  image.classList.add("hidden");
+}
+
+
+async function compareItem(uid) {
+  const buttons = Array.from(
+    document.querySelectorAll(
+      `[data-compare="${uid}"]`
+    )
+  );
+
+  buttons.forEach((button) => {
+    button.disabled = true;
+    button.classList.add("is-loading");
+  });
+
+  try {
+    const response = await fetch(
+      `/api/item/${uid}/compare`,
+      {
+        method: "POST",
+      }
+    );
+
+    const result = await response
+      .json()
+      .catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        result.detail ||
+          `Erreur ${response.status}`
+      );
+    }
+
+    const warningHtml = result.warning
+      ? `<div class="base-warning">⚠ ${esc(
+          result.warning
+        )}</div>`
+      : "";
+
+    if (result.status === "ok") {
+      const index =
+        sessionData.items.findIndex(
+          (item) => item.uid === uid
+        );
+
+      if (index >= 0) {
+        sessionData.items[index] =
+          result.item;
+      }
+
+      sessionData.kpis = result.kpis;
+      sessionData.ad_summary =
+        result.ad_summary;
+      sessionData.enroute_summary =
+        result.enroute_summary;
+
+      refreshCounters();
+      renderOverview();
+      renderMainTable();
+
+      const baseLabel =
+        `${result.base.ref}` +
+        (result.base.date
+          ? ` (${result.base.date})`
+          : "");
+
+      showBasePreview(
+        `Comparaison au cycle de base — ${baseLabel}`,
+        `${warningHtml}<strong>« ancien → nouveau » :</strong><br/>${esc(
+          result.item.summary || ""
+        )}`,
+        `/api/base/image?ref=${encodeURIComponent(
+          result.base.ref
+        )}`
+      );
+    } else {
+      showBasePreview(
+        "Comparaison au cycle de base",
+        `${warningHtml}${esc(
+          result.message || ""
+        )}`,
+        null
+      );
+    }
+  } catch (error) {
+    buttons.forEach((button) => {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+    });
+
+    await showDialog({
+      title: "Comparaison impossible",
+      message:
+        (error && error.message) ||
+        "Erreur inattendue lors de la comparaison.",
+      detail:
+        "La synthèse de cette ligne n'a pas été modifiée.",
+    });
+
+    return;
+  }
+
+  buttons.forEach((button) => {
+    button.disabled = false;
+    button.classList.remove("is-loading");
+  });
+}
+
+
+/* ==========================================================================
+   BASE DE RÉFÉRENCE (MENU D'ACCUEIL)
+   ========================================================================== */
+
+async function refreshBaseStatus() {
+  try {
+    const response = await fetch(
+      "/api/base/status"
+    );
+
+    baseStatus = await response.json();
+  } catch (error) {
+    console.error(error);
+    baseStatus = null;
+  }
+
+  renderBasePanel();
+}
+
+
+function renderBasePanel() {
+  const line = $("baseStatusLine");
+  const banner = $("baseStaleBanner");
+  const deleteButton = $("deleteBaseBtn");
+
+  if (baseStatus && baseStatus.loaded) {
+    const lastOp = baseStatus.last_op || {};
+
+    const lastLabel =
+      lastOp.type === "transfer"
+        ? `dernier transfert : cycle ${lastOp.cycle || "?"}`
+        : lastOp.type === "import"
+        ? `import initial : cycle ${lastOp.cycle || "?"}`
+        : "";
+
+    line.textContent =
+      `Cycle ${baseStatus.cycle || "?"} — ` +
+      `${baseStatus.page_count} page(s) — ` +
+      `${lastLabel}`;
+
+    deleteButton.classList.remove("hidden");
+  } else {
+    line.textContent =
+      "Aucune base de référence chargée.";
+
+    deleteButton.classList.add("hidden");
+  }
+
+  if (baseStatus && baseStatus.stale) {
+    banner.classList.remove("hidden");
+
+    banner.textContent =
+      `📦 La base est au cycle ${baseStatus.cycle} ` +
+      `(${baseStatus.page_count} pages) : aucun transfert ` +
+      `pour le cycle ${baseStatus.current_month} en cours. ` +
+      `Pense à la mettre à jour depuis une analyse.`;
+  } else {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+  }
+
+  /* Les boutons ⇄ des tableaux suivent la présence de la base. */
+  if (sessionData) {
+    renderMainTable();
+  }
+}
+
+
+function promptCycleDialog({
+  title,
+  message,
+  detail,
+  confirmLabel,
+}) {
+  const currentMonth =
+    (baseStatus && baseStatus.current_month) ||
+    new Date().getMonth() + 1;
+
+  return showDialog({
+    title,
+    message,
+    detail,
+    input: {
+      value: String(currentMonth),
+      placeholder: "12",
+    },
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "ok",
+        label: confirmLabel,
+        kind: "primary",
+      },
+    ],
+  });
+}
+
+
+function setupBaseEvents() {
+  const fileInput = $("baseFileInput");
+
+  $("baseImportBtn").addEventListener(
+    "click",
+    () => fileInput.click()
+  );
+
+  fileInput.addEventListener(
+    "change",
+    async () => {
+      const file = fileInput.files[0];
+      fileInput.value = "";
+
+      if (!file) {
+        return;
+      }
+
+      const answer = await promptCycleDialog({
+        title: "Importer le PDF de base",
+        message:
+          "Quel numéro de cycle AIRAC ce PDF représente-t-il ?",
+        detail:
+          "Ex. « 12 » ou « 12/2026 ». La base existante sera remplacée.",
+        confirmLabel: "Importer",
+      });
+
+      if (answer.button !== "ok") {
+        return;
+      }
+
+      const body = new FormData();
+      body.append("file", file);
+      body.append(
+        "cycle",
+        (answer.input || "").trim()
+      );
+
+      try {
+        const response = await fetch(
+          "/api/base/import",
+          {
+            method: "POST",
+            body,
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        $("progressBox").classList.remove(
+          "hidden"
+        );
+
+        startPolling(false, async () => {
+          await refreshBaseStatus();
+        });
+      } catch (error) {
+        await showDialog({
+          title: "Import impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
+
+  $("transferBaseBtn").addEventListener(
+    "click",
+    async () => {
+      if (!selectedAnalysisId) {
+        return;
+      }
+
+      const entry = (
+        catalogData.analyses || []
+      ).find(
+        (candidate) =>
+          candidate.analysis_id ===
+          selectedAnalysisId
+      );
+
+      const answer = await promptCycleDialog({
+        title:
+          "Transférer les pages vers la base",
+        message:
+          "Les pages de cette analyse remplacent " +
+          "la base aux mêmes références et " +
+          "complètent la base ailleurs.",
+        detail:
+          `Analyse : ${
+            (entry && entry.filename) ||
+            selectedAnalysisId
+          }. À quel numéro de cycle AIRAC ` +
+          "correspond ce transfert ?",
+        confirmLabel: "Transférer",
+      });
+
+      if (answer.button !== "ok") {
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          "/api/base/transfer",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              analysis_id: selectedAnalysisId,
+              cycle: (answer.input || "").trim(),
+            }),
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        $("progressBox").classList.remove(
+          "hidden"
+        );
+
+        startPolling(false, async () => {
+          await refreshBaseStatus();
+        });
+      } catch (error) {
+        await showDialog({
+          title: "Transfert impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
+
+  $("deleteBaseBtn").addEventListener(
+    "click",
+    async () => {
+      const answer = await showDialog({
+        title:
+          "Supprimer la base de référence",
+        message:
+          "Supprimer définitivement la base " +
+          (baseStatus
+            ? `(${baseStatus.page_count} pages, ` +
+              `cycle ${baseStatus.cycle})`
+            : "") +
+          " ?",
+        detail:
+          "Les pages stockées (images + textes) " +
+          "seront effacées. Tu pourras importer " +
+          "une nouvelle base ensuite.",
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+            kind: "ghost-soft",
+          },
+          {
+            id: "ok",
+            label: "Supprimer",
+            kind: "danger",
+          },
+        ],
+      });
+
+      if (answer.button !== "ok") {
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          "/api/base",
+          {
+            method: "DELETE",
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        await refreshBaseStatus();
+      } catch (error) {
+        await showDialog({
+          title: "Suppression impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
+}
+
+
 function actionButtons(row) {
   return `
     <div class="row-actions">
@@ -3836,6 +4387,8 @@ function actionButtons(row) {
       >
         ✓
       </button>
+
+      ${compareButtonHtml(row)}
 
       <button
         class="btn-del"
@@ -4516,6 +5069,23 @@ function attachMainTableEvents() {
         }
       );
     });
+
+  document
+    .querySelectorAll(
+      "[data-compare]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          compareItem(
+            button.dataset.compare
+          );
+        }
+      );
+    });
 }
 
 
@@ -4633,6 +5203,8 @@ async function toggleExclude(
 function selectMainRow(row) {
   selectedUid = row.uid;
   currentSelectedRow = row;
+
+  hideBasePreview();
 
   scrollRowIntoView(
     "#splitTableBody tr[data-uid]",
@@ -4773,6 +5345,8 @@ function resetPreview() {
 
   $("previewPlaceholder")
     .classList.remove("hidden");
+
+  hideBasePreview();
 }
 
 

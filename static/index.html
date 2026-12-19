@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=regen-1"
+    href="/static/style.css?v=cmp-1"
   />
 </head>
 
@@ -183,6 +183,11 @@
         Reprends une analyse existante ou commence
         un nouvel amendement AIRAC.
       </p>
+
+      <div
+        id="baseStaleBanner"
+        class="base-stale-banner hidden"
+      ></div>
     </div>
 
     <div class="home-grid">
@@ -371,6 +376,74 @@
           id="errorBanner"
           class="error-banner hidden"
         ></div>
+      </section>
+
+      <!-- =========================================================
+           C — BASE DE RÉFÉRENCE (CYCLE PRÉCÉDENT)
+           ========================================================= -->
+      <section class="home-panel">
+        <div class="home-panel-header">
+          <div>
+            <h2>
+              Base de référence
+            </h2>
+
+            <p class="home-panel-sub">
+              Pages du cycle précédent, utilisées pour
+              comparer « ancien → nouveau ».
+            </p>
+          </div>
+        </div>
+
+        <div
+          id="baseStatusLine"
+          class="base-status-line"
+        >
+          Aucune base de référence chargée.
+        </div>
+
+        <input
+          id="baseFileInput"
+          type="file"
+          accept=".pdf"
+          hidden
+        />
+
+        <div class="home-actions">
+          <button
+            id="baseImportBtn"
+            class="btn btn-primary"
+            type="button"
+          >
+            📥 Importer le PDF de base
+          </button>
+
+          <button
+            id="transferBaseBtn"
+            class="btn btn-warn-soft"
+            type="button"
+            disabled
+          >
+            ⇥ Transférer vers la base
+          </button>
+
+          <button
+            id="deleteBaseBtn"
+            class="btn btn-danger-soft hidden"
+            type="button"
+          >
+            Supprimer la base
+          </button>
+        </div>
+
+        <div
+          id="baseHint"
+          class="base-hint"
+        >
+          L'import découpe le gros PDF page par page (image + texte).
+          À chaque analyse d'amendement, « Transférer vers la base »
+          la met à jour avec les pages du dernier cycle.
+        </div>
       </section>
     </div>
   </main>
@@ -855,6 +928,27 @@
             alt="Aperçu de la page PDF"
           />
         </div>
+
+        <div
+          id="basePreview"
+          class="base-preview hidden"
+        >
+          <div
+            id="basePreviewTitle"
+            class="base-preview-title"
+          ></div>
+
+          <div
+            id="basePreviewText"
+            class="base-preview-text"
+          ></div>
+
+          <img
+            id="basePreviewImg"
+            class="base-preview-img hidden"
+            alt="Version de base de la page"
+          />
+        </div>
       </aside>
     </section>
   </main>
@@ -888,6 +982,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=regen-1"></script>
+  <script src="/static/app.js?v=cmp-1"></script>
 </body>
 </html>

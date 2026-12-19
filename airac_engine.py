@@ -1,10 +1,12 @@
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import time
 from typing import Callable
 
@@ -4451,4 +4453,969 @@ def _render_page_png_from_doc(
 
     return pixmap.tobytes(
         "png"
+    )
+
+
+# =============================================================================
+# BASE DE RÉFÉRENCE (CYCLE PRÉCÉDENT) : MAGASIN DE PAGES ET COMPARAISON
+# =============================================================================
+# La base de référence est un dossier géré par l'application qui conserve,
+# page par page, la dernière version connue de chaque page AIP (image JPEG +
+# texte extrait), indexée par référence normalisée. Elle est alimentée par un
+# import initial (gros PDF) puis par des transferts depuis les analyses
+# d'amendements ; chaque écriture précise le numéro du cycle AIRAC concerné.
+
+DATE_LINE_RE = re.compile(
+    r"\b(\d{1,2}\s+[A-Z]{3}\s+\d{4})\b"
+)
+
+# Marqueurs de mise en page eAIP invisibles (« ~~~RIGHT~~~ », « ~~~END~~~ »,
+# « ~~eaip-amdt~~~ ») : parfois collés au milieu d'une référence de page.
+EAIP_MARKERS_RE = re.compile(
+    r"~~~[^~]+~~~"
+)
+
+# Variantes de références de page rencontrées dans les en-têtes eAIP :
+# « ENR 2.1-59 », « GEN 0.2 », « GEN 0.4 7 », « AD 2 LFDH.11 »,
+# « AD 2 LFDH -3 », « AD-2.LFRG-3 » (pagination bulletin). Motif borné :
+# la référence seule, sans absorber une date éventuelle collée dessous.
+BASE_PAGE_REF_RE = re.compile(
+    r"\b("
+    r"(?:GEN|ENR|AIR)\s+\d+\.\d+"
+    r"(?:\s*[-.]?\s*\d+(?!\s+[A-Z]{3}))?"
+    r"|AD\s*-\s*2\s*\.?\s*LF[A-Z]{2}\s*[-.]\s*\d+"
+    r"|AD\s+2\s+LF[A-Z]{2}\s*[-.]\s*\d+"
+    r")"
+)
+
+AMDT_MARKER_RE = re.compile(
+    r"~~~eaip-amdt~~~A-\d{4}-\d{2}"
+)
+
+_EN_MONTHS = {
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
+}
+
+
+def normalize_cycle(
+    cycle: str,
+) -> tuple[str, int]:
+    """Normalise un numéro de cycle saisi : « 12 », « 12/2026 », « A-2026-12 ».
+
+    Renvoie (valeur affichée, numéro de cycle) ; numéro 0 si non reconnu.
+    Le numéro sert de simple repère mensuel (cycle 12 ≈ décembre) pour le
+    rappel de mise à jour de la base.
+    """
+    raw = clean_str(cycle or "").upper()
+
+    tag = parse_amdt_tag(raw)
+
+    if tag:
+        year, num = tag
+
+        if 1 <= num <= 13:
+            return f"{num:02d}/{year}", num
+
+    match = re.fullmatch(
+        r"(\d{1,2})(?:\s*/\s*(\d{4}))?",
+        raw,
+    )
+
+    if match:
+        num = int(match.group(1))
+        year = match.group(2)
+
+        if 1 <= num <= 13:
+            return (
+                f"{num:02d}/{year}"
+                if year
+                else f"{num:02d}",
+                num,
+            )
+
+    return raw, 0
+
+
+def extract_page_reference(
+    page,
+) -> dict:
+    """Référence et date d'une page AIP, lues en haut à droite (blocs PyMuPDF).
+
+    Deux formats d'en-tête sont gérés :
+    - pages tableau  : « AIP FRANCE » à gauche, référence (ex. ENR 2.1-59)
+      en haut à droite, date (ex. 16 APR 2026) juste en dessous ;
+    - pages carte    : « AIP / FRANCE » sur deux lignes à gauche, référence
+      (ex. AD 2 LFEC IAC RWY23 RNP) en haut à droite, date dessous.
+
+    Renvoie {"ref", "date", "date_iso", "kind", "ok", "reason"} et ne lève
+    jamais d'erreur : une page illisible renvoie ok=False avec un motif.
+    """
+    try:
+        return _extract_page_reference_core(page)
+    except Exception as error:
+        return {
+            "ref": "",
+            "date": "",
+            "date_iso": "",
+            "kind": "",
+            "ok": False,
+            "reason": (
+                "extraction impossible "
+                f"({error.__class__.__name__})"
+            ),
+        }
+
+
+def _extract_page_reference_core(
+    page,
+) -> dict:
+    rect = page.rect
+
+    data = page.get_text(
+        "dict",
+        clip=pymupdf.Rect(
+            0,
+            0,
+            rect.width,
+            min(140.0, rect.height * 0.25),
+        ),
+    )
+
+    raw_lines = []
+
+    for block in data.get("blocks", []):
+        for line in block.get("lines", []):
+            text = clean_str(
+                EAIP_MARKERS_RE.sub(
+                    "",
+                    "".join(
+                        span.get("text", "")
+                        for span in line.get("spans", [])
+                    ),
+                )
+            )
+
+            if text:
+                raw_lines.append(
+                    (tuple(line["bbox"]), text)
+                )
+
+    raw_lines.sort(
+        key=lambda entry: (
+            entry[0][1],
+            entry[0][0],
+        )
+    )
+
+    # Fusion des segments alignés sur la même ligne de base : la
+    # référence « GEN 0.4 » et son numéro de page « 7 » sont deux
+    # segments collés qu'il faut relire comme « GEN 0.4 7 ».
+    merged: list = []
+
+    for bbox, text in raw_lines:
+        if merged:
+            prev_bbox, prev_text = merged[-1]
+
+            if (
+                abs(prev_bbox[1] - bbox[1]) < 4
+                and bbox[0] - prev_bbox[2] < 14
+            ):
+                merged[-1] = (
+                    (
+                        prev_bbox[0],
+                        prev_bbox[1],
+                        bbox[2],
+                        prev_bbox[3],
+                    ),
+                    f"{prev_text} {text}",
+                )
+                continue
+
+        merged.append((bbox, text))
+
+    # Bandeau d'en-tête : les lignes de contenu (tableaux du bulletin,
+    # titres de section) commencent en dessous et sont exclues.
+    header = [
+        (bbox, text)
+        for bbox, text in merged
+        if bbox[3] <= 52.0
+    ]
+
+    right = [
+        (bbox, text)
+        for bbox, text in header
+        if bbox[2] >= rect.width * 0.72
+    ]
+
+    def scan(lines, anchored: bool):
+        """Meilleure référence : motif borné avant motif carte.
+
+        Les lignes « référence seule » (en-têtes) priment sur les
+        mentions de référence collées à un titre ou un texte.
+        """
+        best = None
+
+        for bbox, text in lines:
+            if anchored:
+                match = BASE_PAGE_REF_RE.match(text) or AD2_CHART_REF_RE.match(
+                    text
+                )
+            else:
+                match = BASE_PAGE_REF_RE.search(text) or AD2_CHART_REF_RE.search(
+                    text
+                )
+
+            if not match:
+                continue
+
+            candidate = (
+                match,
+                bbox,
+                len(match.group(0)) >= len(text) * 0.6,
+            )
+
+            if candidate[2]:
+                return candidate
+
+            if best is None:
+                best = candidate
+
+        return best
+
+    picked = None
+
+    for lines, anchored in (
+        (right, False),
+        (header, True),
+        (header, False),
+    ):
+        picked = scan(lines, anchored)
+
+        if picked:
+            break
+
+    ref_text = ""
+    ref_bbox = None
+    date_text = ""
+
+    if picked:
+        ref_match, ref_bbox, _ = picked
+        ref_text = ref_match.group(0)
+        ref_top = ref_bbox[1]
+
+        # La date se lit juste sous la référence (parfois collée à sa
+        # ligne via le marqueur AMDT, parfois décalée à gauche).
+        date_candidates = [
+            (bbox, text)
+            for bbox, text in header
+            if bbox[1] >= ref_top - 2
+            and bbox[1] <= ref_top + 50
+            and DATE_LINE_RE.search(text)
+        ]
+
+        date_candidates.sort(
+            key=lambda entry: (
+                entry[0][2] < rect.width * 0.72,
+                entry[0][1],
+            )
+        )
+
+        if date_candidates:
+            date_text = DATE_LINE_RE.search(
+                date_candidates[0][1]
+            ).group(1)
+
+    if not ref_text:
+        return {
+            "ref": "",
+            "date": "",
+            "date_iso": "",
+            "kind": "",
+            "ok": False,
+            "reason": (
+                "référence introuvable en haut à droite"
+            ),
+        }
+
+    normalized = norm_ref(ref_text)
+
+    if not normalized:
+        return {
+            "ref": "",
+            "date": "",
+            "date_iso": "",
+            "kind": "",
+            "ok": False,
+            "reason": (
+                "référence illisible en haut à droite"
+            ),
+        }
+
+    kind = (
+        "chart"
+        if is_ad2_chart_ref(normalized)
+        else "text"
+    )
+
+    date_iso = ""
+
+    date_match = DATE_LINE_RE.search(date_text)
+
+    if date_match:
+        day_s, month_s, year_s = date_match.group(1).split()
+        month = _EN_MONTHS.get(month_s)
+
+        if month:
+            date_iso = (
+                f"{int(year_s):04d}-"
+                f"{month:02d}-"
+                f"{int(day_s):02d}"
+            )
+
+    return {
+        "ref": normalized,
+        "date": (
+            date_match.group(1)
+            if date_match
+            else date_text
+        ),
+        "date_iso": date_iso,
+        "kind": kind,
+        "ok": True,
+        "reason": "",
+    }
+
+
+def base_category(
+    reference: str,
+) -> str:
+    """Catégorie (dossier) d'une page à partir de sa référence : GEN, AD, ENR…"""
+    match = re.match(r"[A-Z]+", (reference or "").strip().upper())
+    head = match.group(0) if match else ""
+
+    return head if head in {
+        "GEN",
+        "AD",
+        "ENR",
+        "AIR",
+    } else "AUTRES"
+
+
+def render_page_jpeg(
+    doc,
+    page_num: int,
+    dpi: int = 155,
+    quality: int = 80,
+) -> bytes:
+    """Rend une page en JPEG (stockage de la base de référence)."""
+    page_index = max(
+        0,
+        min(
+            page_num - 1,
+            len(doc) - 1,
+        ),
+    )
+
+    pixmap = doc[page_index].get_pixmap(
+        dpi=dpi
+    )
+
+    return pixmap.tobytes(
+        "jpeg",
+        jpg_quality=quality,
+    )
+
+
+def _base_slug(
+    reference: str,
+) -> str:
+    return re.sub(
+        r"[^A-Z0-9]+",
+        "-",
+        reference.upper(),
+    ).strip("-")
+
+
+def base_ref_key(
+    reference: str,
+) -> str:
+    """Clé d'indexage de la base à partir d'une référence de page.
+
+    Normalise casse, espaces, tirets et points (« AD-2.LFRG-3 » et
+    « AD 2 LFRG .3 » désignent la même page). La référence affichée reste
+    la valeur norm_ref ; seule la clé d'index est assouplie, pour que la
+    page de base et la page d'amendement se retrouvent même si les deux
+    rendus orthographient la référence différemment.
+    """
+    return re.sub(
+        r"[^A-Z0-9]+",
+        "",
+        norm_ref(reference or ""),
+    )
+
+
+def load_base_index(
+    store_dir: Path,
+) -> dict:
+    """Index {référence → page} de la base (cache disque, jamais rescanné)."""
+    index_path = store_dir / "index.json"
+
+    try:
+        return json.loads(
+            index_path.read_text(encoding="utf-8")
+        )
+    except Exception:
+        return {}
+
+
+def load_base_meta(
+    store_dir: Path,
+) -> dict | None:
+    meta_path = store_dir / "base.json"
+
+    try:
+        return json.loads(
+            meta_path.read_text(encoding="utf-8")
+        )
+    except Exception:
+        return None
+
+
+def find_base_page(
+    store_dir: Path,
+    reference: str,
+) -> dict | None:
+    """Retrouve une page de la base par référence normalisée (sinon None)."""
+    return load_base_index(store_dir).get(
+        base_ref_key(reference or "")
+    )
+
+
+def _store_base_page(
+    doc,
+    page_index: int,
+    index: dict,
+    store_dir: Path,
+    source_name: str,
+    new_page_num: int | None = None,
+) -> str | None:
+    """Écrit une page dans la base (JPEG + texte) et met à jour son index.
+
+    Renvoie « added », « updated » ou None (page sans référence exploitable).
+    En remplacement, les chemins de fichiers existants sont conservés
+    (identité stable de la page dans la base).
+    """
+    page = doc[page_index]
+
+    ref_info = extract_page_reference(page)
+
+    if not ref_info["ok"]:
+        return None
+
+    reference = ref_info["ref"]
+    key = base_ref_key(reference)
+    existing = index.get(key)
+
+    category = base_category(reference)
+
+    if existing:
+        page_num = existing["page_num"]
+        image_rel = existing["image"]
+        text_rel = existing["text"]
+        status = "updated"
+    else:
+        page_num = (
+            new_page_num
+            if new_page_num is not None
+            else page_index + 1
+        )
+        slug = _base_slug(reference)
+        image_rel = (
+            f"pages/{category}/"
+            f"{page_num:04d}_{slug}.jpg"
+        )
+        text_rel = (
+            f"pages/{category}/"
+            f"{page_num:04d}_{slug}.txt"
+        )
+        status = "added"
+
+    image_path = store_dir / image_rel
+    text_path = store_dir / text_rel
+
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+
+    image_path.write_bytes(
+        render_page_jpeg(doc, page_index + 1)
+    )
+
+    page_text = clean_str(
+        EAIP_MARKERS_RE.sub("", page.get_text("text"))
+    )
+
+    text_path.write_text(
+        page_text,
+        encoding="utf-8",
+    )
+
+    index[key] = {
+        "page_num": page_num,
+        "ref": reference,
+        "date": ref_info["date"],
+        "date_iso": ref_info["date_iso"],
+        "kind": ref_info["kind"],
+        "category": category,
+        "image": image_rel,
+        "text": text_rel,
+        "source": source_name,
+        "updated_at": datetime.now(
+            timezone.utc
+        ).isoformat(timespec="seconds"),
+    }
+
+    return status
+
+
+def build_base_store(
+    pdf_path: Path,
+    store_dir: Path,
+    cycle: str,
+    on_progress: Callable[
+        [int, str], None
+    ]
+    | None = None,
+    source_name: str = "",
+) -> dict:
+    """Import initial : découpe tout le PDF en pages stockées dans la base.
+
+    Remplace intégralement une base existante (index + base.json). Chaque
+    page stockée comprend une image JPEG et son texte extrait, triés par
+    catégorie et indexés par référence normalisée.
+    """
+    cycle_label, cycle_num = normalize_cycle(cycle)
+
+    # Construction dans un dossier temporaire puis permutation : un échec
+    # en cours d'import ne doit jamais détruire la base existante.
+    tmp_dir = store_dir.parent / f".{store_dir.name}.tmp"
+
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+
+    (tmp_dir / "pages").mkdir(parents=True, exist_ok=True)
+
+    index: dict = {}
+    stored = 0
+    skipped = 0
+
+    doc = pymupdf.open(pdf_path)
+
+    try:
+        total = len(doc)
+
+        for page_index in range(total):
+            status = _store_base_page(
+                doc,
+                page_index,
+                index,
+                tmp_dir,
+                source_name,
+            )
+
+            if status:
+                stored += 1
+            else:
+                skipped += 1
+
+            if on_progress and (
+                page_index % 10 == 0
+                or page_index == total - 1
+            ):
+                on_progress(
+                    int(
+                        (page_index + 1)
+                        / max(total, 1)
+                        * 100
+                    ),
+                    (
+                        "Import de la base : "
+                        f"page {page_index + 1} / {total}"
+                    ),
+                )
+    finally:
+        doc.close()
+
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+
+    meta = {
+        "cycle": cycle_label,
+        "cycle_num": cycle_num,
+        "created_at": now,
+        "updated_at": now,
+        "page_count": len(index),
+        "source_name": source_name,
+        "ops": [
+            {
+                "type": "import",
+                "cycle": cycle_label,
+                "pages": stored,
+                "at": now,
+                "source": source_name,
+            }
+        ],
+    }
+
+    (tmp_dir / "index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+    (tmp_dir / "base.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+    if store_dir.exists():
+        shutil.rmtree(store_dir)
+
+    tmp_dir.rename(store_dir)
+
+    return {
+        "stored": stored,
+        "skipped": skipped,
+        "pages": len(index),
+        "cycle": cycle_label,
+        "cycle_num": cycle_num,
+    }
+
+
+def transfer_pages_to_base(
+    pdf_path: Path,
+    store_dir: Path,
+    cycle: str,
+    on_progress: Callable[
+        [int, str], None
+    ]
+    | None = None,
+    source_name: str = "",
+) -> dict:
+    """Transfert incrémental : met la base à jour avec les pages d'un amendement.
+
+    Les pages dont la référence existe déjà sont remplacées (image + texte) ;
+    les nouvelles pages sont ajoutées. Les pages « en regard » d'un cycle plus
+    ancien (marqueur AMDT antérieur au marqueur majoritaire du document) et
+    les pages sans référence lisible sont ignorées. Le numéro de cycle du
+    transfert est enregistré dans base.json (rappel de mise à jour).
+    """
+    cycle_label, cycle_num = normalize_cycle(cycle)
+
+    store_dir.mkdir(parents=True, exist_ok=True)
+    (store_dir / "pages").mkdir(parents=True, exist_ok=True)
+
+    index = load_base_index(store_dir)
+    meta = load_base_meta(store_dir) or {}
+
+    existing_nums = [
+        entry.get("page_num", 0)
+        for entry in index.values()
+    ]
+    next_num = max(existing_nums, default=0) + 1
+
+    pages_dir = store_dir / "pages"
+
+    doc = pymupdf.open(pdf_path)
+
+    added = 0
+    updated = 0
+    skipped = 0
+
+    try:
+        total = len(doc)
+
+        # Marqueur AMDT majoritaire = cycle courant du document ; les pages
+        # portant un marqueur plus ancien sont des pages « en regard ».
+        tag_counts: dict[str, int] = {}
+
+        for page_index in range(total):
+            tag_match = re.search(
+                r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
+                doc[page_index].get_text("text"),
+            )
+
+            if tag_match:
+                tag = tag_match.group(1)
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        main_tag = max(
+            tag_counts,
+            key=tag_counts.get,
+            default="",
+        )
+
+        for page_index in range(total):
+            page = doc[page_index]
+            skip_reason = ""
+
+            tag_match = re.search(
+                r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
+                page.get_text("text"),
+            )
+
+            page_tag = tag_match.group(1) if tag_match else ""
+
+            if main_tag and page_tag and is_older_amdt_tag(
+                page_tag,
+                main_tag,
+            ):
+                skip_reason = "page en regard d'un cycle antérieur"
+
+            status = None
+
+            if not skip_reason:
+                status = _store_base_page(
+                    doc,
+                    page_index,
+                    index,
+                    store_dir,
+                    source_name,
+                    new_page_num=next_num,
+                )
+
+                if status == "added":
+                    next_num += 1
+
+            if status == "added":
+                added += 1
+            elif status == "updated":
+                updated += 1
+            else:
+                skipped += 1
+
+            if on_progress and (
+                page_index % 5 == 0
+                or page_index == total - 1
+            ):
+                on_progress(
+                    int(
+                        (page_index + 1)
+                        / max(total, 1)
+                        * 100
+                    ),
+                    (
+                        "Transfert vers la base : "
+                        f"page {page_index + 1} / {total}"
+                    ),
+                )
+    finally:
+        doc.close()
+
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+
+    meta.setdefault("ops", [])
+    meta.setdefault("created_at", now)
+
+    meta.update(
+        {
+            "cycle": cycle_label,
+            "cycle_num": cycle_num,
+            "updated_at": now,
+            "page_count": len(index),
+            "source_name": source_name,
+        }
+    )
+
+    meta["ops"].append(
+        {
+            "type": "transfer",
+            "cycle": cycle_label,
+            "pages_added": added,
+            "pages_updated": updated,
+            "pages_skipped": skipped,
+            "at": now,
+            "source": source_name,
+        }
+    )
+
+    (store_dir / "index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+    (store_dir / "base.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+    return {
+        "added": added,
+        "updated": updated,
+        "skipped": skipped,
+        "pages": len(index),
+        "cycle": cycle_label,
+        "cycle_num": cycle_num,
+    }
+
+
+def compare_item_to_base(
+    item: dict,
+    project_dir: Path,
+    base_text: str = "",
+    base_image: bytes | None = None,
+    new_image: bytes | None = None,
+    base_date: str = "",
+    new_date: str = "",
+) -> str:
+    """Compare la version de base et la nouvelle version pour UNE modification.
+
+    - cartes (images)  : les deux images de page sont envoyées à Gemini ;
+    - tableaux / textes : le texte de la page de base et l'extrait de la
+      modification sont comparés.
+
+    Renvoie la synthèse comparative (« ancienne valeur → nouvelle valeur »,
+    une ligne par valeur). Ne touche ni au cache IA ni aux champs de la ligne :
+    la persistance incombe à l'appelant. Réutilise SYSTEM_PROMPT et la bascule
+    de modèles de run_ai_enrichment.
+    """
+    api_key = read_gemini_api_key(project_dir)
+
+    if not api_key:
+        raise RuntimeError("Clé API Gemini absente (.env).")
+
+    client = genai.Client(api_key=api_key)
+
+    models = list_candidate_models(client)
+
+    modification = {
+        "reference_aip": item.get("ref_aip", ""),
+        "oaci": item.get("oaci", ""),
+        "categorie": item.get("category", ""),
+        "marqueur": item.get("action", ""),
+        "position_page": item.get("bbox"),
+        "extrait_nouvelle_version": compact_extract(
+            item.get("extrait_brut", "")
+        ),
+    }
+
+    header = (
+        "Tu compares la version de base (cycle précédent) et la nouvelle "
+        "version (amendement AIRAC) de la MÊME page AIP.\n"
+        "Concentre-toi UNIQUEEMENT sur la modification décrite dans "
+        "« modification » — ignore tout le reste de la page.\n"
+        "Écris le résultat dans le champ « synthese » : pour chaque valeur "
+        "modifiée par cette modification, une ligne de la forme "
+        "« ancienne valeur → nouvelle valeur ».\n"
+        "Une seule ligne par valeur modifiée. Ne liste pas les valeurs "
+        "inchangées. N'invente rien : si l'ancienne valeur est introuvable "
+        "dans la version de base, écris "
+        "« introuvable dans la version de base → nouvelle valeur ».\n"
+    )
+
+    if base_image and new_image:
+        contents = [
+            header
+            + (
+                "Image 1 = version de base (ancienne). "
+                "Image 2 = nouvelle version (amendement).\n"
+            )
+            + json.dumps(
+                {
+                    "modification": modification,
+                    "date_version_base": base_date,
+                    "date_nouvelle_version": new_date,
+                },
+                ensure_ascii=False,
+            ),
+            types.Part.from_bytes(
+                data=base_image,
+                mime_type="image/jpeg",
+            ),
+            types.Part.from_bytes(
+                data=new_image,
+                mime_type="image/png",
+            ),
+        ]
+    else:
+        payload = {
+            "modification": modification,
+            "version_de_base": {
+                "date": base_date,
+                "texte": compact_extract(
+                    base_text or "",
+                    max_length=6000,
+                ),
+            },
+            "date_nouvelle_version": new_date,
+        }
+
+        contents = [
+            header
+            + (
+                "« version_de_base » = contenu de l'ancienne page "
+                "(cycle précédent). "
+            )
+            + json.dumps(payload, ensure_ascii=False)
+        ]
+
+    last_error = "Réponse IA vide ou invalide."
+
+    for model in models:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                    response_schema=list[BlockAISummary],
+                ),
+            )
+
+            results = json.loads(
+                response.text or "[]"
+            )
+
+            if (
+                results
+                and isinstance(results[0], dict)
+                and str(results[0].get("synthese") or "").strip()
+            ):
+                return str(results[0]["synthese"]).strip()
+
+            last_error = "Réponse IA vide ou invalide."
+        except Exception as error:
+            last_error = str(error)
+
+            message = last_error.lower()
+
+            if any(
+                token in message
+                for token in (
+                    "404",
+                    "quota",
+                    "429",
+                    "503",
+                    "unavailable",
+                )
+            ):
+                continue
+
+            break
+
+    raise RuntimeError(
+        f"Échec de la comparaison IA : {last_error}"
     )
