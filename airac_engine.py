@@ -4465,8 +4465,10 @@ def _render_page_png_from_doc(
 # import initial (gros PDF) puis par des transferts depuis les analyses
 # d'amendements ; chaque écriture précise le numéro du cycle AIRAC concerné.
 
+# Date d'en-tête (ex. « 19 FEB 2026 ») — bords assouplis : la date peut être
+# collée au marqueur de cycle invisible (« 24 DEC 2026A-2026-13 »).
 DATE_LINE_RE = re.compile(
-    r"\b(\d{1,2}\s+[A-Z]{3}\s+\d{4})\b"
+    r"(\d{1,2}\s+[A-Z]{3}\s+\d{4})(?!\d)"
 )
 
 # Marqueurs de mise en page eAIP invisibles (« ~~~RIGHT~~~ », « ~~~END~~~ »,
@@ -4476,15 +4478,16 @@ EAIP_MARKERS_RE = re.compile(
 )
 
 # Variantes de références de page rencontrées dans les en-têtes eAIP :
-# « ENR 2.1-59 », « GEN 0.2 », « GEN 0.4 7 », « AD 2 LFDH.11 »,
-# « AD 2 LFDH -3 », « AD-2.LFRG-3 » (pagination bulletin). Motif borné :
-# la référence seule, sans absorber une date éventuelle collée dessous.
+# « ENR 2.1-59 », « GEN 0.2 », « GEN 0.4 7 », « AD 1.6-7 », « AD 1.6 -5 »,
+# « AD 2 LFDH.11 », « AD 2 LFDH -3 », « AD-2.LFRG-3 » (pagination bulletin).
+# Motif borné : la référence seule, sans absorber une date éventuelle collée.
 BASE_PAGE_REF_RE = re.compile(
     r"\b("
-    r"(?:GEN|ENR|AIR)\s+\d+\.\d+"
+    r"(?:GEN|ENR|AIR|MET)\s+\d+\.\d+"
     r"(?:\s*[-.]?\s*\d+(?!\s+[A-Z]{3}))?"
     r"|AD\s*-\s*2\s*\.?\s*LF[A-Z]{2}\s*[-.]\s*\d+"
     r"|AD\s+2\s+LF[A-Z]{2}\s*[-.]\s*\d+"
+    r"|AD\s+\d+(?:\.\d+)?\s*[-.]?\s*\d+(?!\s+[A-Z]{3})"
     r")"
 )
 

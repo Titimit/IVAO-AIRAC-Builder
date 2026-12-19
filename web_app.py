@@ -1102,7 +1102,8 @@ async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
                 progress=100,
                 message=(
                     f"Base importée : {result['pages']} pages "
-                    f"(cycle {result['cycle']})."
+                    f"(cycle {result['cycle']}, "
+                    f"{result['skipped']} page(s) sans référence ignorée(s))."
                 ),
             )
         except Exception as err:
@@ -1158,7 +1159,8 @@ def api_base_transfer(body: BaseTransferPayload):
                 progress=100,
                 message=(
                     f"Base mise à jour : {result['added']} page(s) ajoutée(s), "
-                    f"{result['updated']} remplacée(s) (cycle {result['cycle']})."
+                    f"{result['updated']} remplacée(s) (cycle {result['cycle']}, "
+                    f"{result['skipped']} page(s) sans référence ignorée(s))."
                 ),
             )
         except Exception as err:
