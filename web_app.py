@@ -798,6 +798,44 @@ def set_item_excluded(uid: str, body: ExcludePayload):
 REGEN_IN_FLIGHT: set[str] = set()
 
 
+def friendly_ai_error(err: Exception) -> str:
+    """Traduit les erreurs Gemini en message clair et actionnable."""
+    text = str(err)
+    lowered = text.lower()
+
+    if (
+        "401" in text
+        or "unauthenticated" in lowered
+        or "api key not valid" in lowered
+        or "access_token_type" in lowered
+    ):
+        return (
+            "La clé API Gemini est refusée par Google (401). "
+            "Le fichier .env doit contenir une clé Google AI Studio valide : "
+            "une ligne GEMINI_API_KEY=AIza… récupérable gratuitement sur "
+            "aistudio.google.com/apikey. Après modification, redémarre l'application."
+        )
+
+    if (
+        "429" in lowered
+        or "quota" in lowered
+        or "resource_exhausted" in lowered
+    ):
+        return (
+            "Quota Gemini atteint ou dépassé (429). "
+            "Réessaie plus tard, ou vérifie les quotas de ta clé sur "
+            "aistudio.google.com."
+        )
+
+    if "absente" in lowered:
+        return text
+
+    if len(text) > 300:
+        text = text[:300] + "…"
+
+    return f"Échec de la relance IA : {text}"
+
+
 @app.post("/api/item/{uid}/regenerate")
 def regenerate_item(uid: str):
     """Relance l'IA sur une seule ligne : remplace durablement son résumé.
@@ -835,9 +873,10 @@ def regenerate_item(uid: str):
     except Exception as err:
         with STATE_LOCK:
             REGEN_IN_FLIGHT.discard(uid)
+        print(f"[regenerate:{uid}] erreur brute : {err}", flush=True)
         raise HTTPException(
             status_code=502,
-            detail=f"Relance IA impossible : {err}",
+            detail=friendly_ai_error(err),
         )
 
     with STATE_LOCK:
