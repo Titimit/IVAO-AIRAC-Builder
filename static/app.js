@@ -1463,6 +1463,10 @@ function renderCatalogList() {
             element.dataset.analysisId;
 
           renderCatalogList();
+
+          /* Le focus reste sur la liste pour
+             naviguer aussitôt avec les flèches. */
+          $("analysisList").focus();
         }
       );
 
@@ -1497,6 +1501,72 @@ function updateAnalysisButtons() {
   ].forEach((id) => {
     $(id).disabled = !hasSelection;
   });
+}
+
+
+function scrollSelectedAnalysisIntoView() {
+  const selectedElement = $(
+    "analysisList"
+  ).querySelector(
+    ".analysis-item.selected"
+  );
+
+  if (selectedElement) {
+    selectedElement.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "auto",
+    });
+  }
+}
+
+
+function handleCatalogKeydown(event) {
+  const analyses =
+    catalogData.analyses || [];
+
+  if (!analyses.length) {
+    return;
+  }
+
+  /* Entrée : ouvre l'analyse sélectionnée. */
+  if (event.key === "Enter") {
+    event.preventDefault();
+    openSelectedAnalysis();
+    return;
+  }
+
+  if (
+    event.key !== "ArrowUp" &&
+    event.key !== "ArrowDown"
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+
+  let index = analyses.findIndex(
+    (entry) =>
+      entry.analysis_id ===
+      selectedAnalysisId
+  );
+
+  if (index < 0) {
+    index = 0;
+  } else if (event.key === "ArrowDown") {
+    index = Math.min(
+      analyses.length - 1,
+      index + 1
+    );
+  } else {
+    index = Math.max(0, index - 1);
+  }
+
+  selectedAnalysisId =
+    analyses[index].analysis_id;
+
+  renderCatalogList();
+  scrollSelectedAnalysisIntoView();
 }
 
 
@@ -4599,15 +4669,6 @@ function resetPreview() {
 function handleKeyboardNavigation(
   event
 ) {
-  /* Navigation réservée à l'espace de travail ouvert. */
-  if (
-    $("workspaceView").classList.contains(
-      "hidden"
-    )
-  ) {
-    return;
-  }
-
   const activeElement =
     document.activeElement;
 
@@ -4637,6 +4698,17 @@ function handleKeyboardNavigation(
       activeElement?.tagName
     )
   ) {
+    return;
+  }
+
+  /* Menu d'accueil : les flèches parcourent
+     la liste des analyses sauvegardées. */
+  if (
+    $("workspaceView").classList.contains(
+      "hidden"
+    )
+  ) {
+    handleCatalogKeydown(event);
     return;
   }
 
