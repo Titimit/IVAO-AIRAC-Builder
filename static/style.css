@@ -104,6 +104,22 @@ body {
   opacity: 0.4;
 }
 
+/* Sous forte contrainte de largeur, seule la mention du produit
+   est réduite (ellipse) : le nom du cycle et la marque restent
+   entiers et ne peuvent plus déborder sur la recherche globale. */
+.brand-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brand strong,
+.brand-sep,
+.cycle-badge {
+  flex-shrink: 0;
+}
+
 .cycle-badge {
   margin-left: 8px;
   padding: 3px 10px;
