@@ -1,11 +1,13 @@
 import hashlib
 import json
 import os
+import pymupdf
 import re
 import shutil
 import threading
 import uuid
 import webbrowser
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -579,7 +581,10 @@ def delete_analysis(analysis_id: str):
         CURRENT_SESSION.get("analysis_id") == analysis_id
         or CURRENT_SESSION.get("session_id") == analysis_id
     ):
+        _drop_analysis_cache(CURRENT_SESSION.get("session_id"), analysis_id)
         CURRENT_SESSION = None
+    else:
+        _drop_analysis_cache(analysis_id)
 
     return {"ok": True}
 
@@ -609,6 +614,9 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
     def worker():
         try:
             previous = load_analysis_session(analysis_id)
+            # Les images en cache ne valent plus rien : la réextraction peut
+            # produire d'autres coordonnées d'encadrés.
+            _drop_analysis_cache(analysis_id, previous.get("session_id"))
             saved_states = (
                 capture_manual_states(previous.get("items", []))
                 if body.keep_manual
@@ -898,6 +906,65 @@ def regenerate_item(uid: str):
         }
 
 
+# --- Cache mémoire des rendus de pages, rattaché à chaque analyse ---
+# Chaque analyse (session_id) conserve ses dernières images PNG en mémoire,
+# ainsi que son document pymupdf ouvert. Rien n'est persisté : le cache est
+# vidé à la suppression / réanalyse de l'analyse et au redémarrage du serveur.
+PAGE_CACHE_MAX = 24  # images conservées par analyse (les plus récentes)
+PAGE_CACHE_GLOBAL_MAX = 72  # plafond global de sécurité (~ 3 analyses chaudes)
+PAGE_CACHE_LOCK = threading.Lock()  # protège les dictionnaires de cache
+RENDER_LOCK = threading.Lock()  # serialise les rendus et le PDF ouvert
+PAGE_CACHE: OrderedDict[str, "OrderedDict[str, bytes]"] = OrderedDict()
+OPEN_DOC_ID: str | None = None
+OPEN_DOC = None  # pymupdf.Document maintenu ouvert pour la session active
+CACHE_GENERATION = 0  # incrémenté à chaque purge (anti-insertion périmée)
+
+
+def _drop_analysis_cache(*session_ids: str | None) -> None:
+    """Vide le cache d'images et ferme le PDF ouvert des analyses visées."""
+    global CACHE_GENERATION, OPEN_DOC, OPEN_DOC_ID
+
+    wanted = {sid for sid in session_ids if sid}
+
+    with RENDER_LOCK:
+        with PAGE_CACHE_LOCK:
+            CACHE_GENERATION += 1
+
+            for sid in wanted:
+                PAGE_CACHE.pop(sid, None)
+
+            if OPEN_DOC is not None and OPEN_DOC_ID in wanted:
+                try:
+                    OPEN_DOC.close()
+                except Exception:
+                    pass
+
+                OPEN_DOC = None
+                OPEN_DOC_ID = None
+
+
+def _get_open_doc(session_id: str, pdf_path: Path):
+    """Document pymupdf maintenu ouvert pour la session active.
+
+    À appeler en tenant RENDER_LOCK.
+    """
+    global OPEN_DOC, OPEN_DOC_ID
+
+    if OPEN_DOC is not None and OPEN_DOC_ID == session_id:
+        return OPEN_DOC
+
+    if OPEN_DOC is not None:
+        try:
+            OPEN_DOC.close()
+        except Exception:
+            pass
+
+    OPEN_DOC = pymupdf.open(pdf_path)
+    OPEN_DOC_ID = session_id
+
+    return OPEN_DOC
+
+
 @app.get("/api/page/{session_id}/{page_num}")
 def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)):
     if not CURRENT_SESSION or CURRENT_SESSION.get("session_id") != session_id:
@@ -915,7 +982,41 @@ def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)
         except ValueError:
             highlight = None
 
-    png = render_page_png(pdf_path, page_num=page_num, highlight_box=highlight)
+    cache_key = f"{page_num}|{box or ''}"
+
+    with PAGE_CACHE_LOCK:
+        generation = CACHE_GENERATION
+        analysis_cache = PAGE_CACHE.get(session_id)
+        if analysis_cache is not None and cache_key in analysis_cache:
+            png = analysis_cache.pop(cache_key)
+            analysis_cache[cache_key] = png
+            PAGE_CACHE.move_to_end(session_id)
+            return Response(
+                content=png,
+                media_type="image/png",
+                headers={"Cache-Control": "no-store"},
+            )
+
+    with RENDER_LOCK:
+        doc = _get_open_doc(session_id, pdf_path)
+        png = render_page_png(
+            pdf_path,
+            page_num=page_num,
+            highlight_box=highlight,
+            doc=doc,
+        )
+
+    with PAGE_CACHE_LOCK:
+        # Si une purge a eu lieu pendant le rendu, ne pas insérer un résultat périmé.
+        if generation == CACHE_GENERATION:
+            analysis_cache = PAGE_CACHE.setdefault(session_id, OrderedDict())
+            analysis_cache[cache_key] = png
+            while len(analysis_cache) > PAGE_CACHE_MAX:
+                analysis_cache.popitem(last=False)
+            PAGE_CACHE.move_to_end(session_id)
+            while sum(len(c) for c in PAGE_CACHE.values()) > PAGE_CACHE_GLOBAL_MAX:
+                PAGE_CACHE.popitem(last=False)
+
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 

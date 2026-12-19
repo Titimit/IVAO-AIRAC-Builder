@@ -29,26 +29,28 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
     * Aussi, il faudra rajouter un bouton pour pouvoir deselectionner un fichier pdf qu'on aurait selectionné avant de l'analyser pour le changer au besoin sans devoir relancer tout.
     * Qu'est ce que tu en penses si dans la suite, on rajouterait un bouton pour accèder au paramètre de l'app. Si on veut pouvoir modifier certains petit paramètres, ca peut rendre l'outil plus complet. Dit moi ce que tu en penses ?
 
+// - Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
+
+// - Fluidité sur les gros PDF (776 pages) : actuellement, chaque clic rouvre le fichier PDF côté Python pour générer l’image. Mettre un petit cache mémoire sur les dernières pages rendues rendrait la navigation aux flèches quasi instantanée.
 
 
 
-
-- Relance sur une seule ligne : si un résumé précis te paraît flou, un petit bouton ↻ sur cette ligne pour demander à l’IA de la relire.
-
-- Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
-
-
-
+- ajouter d'une option qui permet de comparer la page avec celle du sia du cycle précédent pour que l'IA puisse comparer la nouvelle page avec l'ancienne et ainsi me donner exactement le changement et ce qu'il y avait avant. Pour cela, il y a moyen de récupérer le pdf du cycle airac précédent complet pour pouvoir récupérer la page concernée et la comparer avec la nouvelle qui est dans l'amendement. Pour repérer et trouver une page dans l’amendement, on peut utiliser la référence de la page qui est marquée en haut à droite de la page et ce pour chaque page du PDF, grâce à cette référence, on peut prendre la page exacte du précédent PDF et celle du nouveau et demander a l’IA lorsqu’elle fait sa synthèse de comparer les deux versions pour me dire précisément quel est le changement et quelles valeurs il y avait avant.
 
 - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
-- Fluidité sur les gros PDF (776 pages) : actuellement, chaque clic rouvre le fichier PDF côté Python pour générer l’image. Mettre un petit cache mémoire sur les dernières pages rendues rendrait la navigation aux flèches quasi instantanée.
+
+
+
+
+
+
+- Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 - Ajouter un onglet a part qui permet de faire la meme chose mais avec cet fois le pdf de l'amdt mais des cartes vac des terrains non répertorié dans l'eaip france
 
-- Mettre un petit bouton qui permet de fermer la fenetre d'affichage de l'analyse du pdf et un autre pour fermer la web app. Ce bouton permettrait de revenir au menu de démarage lorsqu'on a ouvert une analyse de fichier et qu'on souhaite la refermer pour en ouvrir une autre.
 
-- ajouter d'une option qui permet de comparer la page avec celle du sia du cycle précédent pour que l'IA puisse comparer la nouvelle page avec l'ancienne et ainsi me donner exactement le changement et ce qu'il y avait avant. Pour cela, il y a moyen de récupérer le pdf du cycle airac précédent complet pour pouvoir récupérer la page concerné et la comparer avec la nouvelle qui est dans l'amendement.
+
 
 - mettre un id sur chaque modif pour pouvoir le lié au github pour que quand je fais un commit avec les modifs sur le github dans la branche de l'airac, ca soit pris en compte dans la web app. Concretement, l'objectif serait de permettre au script de vérifier les modif que j'ai faite en comparant avec la branche sans les modifs et avec l'analyse du pdf en tete. Comme ca, si j'ai oublié de faire une modif, la web app peut me l'indiquer et surtout, si j'ai fait une erreur lors du changement dans les fichiers, elle peut aussi me signaler. 
 
