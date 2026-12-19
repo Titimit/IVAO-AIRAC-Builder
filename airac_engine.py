@@ -4240,6 +4240,99 @@ def run_ai_enrichment(
     return session
 
 
+def regenerate_item_summary(
+    item: dict,
+    project_dir: Path,
+) -> str:
+    """Relance Gemini sur une seule ligne et renvoie une synthèse plus précise.
+
+    Réutilise le prompt système, le schéma de réponse et la bascule de modèles
+    de `run_ai_enrichment`, mais en n'attaquant qu'un seul bloc, avec le résumé
+    actuel fourni comme point de comparaison.
+
+    Ne touche ni au cache IA ni aux champs nature/importance de la ligne : seul
+    le nouveau résumé est renvoyé, la persistance incombe à l'appelant.
+    """
+    api_key = read_gemini_api_key(project_dir)
+
+    if not api_key:
+        raise RuntimeError("Clé API Gemini absente (.env).")
+
+    client = genai.Client(api_key=api_key)
+
+    models = list_candidate_models(client)
+
+    payload = [
+        {
+            "id": 1,
+            "reference_aip": item["ref_aip"],
+            "oaci": item["oaci"],
+            "categorie": item["category"],
+            "marqueur": item["action"],
+            "extrait": compact_extract(
+                item["extrait_brut"]
+            ),
+            "resume_actuel": item.get("summary")
+            or "",
+        }
+    ]
+
+    prompt = (
+        "Améliore la synthèse du bloc AIRAC ci-dessous.\n"
+        "Réécris uniquement le champ « synthese » : "
+        "plus précis et fidèle au texte de l'amendement "
+        "que le résumé actuel fourni dans « resume_actuel ».\n"
+        "Si « resume_actuel » est vide, produis une première synthèse.\n"
+        + json.dumps(payload, ensure_ascii=False)
+    )
+
+    last_error = "Réponse IA vide ou invalide."
+
+    for model in models:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                    response_schema=list[BlockAISummary],
+                ),
+            )
+
+            results = json.loads(response.text or "[]")
+
+            if (
+                results
+                and isinstance(results[0], dict)
+                and str(results[0].get("synthese") or "").strip()
+            ):
+                return str(results[0]["synthese"]).strip()
+
+            last_error = "Réponse IA vide ou invalide."
+        except Exception as error:
+            last_error = str(error)
+
+            message = last_error.lower()
+
+            if any(
+                token in message
+                for token in (
+                    "404",
+                    "quota",
+                    "429",
+                    "503",
+                    "unavailable",
+                )
+            ):
+                continue
+
+            break
+
+    raise RuntimeError(f"Échec de la relance IA : {last_error}")
+
+
 # =============================================================================
 # RENDU PNG
 # =============================================================================

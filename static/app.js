@@ -3725,6 +3725,99 @@ function rowClasses(row) {
 }
 
 
+/* ==========================================================================
+   RELANCE IA SUR UNE LIGNE (BOUTON ↻)
+   ========================================================================== */
+
+function isRegenEligible(row) {
+  return (
+    row.scope !== "military" &&
+    row.category !== "Carte" &&
+    !row.is_pagination
+  );
+}
+
+
+function regenButtonHtml(row) {
+  if (!isRegenEligible(row)) {
+    return "";
+  }
+
+  return `
+    <button
+      class="regen-btn"
+      data-regen="${row.uid}"
+      title="Relancer l'IA sur cette ligne (résumé plus précis)"
+    >↻</button>
+  `;
+}
+
+
+async function regenerateItem(uid) {
+  const buttons = Array.from(
+    document.querySelectorAll(
+      `[data-regen="${uid}"]`
+    )
+  );
+
+  buttons.forEach((button) => {
+    button.disabled = true;
+    button.classList.add("is-loading");
+  });
+
+  try {
+    const response = await fetch(
+      `/api/item/${uid}/regenerate`,
+      {
+        method: "POST",
+      }
+    );
+
+    const result = await response
+      .json()
+      .catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        result.detail ||
+          `Erreur ${response.status}`
+      );
+    }
+
+    const index = sessionData.items.findIndex(
+      (item) => item.uid === uid
+    );
+
+    if (index >= 0) {
+      sessionData.items[index] = result.item;
+    }
+
+    sessionData.kpis = result.kpis;
+    sessionData.ad_summary = result.ad_summary;
+    sessionData.enroute_summary =
+      result.enroute_summary;
+
+    refreshCounters();
+    renderOverview();
+    renderMainTable();
+  } catch (error) {
+    buttons.forEach((button) => {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+    });
+
+    await showDialog({
+      title: "Relance IA impossible",
+      message:
+        (error && error.message) ||
+        "Erreur inattendue lors de la relance.",
+      detail:
+        "L'ancien résumé de cette ligne n'a pas été modifié.",
+    });
+  }
+}
+
+
 function actionButtons(row) {
   return `
     <div class="row-actions">
@@ -3981,6 +4074,7 @@ function renderEnrouteTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
+              ${regenButtonHtml(row)}
             </td>
 
             <td>
@@ -4083,6 +4177,7 @@ function renderAirportTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
+              ${regenButtonHtml(row)}
             </td>
 
             <td>
@@ -4171,6 +4266,7 @@ function renderCheckedTable(
                     row.extrait_brut
                       .slice(0, 150)
                   )}
+                  ${regenButtonHtml(row)}
                 </td>
 
                 <td>
@@ -4270,6 +4366,7 @@ function renderExcludedTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
+              ${regenButtonHtml(row)}
             </td>
 
             <td>
@@ -4398,6 +4495,23 @@ function attachMainTableEvents() {
           toggleCheck(
             button.dataset.uncheck,
             false
+          );
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-regen]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          regenerateItem(
+            button.dataset.regen
           );
         }
       );
