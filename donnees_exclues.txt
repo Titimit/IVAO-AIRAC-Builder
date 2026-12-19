@@ -1,0 +1,14 @@
+# Données techniques écartées automatiquement.
+# Format : MOTIF | Raison affichée
+#
+# La comparaison ignore :
+# - la casse ;
+# - les accents ;
+# - les espaces multiples ;
+# - la ponctuation simple autour du motif.
+#
+# Ajoute un # au début d'une ligne pour la désactiver.
+
+Température de référence | Température de référence (donnée administrative AD 2)
+Reference temperature | Température de référence (donnée administrative AD 2)
+Reference elevation | Température de référence (donnée administrative AD 2)

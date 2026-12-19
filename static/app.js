@@ -10,6 +10,10 @@ let selectedFile = null;
 let activeTab = "overview";
 let pollTimer = null;
 
+/* Menu d'accueil — catalogue des analyses sauvegardées */
+let catalogData = { analyses: [] };
+let selectedAnalysisId = null;
+
 /* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
@@ -21,6 +25,10 @@ let bulletinVisibleRows = [];
 let selectedBulletinUid = null;
 let currentBulletinPage = null;
 let bulletinZoomPct = 100;
+
+/* Recherche globale */
+let globalResults = [];
+let globalActiveIndex = -1;
 
 
 /* ==========================================================================
@@ -99,6 +107,178 @@ function scrollRowIntoView(
       });
     }
   });
+}
+
+
+/* ==========================================================================
+   NORMALISATION DE LA RECHERCHE
+   ========================================================================== */
+
+function normalizeSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[’']/g, " ")
+    .replace(/[^a-z0-9.-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+
+function compactSearchText(value) {
+  return normalizeSearchText(value).replace(
+    /[^a-z0-9.-]+/g,
+    ""
+  );
+}
+
+
+function highlightSearchMatches(
+  value,
+  queryWords
+) {
+  let output = esc(value);
+
+  for (const word of queryWords) {
+    if (!word || word.length < 2) {
+      continue;
+    }
+
+    const escapedWord = word.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
+
+    const pattern = new RegExp(
+      `(${escapedWord})`,
+      "gi"
+    );
+
+    output = output.replace(
+      pattern,
+      '<span class="global-result-highlight">$1</span>'
+    );
+  }
+
+  return output;
+}
+
+
+/* ==========================================================================
+   SCORING DE PROXIMITÉ — OPTION 1
+   ========================================================================== */
+
+/**
+ * Calcule un score de proximité entre la requête et une valeur.
+ *
+ * Niveaux :
+ * 100 : correspondance exacte complète
+ * 85  : requête contenue dans la valeur
+ * 65  : valeur significative contenue dans la requête
+ * 55  : préfixe proche (ex. LFP pour LFPG)
+ * 25  : préfixe large (ex. LF pour LFPG)
+ * 20  : correspondance courte (recherche courte comme LF)
+ */
+function getProximityScore(
+  rawValue,
+  query
+) {
+  const normalizedValue =
+    normalizeSearchText(rawValue);
+
+  const normalizedQuery =
+    normalizeSearchText(query);
+
+  const compactValue =
+    compactSearchText(rawValue);
+
+  const compactQuery =
+    compactSearchText(query);
+
+  if (
+    !normalizedValue ||
+    !normalizedQuery ||
+    !compactValue ||
+    !compactQuery
+  ) {
+    return 0;
+  }
+
+  if (
+    normalizedValue === normalizedQuery ||
+    compactValue === compactQuery
+  ) {
+    return 100;
+  }
+
+  if (compactValue.includes(compactQuery)) {
+    return 85;
+  }
+
+  if (
+    compactQuery.includes(compactValue) &&
+    compactValue.length >= 3
+  ) {
+    return 65;
+  }
+
+  if (compactQuery.length >= 4) {
+    const nearPrefix = compactQuery.slice(
+      0,
+      compactQuery.length - 1
+    );
+
+    if (
+      nearPrefix.length >= 3 &&
+      compactValue.includes(nearPrefix)
+    ) {
+      return 55;
+    }
+  }
+
+  if (compactQuery.length >= 3) {
+    const widePrefix = compactQuery.slice(
+      0,
+      2
+    );
+
+    if (
+      widePrefix.length === 2 &&
+      compactValue.includes(widePrefix)
+    ) {
+      return 25;
+    }
+  }
+
+  if (
+    compactQuery.length <= 3 &&
+    compactValue.includes(compactQuery)
+  ) {
+    return 20;
+  }
+
+  return 0;
+}
+
+
+/**
+ * Calcule le meilleur score parmi plusieurs champs.
+ */
+function getBestProximityScore(
+  values,
+  query
+) {
+  let bestScore = 0;
+
+  for (const value of values || []) {
+    bestScore = Math.max(
+      bestScore,
+      getProximityScore(value, query)
+    );
+  }
+
+  return bestScore;
 }
 
 
@@ -230,15 +410,6 @@ function applySplit(
     )
   );
 
-  resizer.setAttribute(
-    "aria-valuetext",
-    `Liste : ${Math.round(
-      config.currentPercent
-    )} %, aperçu : ${Math.round(
-      100 - config.currentPercent
-    )} %`
-  );
-
   if (save) {
     saveSplit(config);
   }
@@ -270,12 +441,12 @@ function getPointerSplitPercent(
     return config.currentPercent;
   }
 
-  const relativePosition =
-    clientX - rectangle.left;
-
   return clamp(
     (
-      relativePosition /
+      (
+        clientX -
+        rectangle.left
+      ) /
       rectangle.width
     ) * 100,
     config.minimumPercent,
@@ -598,9 +769,10 @@ function badgeHtml(label) {
    ========================================================================== */
 
 async function init() {
-  setupUploadEvents();
+  setupHomeEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
+  setupGlobalSearch();
 
   setupResizableSplit(
     mainSplitConfig
@@ -630,6 +802,11 @@ async function init() {
   );
 
   try {
+    /* Toujours démarrer sur le menu d'accueil :
+       aucun chargement automatique de la dernière session. */
+    await refreshCatalog();
+    showHomeView();
+
     const response = await fetch(
       "/api/status"
     );
@@ -638,15 +815,7 @@ async function init() {
       await response.json();
 
     if (status.running) {
-      showUploadView(false);
       startPolling();
-    } else if (
-      status.has_session
-    ) {
-      await loadSession();
-      showWorkspaceView();
-    } else {
-      showUploadView(false);
     }
   } catch (error) {
     console.error(error);
@@ -662,7 +831,7 @@ async function init() {
    IMPORT DU PDF
    ========================================================================== */
 
-function setupUploadEvents() {
+function setupHomeEvents() {
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
 
@@ -725,7 +894,17 @@ function setupUploadEvents() {
           fileInput.files[0]
         );
       }
+
+      /* Permet de re-sélectionner un fichier
+         sans relancer l'application. */
+      fileInput.value = "";
     }
+  );
+
+  addListener(
+    "removeFileBtn",
+    "click",
+    clearSelectedFile
   );
 
   addListener(
@@ -735,18 +914,41 @@ function setupUploadEvents() {
   );
 
   addListener(
-    "backToSessionBtn",
+    "refreshCatalogBtn",
     "click",
-    showWorkspaceView
+    refreshCatalog
   );
 
   addListener(
-    "newPdfBtn",
+    "openAnalysisBtn",
     "click",
-    () => {
-      showUploadView(
-        Boolean(sessionData)
-      );
+    openSelectedAnalysis
+  );
+
+  addListener(
+    "reanalyzeBtn",
+    "click",
+    reanalyzeSelectedAnalysis
+  );
+
+  addListener(
+    "resetTrackingBtn",
+    "click",
+    resetSelectedTracking
+  );
+
+  addListener(
+    "deleteAnalysisBtn",
+    "click",
+    deleteSelectedAnalysis
+  );
+
+  addListener(
+    "homeBtn",
+    "click",
+    async () => {
+      await refreshCatalog();
+      showHomeView();
     }
   );
 
@@ -787,7 +989,36 @@ function setSelectedFile(file) {
     </span>
   `;
 
+  $("removeFileBtn").classList.remove(
+    "hidden"
+  );
+
   $("startBtn").disabled = false;
+}
+
+
+function clearSelectedFile() {
+  selectedFile = null;
+
+  $("fileInput").value = "";
+
+  $("dropLabel").innerHTML = `
+    Glisse-dépose ton PDF ici
+
+    <br />
+
+    <span>
+      ou clique pour parcourir ton Mac
+    </span>
+  `;
+
+  $("removeFileBtn").classList.add(
+    "hidden"
+  );
+
+  $("startBtn").disabled = true;
+
+  hideError();
 }
 
 
@@ -797,6 +1028,8 @@ async function uploadAndAnalyze() {
   }
 
   hideError();
+
+  closeGlobalSearch();
 
   $("startBtn").disabled = true;
 
@@ -956,8 +1189,10 @@ function startPolling(
    AFFICHAGE DES VUES
    ========================================================================== */
 
-function showUploadView(canReturn) {
-  $("uploadView").classList.remove(
+function showHomeView() {
+  closeGlobalSearch();
+
+  $("homeView").classList.remove(
     "hidden"
   );
 
@@ -965,20 +1200,32 @@ function showUploadView(canReturn) {
     "hidden"
   );
 
-  $("newPdfBtn").classList.add(
+  /* Menu d'accueil : la recherche globale reste
+     disponible uniquement dans l'espace de travail. */
+  $("globalSearchWrap").classList.add(
     "hidden"
   );
 
-  $("backToSessionBtn")
-    .classList.toggle(
-      "hidden",
-      !canReturn
-    );
+  document
+    .querySelector(".topbar")
+    .classList.add("no-search");
+
+  $("cycleBadge").classList.add(
+    "hidden"
+  );
+
+  $("retryAiBtn").classList.add(
+    "hidden"
+  );
+
+  $("homeBtn").classList.add(
+    "hidden"
+  );
 }
 
 
 function showWorkspaceView() {
-  $("uploadView").classList.add(
+  $("homeView").classList.add(
     "hidden"
   );
 
@@ -986,7 +1233,15 @@ function showWorkspaceView() {
     "hidden"
   );
 
-  $("newPdfBtn").classList.remove(
+  $("globalSearchWrap").classList.remove(
+    "hidden"
+  );
+
+  document
+    .querySelector(".topbar")
+    .classList.remove("no-search");
+
+  $("homeBtn").classList.remove(
     "hidden"
   );
 
@@ -1054,10 +1309,672 @@ async function loadSession() {
     sessionData.bulletin_pages ||
     [];
 
+  closeGlobalSearch();
+
   refreshCounters();
   renderOverview();
   renderBulletinInventory();
   switchTab(activeTab);
+}
+
+
+/* ==========================================================================
+   MENU D'ACCUEIL — CATALOGUE DES ANALYSES
+   ========================================================================== */
+
+async function refreshCatalog() {
+  try {
+    const response = await fetch(
+      "/api/catalog"
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        "Catalogue inaccessible."
+      );
+    }
+
+    catalogData = await response.json();
+  } catch (error) {
+    console.error(error);
+
+    catalogData = { analyses: [] };
+
+    showError(
+      "Impossible de charger les analyses sauvegardées."
+    );
+  }
+
+  renderCatalogList();
+}
+
+
+function getSelectedAnalysis() {
+  return (
+    (catalogData.analyses || []).find(
+      (entry) =>
+        entry.analysis_id ===
+        selectedAnalysisId
+    ) || null
+  );
+}
+
+
+function formatDateTime(isoValue) {
+  if (!isoValue) {
+    return "—";
+  }
+
+  const date = new Date(isoValue);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+
+function renderCatalogList() {
+  const list = $("analysisList");
+
+  const analyses =
+    catalogData.analyses || [];
+
+  if (!analyses.length) {
+    selectedAnalysisId = null;
+
+    list.innerHTML = `
+      <div class="analysis-empty">
+        Aucune analyse sauvegardée pour
+        le moment. Dépose un PDF à droite
+        pour en créer une.
+      </div>
+    `;
+
+    $("analysisDetail").textContent =
+      "Chaque analyse conserve son PDF source, ses résultats et ton suivi sur cet appareil.";
+
+    updateAnalysisButtons();
+    return;
+  }
+
+  if (
+    !analyses.some(
+      (entry) =>
+        entry.analysis_id ===
+        selectedAnalysisId
+    )
+  ) {
+    selectedAnalysisId =
+      analyses[0].analysis_id;
+  }
+
+  list.innerHTML = analyses
+    .map(
+      (entry) => `
+        <div
+          class="analysis-item ${
+            entry.analysis_id ===
+            selectedAnalysisId
+              ? "selected"
+              : ""
+          }"
+          data-analysis-id="${esc(
+            entry.analysis_id
+          )}"
+          role="option"
+          aria-selected="${
+            entry.analysis_id ===
+            selectedAnalysisId
+          }"
+        >
+          <span class="analysis-item-title">
+            AIRAC ${esc(
+              entry.full_cycle || "—"
+            )} — ${esc(entry.filename)}
+          </span>
+
+          <span class="analysis-item-date">
+            ouverte le ${esc(
+              formatDateTime(
+                entry.last_opened_at
+              )
+            )}
+          </span>
+        </div>
+      `
+    )
+    .join("");
+
+  list
+    .querySelectorAll(".analysis-item")
+    .forEach((element) => {
+      element.addEventListener(
+        "click",
+        () => {
+          selectedAnalysisId =
+            element.dataset.analysisId;
+
+          renderCatalogList();
+
+          /* Le focus reste sur la liste pour
+             naviguer aussitôt avec les flèches. */
+          $("analysisList").focus();
+        }
+      );
+
+      element.addEventListener(
+        "dblclick",
+        () => {
+          openSelectedAnalysis();
+        }
+      );
+    });
+
+  const entry = getSelectedAnalysis();
+
+  $("analysisDetail").textContent = entry
+    ? `AIRAC ${entry.full_cycle || "—"} — ${entry.filename} — ${entry.item_count || 0} modification(s), ${entry.checked_count || 0} relevée(s) — analyse et PDF sauvegardés localement.`
+    : "";
+
+  updateAnalysisButtons();
+}
+
+
+function updateAnalysisButtons() {
+  const hasSelection = Boolean(
+    getSelectedAnalysis()
+  );
+
+  [
+    "openAnalysisBtn",
+    "reanalyzeBtn",
+    "resetTrackingBtn",
+    "deleteAnalysisBtn",
+  ].forEach((id) => {
+    $(id).disabled = !hasSelection;
+  });
+}
+
+
+function scrollSelectedAnalysisIntoView() {
+  const selectedElement = $(
+    "analysisList"
+  ).querySelector(
+    ".analysis-item.selected"
+  );
+
+  if (selectedElement) {
+    selectedElement.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "auto",
+    });
+  }
+}
+
+
+function handleCatalogKeydown(event) {
+  const analyses =
+    catalogData.analyses || [];
+
+  if (!analyses.length) {
+    return;
+  }
+
+  /* Entrée : ouvre l'analyse sélectionnée. */
+  if (event.key === "Enter") {
+    event.preventDefault();
+    openSelectedAnalysis();
+    return;
+  }
+
+  if (
+    event.key !== "ArrowUp" &&
+    event.key !== "ArrowDown"
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+
+  let index = analyses.findIndex(
+    (entry) =>
+      entry.analysis_id ===
+      selectedAnalysisId
+  );
+
+  if (index < 0) {
+    index = 0;
+  } else if (event.key === "ArrowDown") {
+    index = Math.min(
+      analyses.length - 1,
+      index + 1
+    );
+  } else {
+    index = Math.max(0, index - 1);
+  }
+
+  selectedAnalysisId =
+    analyses[index].analysis_id;
+
+  renderCatalogList();
+  scrollSelectedAnalysisIntoView();
+}
+
+
+async function openSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/open`,
+      {
+        method: "POST",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible d’ouvrir cette analyse."
+      );
+    }
+
+    await loadSession();
+    showWorkspaceView();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+/* ==========================================================================
+   BOÎTE DE DIALOGUE (CONFIRMATIONS)
+   ========================================================================== */
+
+function showDialog({
+  title,
+  message,
+  detail,
+  options,
+  buttons,
+}) {
+  return new Promise((resolve) => {
+    const backdrop = $("dialogBackdrop");
+
+    $("dialogTitle").textContent =
+      title || "";
+
+    $("dialogMessage").textContent =
+      message || "";
+
+    const oldDetail =
+      backdrop.querySelector(
+        ".dialog-detail"
+      );
+
+    if (oldDetail) {
+      oldDetail.remove();
+    }
+
+    if (detail) {
+      const detailElement =
+        document.createElement("p");
+
+      detailElement.className =
+        "dialog-detail";
+
+      detailElement.textContent = detail;
+
+      $("dialogMessage").after(
+        detailElement
+      );
+    }
+
+    const optionsRoot = $("dialogOptions");
+    const resolvedOptions = {};
+
+    optionsRoot.innerHTML = "";
+
+    (options || []).forEach((option) => {
+      const label =
+        document.createElement("label");
+
+      label.className = "dialog-option";
+
+      const input =
+        document.createElement("input");
+
+      input.type = "checkbox";
+      input.checked = Boolean(
+        option.checked
+      );
+
+      resolvedOptions[option.id] =
+        Boolean(option.checked);
+
+      input.addEventListener(
+        "change",
+        () => {
+          resolvedOptions[option.id] =
+            input.checked;
+        }
+      );
+
+      label.appendChild(input);
+      label.appendChild(
+        document.createTextNode(
+          option.label
+        )
+      );
+
+      optionsRoot.appendChild(label);
+    });
+
+    const buttonsRoot = $("dialogButtons");
+
+    buttonsRoot.innerHTML = "";
+
+    const close = (buttonId) => {
+      backdrop.classList.add("hidden");
+
+      document.removeEventListener(
+        "keydown",
+        onKeyDown
+      );
+
+      resolve({
+        button: buttonId,
+        options: resolvedOptions,
+      });
+    };
+
+    (
+      buttons || [
+        {
+          id: "ok",
+          label: "OK",
+          kind: "primary",
+        },
+      ]
+    ).forEach((button) => {
+      const element =
+        document.createElement("button");
+
+      element.type = "button";
+      element.className = `btn btn-${
+        button.kind || "ghost-soft"
+      }`;
+      element.textContent = button.label;
+
+      element.addEventListener(
+        "click",
+        () => close(button.id)
+      );
+
+      buttonsRoot.appendChild(element);
+    });
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close("cancel");
+      }
+    };
+
+    document.addEventListener(
+      "keydown",
+      onKeyDown
+    );
+
+    backdrop.classList.remove("hidden");
+  });
+}
+
+
+/* ==========================================================================
+   TROIS ACTIONS : RÉANALYSER, RÉINITIALISER, SUPPRIMER
+   ========================================================================== */
+
+async function reanalyzeSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Réanalyser le PDF",
+    message: `L’extraction sera relancée avec les paramètres actuellement configurés (chapitres exclus, terrains militaires, données administratives).`,
+    detail: `Sans la conservation des décisions manuelles, toutes les coches ✓ et exclusions manuelles de l’analyse AIRAC ${entry.full_cycle || "—"} seront effacées.`,
+    options: [
+      {
+        id: "keep_manual",
+        label:
+          "Conserver les décisions manuelles (coches ✓ et exclusions manuelles)",
+        checked: false,
+      },
+      {
+        id: "use_ai",
+        label:
+          "Relancer aussi les synthèses IA (Gemini) après l’extraction",
+        checked: true,
+      },
+    ],
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Réanalyser le PDF",
+        kind: "warn-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/reanalyze`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          keep_manual: Boolean(
+            result.options.keep_manual
+          ),
+          use_ai: Boolean(
+            result.options.use_ai
+          ),
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de relancer l’analyse."
+      );
+    }
+
+    $("progressBox").classList.remove(
+      "hidden"
+    );
+
+    $("progressFill").style.width = "3%";
+
+    $("progressMsg").textContent =
+      "Préparation de la réanalyse...";
+
+    startPolling();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+async function resetSelectedTracking() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Réinitialiser le suivi",
+    message: `Toutes les modifications seront décochées et les éléments écartés manuellement seront restaurés.`,
+    detail: `Les exclusions automatiques configurées sont conservées et les synthèses IA seront effacées (relançables avec « Relancer l’IA »). Le PDF et les résultats d’extraction de l’analyse AIRAC ${entry.full_cycle || "—"} sont conservés.`,
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Réinitialiser le suivi",
+        kind: "warn-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/reset-tracking`,
+      {
+        method: "POST",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de réinitialiser le suivi."
+      );
+    }
+
+    await refreshCatalog();
+
+    if (
+      sessionData &&
+      sessionData.analysis_id ===
+        entry.analysis_id
+    ) {
+      await loadSession();
+    }
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+async function deleteSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Supprimer l’analyse",
+    message: `Supprimer définitivement l’analyse AIRAC ${entry.full_cycle || "—"} (${entry.filename}) ?`,
+    detail:
+      "L’état sauvegardé ET le PDF source seront effacés de cet appareil pour libérer de l’espace disque. Cette action est irréversible.",
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Supprimer l’analyse",
+        kind: "danger-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}`,
+      {
+        method: "DELETE",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de supprimer cette analyse."
+      );
+    }
+
+    if (
+      sessionData &&
+      sessionData.analysis_id ===
+        entry.analysis_id
+    ) {
+      sessionData = null;
+    }
+
+    selectedAnalysisId = null;
+
+    await refreshCatalog();
+  } catch (error) {
+    showError(error.message);
+  }
 }
 
 
@@ -1542,12 +2459,6 @@ function selectBulletinPage(page) {
       </div>
     `;
 
-  /*
-   * L’aperçu du bulletin est volontairement chargé sans paramètre box.
-   * La page est donc affichée sans cadre ni fond mauve.
-   *
-   * page.bbox est conservée uniquement pour le centrage automatique.
-   */
   const image =
     $("bulletinPreviewImg");
 
@@ -1557,6 +2468,10 @@ function selectBulletinPage(page) {
     );
   };
 
+  /*
+   * Le bulletin est affiché sans cadre ni fond mauve.
+   * La bbox sert uniquement au centrage.
+   */
   image.src =
     `/api/page/${
       sessionData.session_id
@@ -1652,6 +2567,828 @@ function applyBulletinZoom(
 
 
 /* ==========================================================================
+   RECHERCHE GLOBALE
+   ========================================================================== */
+
+function setupGlobalSearch() {
+  const input = $("globalSearchInput");
+  const clearButton = $("globalSearchClear");
+
+  if (!input || !clearButton) {
+    console.error(
+      "Barre de recherche globale absente."
+    );
+    return;
+  }
+
+  input.addEventListener(
+    "focus",
+    () => {
+      openGlobalSearchPanel();
+    }
+  );
+
+  input.addEventListener(
+    "input",
+    () => {
+      renderGlobalSearch();
+    }
+  );
+
+  input.addEventListener(
+    "keydown",
+    handleGlobalSearchKeydown
+  );
+
+  clearButton.addEventListener(
+    "click",
+    () => {
+      input.value = "";
+      closeGlobalSearch();
+      input.focus();
+    }
+  );
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      const panel = $("globalSearchPanel");
+      const wrap = $("globalSearchWrap");
+
+      if (
+        panel &&
+        wrap &&
+        !panel.contains(event.target) &&
+        !wrap.contains(event.target)
+      ) {
+        closeGlobalSearch();
+      }
+    }
+  );
+}
+
+
+function openGlobalSearchPanel() {
+  $("globalSearchBackdrop")
+    .classList.remove("hidden");
+
+  $("globalSearchPanel")
+    .classList.remove("hidden");
+
+  $("globalSearchHint")
+    .classList.remove("hidden");
+
+  renderGlobalSearch();
+}
+
+
+function closeGlobalSearch() {
+  const panel = $("globalSearchPanel");
+  const backdrop = $("globalSearchBackdrop");
+
+  if (panel) {
+    panel.classList.add("hidden");
+  }
+
+  if (backdrop) {
+    backdrop.classList.add("hidden");
+  }
+
+  $("globalSearchHint")
+    .classList.add("hidden");
+
+  globalResults = [];
+  globalActiveIndex = -1;
+}
+
+
+function getQueryTokens(query) {
+  return normalizeSearchText(query)
+    .split(" ")
+    .filter(Boolean);
+}
+
+
+function buildItemSearchableText(item) {
+  const values = [
+    item.oaci,
+    item.ad_name,
+    item.category,
+    item.chapitre,
+    item.ref_aip,
+    item.page_label,
+    item.action,
+    item.nature,
+    item.importance,
+    item.summary,
+    item.extrait_brut,
+    item.exclude_reason,
+  ];
+
+  return normalizeSearchText(
+    values.join(" ")
+  );
+}
+
+
+function getItemDestination(item) {
+  if (item.scope === "enroute") {
+    return "enroute";
+  }
+
+  if (item.scope === "airport") {
+    return "airports";
+  }
+
+  if (item.scope === "military") {
+    return "military";
+  }
+
+  if (item.excluded) {
+    return "excluded";
+  }
+
+  return "enroute";
+}
+
+
+function getDestinationLabel(
+  destination
+) {
+  const labels = {
+    enroute: "En-Route",
+    airports: "Aéroports",
+    military: "Militaire",
+    excluded: "Écartés",
+    overview: "Bulletin",
+  };
+
+  return labels[destination] || "Cycle";
+}
+
+
+function getScopeLabel(item) {
+  if (item.scope === "airport") {
+    return (
+      `Aéroport civil ${item.oaci || ""}`
+        .trim()
+    );
+  }
+
+  if (item.scope === "military") {
+    return (
+      `Militaire ${item.oaci || ""}`
+        .trim()
+    );
+  }
+
+  if (item.scope === "enroute") {
+    return (
+      `En-Route ${item.category || ""}`
+        .trim()
+    );
+  }
+
+  return "Modification";
+}
+
+
+function getItemPriority(
+  item,
+  query
+) {
+  const oaciScore =
+    getProximityScore(
+      item.oaci || "",
+      query
+    );
+
+  const referenceScore =
+    getProximityScore(
+      item.ref_aip || "",
+      query
+    );
+
+  const summaryScore =
+    getProximityScore(
+      item.summary || "",
+      query
+    );
+
+  const rawScore =
+    getProximityScore(
+      item.extrait_brut || "",
+      query
+    );
+
+  const nameScore =
+    getProximityScore(
+      item.ad_name || "",
+      query
+    );
+
+  const categoryScore =
+    getProximityScore(
+      item.category || "",
+      query
+    );
+
+  let priority = Math.max(
+    oaciScore,
+    referenceScore * 0.95,
+    summaryScore * 0.85,
+    nameScore * 0.7,
+    rawScore * 0.65,
+    categoryScore * 0.4
+  );
+
+  if (
+    normalizeSearchText(item.oaci || "") ===
+    normalizeSearchText(query)
+  ) {
+    priority += 40;
+  }
+
+  if (
+    normalizeSearchText(
+      item.ref_aip || ""
+    ) === normalizeSearchText(query)
+  ) {
+    priority += 30;
+  }
+
+  if (
+    item.importance === "Important" &&
+    !item.excluded
+  ) {
+    priority += 5;
+  }
+
+  if (item.checked) {
+    priority += 4;
+  }
+
+  if (item.excluded) {
+    priority -= 12;
+  }
+
+  if (item.scope === "military") {
+    priority -= 6;
+  }
+
+  return priority;
+}
+
+
+function buildGlobalResults(query) {
+  const tokens = getQueryTokens(query);
+
+  if (!tokens.length) {
+    return {
+      results: [],
+      totalItems: 0,
+      totalBulletin: 0,
+    };
+  }
+
+  const queryCompact =
+    compactSearchText(query);
+
+  const itemResults = sessionData.items
+    .map((item) => {
+      const searchable =
+        buildItemSearchableText(item);
+
+      const searchableCompact =
+        searchable.replace(
+          /[^a-z0-9.-]+/g,
+          ""
+        );
+
+      const matches = tokens.every(
+        (token) =>
+          searchable.includes(token) ||
+          (
+            token.length >= 2 &&
+            searchableCompact.includes(
+              token
+            )
+          )
+      );
+
+      if (!matches) {
+        return null;
+      }
+
+      const destination =
+        getItemDestination(item);
+
+      return {
+        type: "item",
+        uid: item.uid,
+        item,
+        title:
+          item.ref_aip ||
+          item.category ||
+          "Modification",
+        detail:
+          item.summary ||
+          item.extrait_brut ||
+          "",
+        scopeLabel: getScopeLabel(item),
+        category: item.category,
+        importance: item.importance,
+        checked: item.checked,
+        excluded: item.excluded,
+        pageLabel: item.page_label,
+        destination,
+        destinationLabel:
+          getDestinationLabel(destination),
+        priority: getItemPriority(
+          item,
+          query
+        ),
+      };
+    })
+    .filter(Boolean);
+
+  const bulletinResults =
+    sessionData.bulletin_pages
+      .map((page) => {
+        const references =
+          Array.isArray(page.references)
+            ? page.references
+            : [];
+
+        const searchableReferences =
+          references.join(" ");
+
+        const searchable =
+          normalizeSearchText(
+            `
+              ${page.page_label}
+              ${page.content_label}
+              ${searchableReferences}
+            `
+          );
+
+        const searchableCompact =
+          searchable.replace(
+            /[^a-z0-9.-]+/g,
+            ""
+          );
+
+        const matches = tokens.every(
+          (token) =>
+            searchable.includes(token) ||
+            (
+              token.length >= 2 &&
+              searchableCompact.includes(
+                token
+              )
+            )
+        );
+
+        if (!matches) {
+          return null;
+        }
+
+        const strongQuery =
+          queryCompact.length >= 4 ||
+          /^LF[A-Z0-9]{2,}$/i.test(query) ||
+          /^(?:GEN|ENR|AD)\b/i.test(query);
+
+        if (!strongQuery) {
+          return null;
+        }
+
+        const bulletinPriority =
+          getBestProximityScore(
+            [
+              page.page_label,
+              page.content_label,
+              ...references,
+            ],
+            query
+          );
+
+        return {
+          type: "bulletin",
+          uid: page.uid,
+          page,
+          title: page.page_label,
+          detail:
+            `${
+              page.total_entries
+            } ligne(s) — ${
+              page.content_label ||
+              "Bulletin"
+            }`,
+          scopeLabel: "Bulletin AIRAC",
+          category: page.content_label,
+          pageLabel: page.page_label,
+          destination: "overview",
+          destinationLabel:
+            "Vue d’ensemble",
+          priority:
+            Math.min(
+              28,
+              bulletinPriority * 0.35
+            ),
+        };
+      })
+      .filter(Boolean);
+
+  const results = [
+    ...itemResults,
+    ...bulletinResults,
+  ];
+
+  results.sort((a, b) => {
+    if (b.priority !== a.priority) {
+      return b.priority - a.priority;
+    }
+
+    if (a.type !== b.type) {
+      if (a.type === "item") {
+        return -1;
+      }
+
+      if (b.type === "item") {
+        return 1;
+      }
+    }
+
+    return a.title.localeCompare(
+      b.title,
+      "fr",
+      {
+        sensitivity: "base",
+      }
+    );
+  });
+
+  return {
+    results,
+    totalItems: itemResults.length,
+    totalBulletin:
+      bulletinResults.length,
+  };
+}
+
+
+function renderGlobalSearch() {
+  if (!sessionData) {
+    return;
+  }
+
+  const query =
+    $("globalSearchInput")
+      .value
+      .trim();
+
+  const clearButton =
+    $("globalSearchClear");
+
+  clearButton.classList.toggle(
+    "hidden",
+    !query
+  );
+
+  if (!query) {
+    globalResults = [];
+    globalActiveIndex = -1;
+
+    $("globalSearchCount")
+      .textContent =
+        "0 résultat";
+
+    $("globalSearchResults")
+      .innerHTML = `
+        <div class="global-search-empty">
+          Saisis une référence, un code OACI,
+          une carte, une fréquence, un point
+          ou un mot-clé.
+        </div>
+      `;
+
+    return;
+  }
+
+  const {
+    results,
+    totalItems,
+    totalBulletin,
+  } = buildGlobalResults(query);
+
+  globalResults = results;
+  globalActiveIndex =
+    results.length ? 0 : -1;
+
+  const displayedResults =
+    globalResults.slice(0, 24);
+
+  $("globalSearchCount")
+    .textContent =
+      globalResults.length > 24
+        ? `24 affichés sur ${globalResults.length}`
+        : `${globalResults.length} résultat${
+            globalResults.length > 1
+              ? "s"
+              : ""
+          }`;
+
+  $("globalSearchSubtitle")
+    .textContent =
+      `${totalItems} modification(s) • ${totalBulletin} page(s) du bulletin`;
+
+  if (!globalResults.length) {
+    $("globalSearchResults")
+      .innerHTML = `
+        <div class="global-search-empty">
+          Aucun résultat pour
+          « ${esc(query)} ».
+        </div>
+      `;
+
+    return;
+  }
+
+  const queryWords =
+    getQueryTokens(query);
+
+  let currentSection = "";
+  let html = "";
+
+  displayedResults.forEach(
+    (result, index) => {
+      let section;
+
+      if (result.type === "bulletin") {
+        section = "Pages du bulletin AIRAC";
+      } else if (result.excluded) {
+        section = "Modifications écartées";
+      } else if (result.checked) {
+        section = "Modifications déjà relevées";
+      } else {
+        section = "Modifications extraites";
+      }
+
+      if (section !== currentSection) {
+        currentSection = section;
+
+        html += `
+          <div class="global-result-group">
+            ${esc(section)}
+          </div>
+        `;
+      }
+
+      const badges = [];
+
+      if (result.importance) {
+        badges.push(
+          badgeHtml(result.importance)
+        );
+      }
+
+      if (result.checked) {
+        badges.push(
+          `<span class="badge global-badge-checked">Relevée</span>`
+        );
+      }
+
+      if (result.excluded) {
+        badges.push(
+          `<span class="badge global-badge-excluded">Écartée</span>`
+        );
+      }
+
+      if (
+        result.type === "bulletin"
+      ) {
+        badges.push(
+          `<span class="badge global-badge-bulletin">Bulletin</span>`
+        );
+      }
+
+      html += `
+        <div
+          class="global-result-item ${
+            index === globalActiveIndex
+              ? "active"
+              : ""
+          }"
+          role="option"
+          aria-selected="${
+            index === globalActiveIndex
+          }"
+          data-global-index="${index}"
+        >
+          <div class="global-result-main">
+            <div class="global-result-topline">
+              ${badges.join("")}
+
+              <span class="global-result-title">
+                ${highlightSearchMatches(
+                  result.title,
+                  queryWords
+                )}
+              </span>
+            </div>
+
+            <div class="global-result-detail">
+              ${highlightSearchMatches(
+                result.detail,
+                queryWords
+              )}
+            </div>
+
+            <div class="global-result-meta">
+              <span>
+                ${esc(result.scopeLabel)}
+              </span>
+
+              <span>•</span>
+
+              <span>
+                ${esc(result.pageLabel)}
+              </span>
+            </div>
+          </div>
+
+          <div class="global-result-destination">
+            ${esc(
+              result.destinationLabel
+            )}
+          </div>
+        </div>
+      `;
+    }
+  );
+
+  $("globalSearchResults")
+    .innerHTML = html;
+
+  $("globalSearchResults")
+    .querySelectorAll(
+      ".global-result-item"
+    )
+    .forEach((element) => {
+      element.addEventListener(
+        "pointerdown",
+        (event) => {
+          event.preventDefault();
+        }
+      );
+
+      element.addEventListener(
+        "click",
+        () => {
+          openGlobalResult(
+            Number(
+              element.dataset.globalIndex
+            )
+          );
+        }
+      );
+    });
+}
+
+
+function handleGlobalSearchKeydown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeGlobalSearch();
+    return;
+  }
+
+  if (
+    !globalResults.length &&
+    event.key !== "Enter"
+  ) {
+    return;
+  }
+
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+
+    globalActiveIndex =
+      globalResults.length
+        ? (
+            globalActiveIndex + 1
+          ) % globalResults.length
+        : -1;
+
+    renderGlobalSearch();
+    focusActiveGlobalResult();
+
+    return;
+  }
+
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+
+    globalActiveIndex =
+      globalResults.length
+        ? (
+            globalActiveIndex - 1 +
+            globalResults.length
+          ) % globalResults.length
+        : -1;
+
+    renderGlobalSearch();
+    focusActiveGlobalResult();
+
+    return;
+  }
+
+  if (event.key === "Enter") {
+    event.preventDefault();
+
+    const index =
+      globalActiveIndex >= 0
+        ? globalActiveIndex
+        : 0;
+
+    openGlobalResult(index);
+  }
+}
+
+
+function focusActiveGlobalResult() {
+  const activeElement =
+    $("globalSearchResults")
+      .querySelector(
+        ".global-result-item.active"
+      );
+
+  if (activeElement) {
+    activeElement.scrollIntoView({
+      block: "nearest",
+      behavior: "auto",
+    });
+  }
+}
+
+
+function openGlobalResult(index) {
+  const result =
+    globalResults[index];
+
+  if (!result) {
+    return;
+  }
+
+  closeGlobalSearch();
+
+  if (result.type === "bulletin") {
+    switchTab("overview");
+
+    $("bulletinSearchInput")
+      .value = "";
+
+    renderBulletinInventory();
+    selectBulletinPage(result.page);
+
+    return;
+  }
+
+  const item = result.item;
+  const destination =
+    result.destination;
+
+  switchTab(destination);
+
+  $("groupFilter").value = "";
+  $("subFilter").value = "";
+  $("impFilter").value = "";
+  $("searchInput").value = "";
+
+  if (
+    destination === "enroute" ||
+    destination === "airports" ||
+    destination === "military"
+  ) {
+    $("hideCheckedCheck")
+      .checked = false;
+  }
+
+  renderMainTable();
+
+  const refreshedItem =
+    sessionData.items.find(
+      (candidate) =>
+        candidate.uid === item.uid
+    );
+
+  if (refreshedItem) {
+    selectMainRow(refreshedItem);
+  }
+}
+
+
+/* ==========================================================================
    ONGLETS MÉTIER
    ========================================================================== */
 
@@ -1662,6 +3399,8 @@ function setupWorkspaceEvents() {
       button.addEventListener(
         "click",
         () => {
+          closeGlobalSearch();
+
           switchTab(
             button.dataset.tab
           );
@@ -1736,6 +3475,8 @@ function setupWorkspaceEvents() {
 
 
 function switchTab(tab) {
+  closeGlobalSearch();
+
   activeTab = tab;
 
   document
@@ -2779,9 +4520,6 @@ function selectMainRow(row) {
   selectedUid = row.uid;
   currentSelectedRow = row;
 
-  /*
-   * Sélection et défilement automatique.
-   */
   scrollRowIntoView(
     "#splitTableBody tr[data-uid]",
     "uid",
@@ -2944,6 +4682,13 @@ function handleKeyboardNavigation(
   }
 
   if (
+    activeElement ===
+    $("globalSearchInput")
+  ) {
+    return;
+  }
+
+  if (
     [
       "INPUT",
       "SELECT",
@@ -2953,6 +4698,17 @@ function handleKeyboardNavigation(
       activeElement?.tagName
     )
   ) {
+    return;
+  }
+
+  /* Menu d'accueil : les flèches parcourent
+     la liste des analyses sauvegardées. */
+  if (
+    $("workspaceView").classList.contains(
+      "hidden"
+    )
+  ) {
+    handleCatalogKeydown(event);
     return;
   }
 

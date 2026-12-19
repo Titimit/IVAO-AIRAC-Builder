@@ -1,0 +1,1057 @@
+{
+  "d55ecb5a3924ca17ae6c": {
+    "synthese": "Mise à jour des caractéristiques du TACAN SOLENZARA (SZA, Ch 87X).",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "2fa17626e17f9f4b3968": {
+    "synthese": "Mise à jour des limites et fréquences du SIV BIARRITZ (119.180 / 126.530).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "cf390d4d989dbe6860a5": {
+    "synthese": "Mise à jour des limites et fréquences du SIV CHAMBERY partie 1 (123.705 / 135.530).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "b0ae8e716342e66a912a": {
+    "synthese": "Mise à jour des limites et fréquences du SIV CHAMBERY partie 2 (123.705 / 135.530).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "6f718317a94eda6fb795": {
+    "synthese": "Mise à jour des limites et fréquences du SIV NICE partie 1 (120.855 / 125.580).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "f9e616c19a2d53ca9e42": {
+    "synthese": "Mise à jour des limites et fréquences du SIV NICE partie 2 (122.930 / 125.580).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "cf3fbfa68d052595b865": {
+    "synthese": "Mise à jour des limites et fréquences du SIV NICE partie 3 (124.430 / 125.580).",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "343b86e3c5d4f0b197ac": {
+    "synthese": "Mise à jour des données de piste de l'aérodrome.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "8880dc72967877e0529e": {
+    "synthese": "Ajout et modification des données de piste 18L/36R.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "17d1992ec79fbb7fc30d": {
+    "synthese": "Mise à jour des caractéristiques de l'hydrobase MARIGNANE BERRE (LFTB).",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4291d7d1f70854dbda2c": {
+    "synthese": "Mise à jour des caractéristiques des pistes de l'aérodrome.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "f00782dca89432df2599": {
+    "synthese": "Mise à jour des caractéristiques de la piste 14/32.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "3aa8eb0ebe4b328e0aa5": {
+    "synthese": "Mise à jour des caractéristiques de la piste 11L/29R.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "ace9ae722716a3b1dd63": {
+    "synthese": "Mise à jour des caractéristiques de la piste 09/27.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "6ca265616b22c3ee34b8": {
+    "synthese": "Mise à jour des caractéristiques des pistes 16L/34R et 16R/34L.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "ed2ef0b0c1ddeaa2cadc": {
+    "synthese": "Mise à jour des caractéristiques de la piste 09/27.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "8f23d05d20033d4df1d4": {
+    "synthese": "Mise à jour des caractéristiques de la piste 15L/33R.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "54e38800f9d3d0995f3c": {
+    "synthese": "Mise à jour des informations administratives de l'hélistation AIX EN PROVENCE.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "b40eb64f4d4058fc9a96": {
+    "synthese": "Mise à jour des caractéristiques techniques de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "251e8b490e8595cdf05b": {
+    "synthese": "Mise à jour des caractéristiques techniques et procédures de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "9cd95c1c8023da2c3ae4": {
+    "synthese": "Mise à jour des caractéristiques techniques de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "c27d12e324acc33c3aaa": {
+    "synthese": "Mise à jour des caractéristiques et restrictions d'utilisation de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "138ea2753e331260383c": {
+    "synthese": "Mise à jour des caractéristiques de l'hélistation ARCHAMPS TECHNOPOLE.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4a079ecc9241be5aa700": {
+    "synthese": "Mise à jour des procédures et restrictions de l'hélistation (contact BIARRITZ TWR).",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4aba088dbf3ef664f53f": {
+    "synthese": "Mise à jour des contacts administratifs de l'hélistation BORDEAUX PELLEGRIN.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "7149ffbcd87dd273ef30": {
+    "synthese": "Mise à jour des caractéristiques et avertissement IFR pour l'hélistation BORDEAUX PELLEGRIN.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "868dc52fb7ac9a1df70c": {
+    "synthese": "Mise à jour des contacts administratifs de l'hélistation CHATEAUROUX.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "7f79a0b2efd1e6399925": {
+    "synthese": "Mise à jour des procédures radio et SSLIA de l'hélistation CHATEAUROUX.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "335c23e453f37e499a3d": {
+    "synthese": "Mise à jour des caractéristiques techniques de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "ff43497edb738690e458": {
+    "synthese": "Mise à jour des procédures radio (CTR LA ROCHELLE) et caractéristiques de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "65c2aa0dbcf0fb09c6b9": {
+    "synthese": "Mise à jour des contacts administratifs de l'hélistation MARSEILLE LAVERAN.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "5620d71da99b3840a902": {
+    "synthese": "Mise à jour des contacts administratifs de l'hélistation METZ MERCY.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4c422691687a2c039195": {
+    "synthese": "Mise à jour des procédures de clairance (LORRAINE TWR) pour l'hélistation METZ MERCY.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "1b25763884dd3c4f7d78": {
+    "synthese": "Mise à jour des caractéristiques et procédures de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "c6c4f30823664be7810b": {
+    "synthese": "Mise à jour des caractéristiques et procédures de l'hélistation NIORT CENTRE HOSPITALIER.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "fe223da2a527a6e08b3d": {
+    "synthese": "Mise à jour des horaires d'ouverture et des caractéristiques de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "0d29d898be447d251e8d": {
+    "synthese": "Mise à jour des caractéristiques techniques et des moyens SSLIA de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "af8f9a044349d23a816f": {
+    "synthese": "Mise à jour des moyens SSLIA et rappel de l'obligation de contact radio avec Poitiers Tour.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "97d0d95f843f467ed997": {
+    "synthese": "Mise à jour des caractéristiques techniques et des conditions d'utilisation de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "0c89b91057bdc0815b5a": {
+    "synthese": "Mise à jour des caractéristiques techniques et des moyens SSLIA de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "38a71e5d51b106f19c5d": {
+    "synthese": "Mise à jour des moyens SSLIA et rappel de la fréquence 122.980 MHz.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "3f50a63f5a1ea662bc4b": {
+    "synthese": "Mise à jour des moyens SSLIA et des trouées d'envol de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "d688b54e7066e165533a": {
+    "synthese": "Mise à jour des caractéristiques techniques et des moyens SSLIA de l'hélistation.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "5a2f1d94c70f3861283b": {
+    "synthese": "Mise à jour des fréquences radio et ATIS de Chavenay.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "913b3e25d2016eeed2cb": {
+    "synthese": "Mise à jour des fréquences radio et ATIS de Meaux.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "3e0381fb650674ea5cbb": {
+    "synthese": "Mise à jour des fréquences radio et ATIS de Saint-Cyr.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "eb80034bbbbd9678f3bb": {
+    "synthese": "Mise à jour de la fréquence tour de Lasbordes.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "81ae74babb5b326a93a7": {
+    "synthese": "Mise à jour de la fréquence A/A de Lasbordes.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "5e0c9776469b2120242f": {
+    "synthese": "Mise à jour des limites et conditions de la RMZ Chavenay-Villepreux.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "0c69e5e8244ddfdb7a58": {
+    "synthese": "Mise à jour des limites et conditions de la RMZ Meaux.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "f63494748b6a7c5d1654": {
+    "synthese": "Suppression d'une ligne dans les données AD 2 LFMH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "d4dcf938dca01349723f": {
+    "synthese": "Mise à jour des données DME TIS à LFMH.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "2e64f15e612c8777a5df": {
+    "synthese": "Ajout des données DME TIS à LFMH.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "664d0d8cb7804fd40784": {
+    "synthese": "Ajout de la fréquence FIS 125.580 MHz pour Nice.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "8a68b98f178386be895f": {
+    "synthese": "Mise à jour des caractéristiques de la piste 21 à LFSN.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "9039b94870ced86731de": {
+    "synthese": "Suppression d'un point de report.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "0b6dcdf374d352d5fa4e": {
+    "synthese": "Ajout du point LACUN.",
+    "nature": "FIX / Repère",
+    "importance": "Important"
+  },
+  "6c930884a78a685c5c24": {
+    "synthese": "Ajout du point QUQUH.",
+    "nature": "FIX / Repère",
+    "importance": "Important"
+  },
+  "536dfe2229ebe50502bc": {
+    "synthese": "Mise à jour des données du DME BRAY (BRY).",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "ea1a7b985ec4d74774f0": {
+    "synthese": "Mise à jour des données du VOR-DME EPERNON (EPR).",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "63203bf99de83cc6957f": {
+    "synthese": "Mise à jour des données du DME LA TOUR DU PIN (LTP).",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "0088082c445cdaa227a0": {
+    "synthese": "Suppression d'une ligne de données VOR/NDB.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "f30d7d64b5ee017665e1": {
+    "synthese": "Mise à jour des caractéristiques du TACAN/VOR-DME COGNAC (CGC/CNA).",
+    "nature": "VOR / NDB",
+    "importance": "Important"
+  },
+  "18fbecf2a3b975e302d0": {
+    "synthese": "Suppression d'une ligne de données VOR/NDB.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "657ef1eee7708c1521b0": {
+    "synthese": "Mise à jour des données du VOR-DME FIGARI (FGI) avec mention de fluctuations.",
+    "nature": "VOR / NDB",
+    "importance": "Important"
+  },
+  "22ed88d089dc343ec3f5": {
+    "synthese": "Mise à jour des données du VOR-DME PERPIGNAN (PPG).",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "df6d5d52b1ff551daee4": {
+    "synthese": "Mise à jour des données du VOR-DME SAINT TROPEZ (STP).",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "c719363de9b6f523651f": {
+    "synthese": "Mise à jour des paramètres de la route RNAV 5.",
+    "nature": "Route ATS / Airway",
+    "importance": "À vérifier"
+  },
+  "465e193fedfcc362b8bb": {
+    "synthese": "Précision sur les instructions ATC pour le tronçon RLP-VATRI.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "1a02b68aacd9973a4668": {
+    "synthese": "Ajout de la route L16.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "4500d247bd1b00bdc341": {
+    "synthese": "Mise à jour de la route L16 via LACUN et PPG.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "f73ce39a7f0b9623056e": {
+    "synthese": "Mise à jour des paramètres de la route RNAV 5.",
+    "nature": "Route ATS / Airway",
+    "importance": "À vérifier"
+  },
+  "2bcc72772a28678ad5b2": {
+    "synthese": "Suppression d'une ligne de route ATS.",
+    "nature": "Route ATS / Airway",
+    "importance": "Routine"
+  },
+  "1e3cf0c9e814f1eec3e4": {
+    "synthese": "Mise à jour des procédures d'arrivée et départ pour AIX-LAMBESC-AVIGNON.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "80dab76344ebc5c78fc6": {
+    "synthese": "Mise à jour des procédures d'arrivée et consignes de panne radio.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "cd26d3f6e6f7b2672b58": {
+    "synthese": "Mise à jour des procédures d'arrivée verticale AD.",
+    "nature": "Route ATS / Airway",
+    "importance": "À vérifier"
+  },
+  "6b9ab8d26824d043aa65": {
+    "synthese": "Mise à jour des procédures de départ et clairance PROVENCE APP.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "0c9b442d24c91f27a621": {
+    "synthese": "Mise à jour des fréquences et procédures de contact pour AIX LES MILLES.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "8330fba79d76e6a9dc62": {
+    "synthese": "Mise à jour des références de contact pour AIX LES MILLES.",
+    "nature": "Route ATS / Airway",
+    "importance": "À vérifier"
+  },
+  "5dae1b90693c1766c564": {
+    "synthese": "Mise à jour des altitudes minimales de vol et procédures AIX.",
+    "nature": "Route ATS / Airway",
+    "importance": "Important"
+  },
+  "1fae6a77ad6fa09f7aee": {
+    "synthese": "Mise à jour des conditions de pénétration des zones interdites.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "9a3b2cadad6fdecbc74a": {
+    "synthese": "Mise à jour des conditions de pénétration des zones P industrielles.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "2f5fe0a0d168d6d56785": {
+    "synthese": "Mise à jour des contacts et procédures pour les zones P.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "5096aa1eff4f6b4d32f9": {
+    "synthese": "Ajout de la zone LF P 87 NARBONNE MALVESI.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "25237f0e16b761b42255": {
+    "synthese": "Définition des limites de la zone LF P 87.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "a225b7cef4d4c987972b": {
+    "synthese": "Ajout des détails de coordonnées pour la zone LF P 87.",
+    "nature": "Zone P / R / D",
+    "importance": "À vérifier"
+  },
+  "e77cc8896c84aaed3eb1": {
+    "synthese": "Mise à jour des restrictions de survol et procédures drones.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "f4947e6c12d4d326d273": {
+    "synthese": "Mise à jour des activités et procédures de la zone de défense.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "faac8f73c9db54535a7f": {
+    "synthese": "Mise à jour des limites verticales et procédures de la zone de défense.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "7a6506dc920ab33aa98f": {
+    "synthese": "Mise à jour des procédures pour les activités de vol à voile.",
+    "nature": "Zone P / R / D",
+    "importance": "À vérifier"
+  },
+  "b68be769def0d45cf5cd": {
+    "synthese": "Mise à jour des limites et procédures de la zone de vol à voile.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "9477414171bb64a8211e": {
+    "synthese": "Mise à jour des procédures de la zone vélivole de Strasbourg.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "3565404c94a2fa3a6d38": {
+    "synthese": "Mise à jour des contacts et procédures de contournement de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "790a2d42bc56962e46bd": {
+    "synthese": "Mise à jour des contacts et procédures de contournement de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "83a75a4caecf2bf5c6f8": {
+    "synthese": "Mise à jour des procédures de contact et de gestion de la zone LF R 203 A.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "92a5127125e847e586ff": {
+    "synthese": "Mise à jour des procédures de contact et de gestion de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "ec1c49bf9b95c902547a": {
+    "synthese": "Mise à jour des procédures de contact et de gestion de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "4cd1e1d444f78c0f3c54": {
+    "synthese": "Mise à jour des procédures de contournement pour l'aérodrome de VITRY-LE-FRANCOIS (LFSK).",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "1180cae97ad15f702c69": {
+    "synthese": "Mise à jour des périodes d'activation et contacts de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "31277f9481090edcccdd": {
+    "synthese": "Mise à jour des périodes d'activation et contacts de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "0bf6b8aab8d008b11251": {
+    "synthese": "Mise à jour des horaires d'activation et contacts de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "2309c6b85d5567a01ab4": {
+    "synthese": "Mise à jour des procédures de contournement et contacts de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "d6d8cd5dbe5959e62e92": {
+    "synthese": "Mise à jour des procédures de contournement et contacts de la zone LF R 570.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "fa7dd33b9742bf446cce": {
+    "synthese": "Mise à jour des contacts et procédures de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "4caa024612799bc49e17": {
+    "synthese": "Mise à jour des contacts et procédures de la zone.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "d6083e45b7d871b1af7a": {
+    "synthese": "Mise à jour des contacts et procédures de la zone LF R 221 A.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "1c865af75cb60ba5acf6": {
+    "synthese": "Mise à jour des contacts et procédures de la zone LF R 221 B.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "79f703d9d5d56ede87cd": {
+    "synthese": "Mise à jour des contacts et procédures de la zone LF R 222 A.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "489374c2379434f511ae": {
+    "synthese": "Mise à jour des contacts et procédures de la zone LF R 222 B.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "914df3bbbee0f3079079": {
+    "synthese": "Mise à jour des contacts et procédures de la zone LF R 222 C.",
+    "nature": "Zone P / R / D",
+    "importance": "Important"
+  },
+  "81a05d2c11188c57dd7d": {
+    "synthese": "Mise à jour des informations administratives et contacts de la FIR PARIS.",
+    "nature": "Espace ATS",
+    "importance": "Routine"
+  },
+  "654570e0bc5bd2ca6c1c": {
+    "synthese": "Mise à jour des conditions d'activation de la CTA TOULOUSE ESSAIS.",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "6ddcded84e4c6aa6442e": {
+    "synthese": "Mise à jour des services de la TMA MONTPELLIER.",
+    "nature": "Espace ATS",
+    "importance": "Routine"
+  },
+  "d8c3ebaffee5e26d4675": {
+    "synthese": "Mise à jour de la délégation de service ATS dans la FIR BREST.",
+    "nature": "Espace ATS",
+    "importance": "Important"
+  },
+  "73f6feb05c32143aa355": {
+    "synthese": "Suppression d'une ligne dans les données de délégation ATS.",
+    "nature": "Espace ATS",
+    "importance": "Routine"
+  },
+  "685891f03693b5b78f9a": {
+    "synthese": "Mise à jour des données techniques des hélistations de Montpellier et Morzine.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "ea0e98e135f90d00f813": {
+    "synthese": "Ajout de contact pour l'hélistation de Morzine.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4899974683ed799cc963": {
+    "synthese": "Ajout de données techniques pour l'hélistation de Morzine.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "039f4456013a6d222e13": {
+    "synthese": "Ajout de détails opérationnels pour l'hélistation de Morzine.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "0ffe3d03c18f792d5542": {
+    "synthese": "Ajout de contact pour l'hélistation de Thonon-les-Bains.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "bfd857fcfca6027d737d": {
+    "synthese": "Mise à jour des données techniques de l'hélistation de Thonon-les-Bains.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "bfd3abe2e441fdeeb2bb": {
+    "synthese": "Ajout de données techniques pour l'hélistation de Thonon-les-Bains.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "f86eb073a4effde5b6db": {
+    "synthese": "Ajout de détails opérationnels pour l'hélistation de Thonon-les-Bains.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "e6642d5fdb6d87ccf700": {
+    "synthese": "Suppression d'un élément non spécifié.",
+    "nature": "Administratif / Éditorial",
+    "importance": "Routine"
+  },
+  "dac166b0bd86192b6258": {
+    "synthese": "Modification d'un élément non spécifié.",
+    "nature": "Administratif / Éditorial",
+    "importance": "Routine"
+  },
+  "309f9ef844df6e661c41": {
+    "synthese": "Mise à jour des caractéristiques du VOR-DME MEN (115.3 MHz).",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "93d5dd14c5359e62cae3": {
+    "synthese": "Mise à jour de la température de référence à LFBT.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "b676118c51c00d7259d7": {
+    "synthese": "Précisions sur les restrictions VPT RWY 02 et procédures de remise des gaz CAT C/D à LFBT.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "382983c2ac0e5cd02670": {
+    "synthese": "Procédure de remise des gaz en cas d'indisponibilité du DME OS à LFBT.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "4e92ad49d3a6ccb5af66": {
+    "synthese": "Consolidation des restrictions VPT RWY 02, procédures de remise des gaz et avertissement obstacles PAPI à LFBT.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "c1a81e87776462fac14b": {
+    "synthese": "Mise à jour de la température de référence à LFCY.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "ba21931dee079e1c2e6d": {
+    "synthese": "Mise à jour de la température de référence à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "3241dd8c3820c96be21d": {
+    "synthese": "Mise à jour de l'adresse postale de l'aérodrome LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "f0967ad8388e64834050": {
+    "synthese": "Mise à jour des horaires de police pour vols extra-Schengen à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4d9af61437f7ef9f8868": {
+    "synthese": "Mise à jour des horaires AFIS et procédures PPR pour avitaillement à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "92433cdd8b8af1c869ce": {
+    "synthese": "Mise à jour des capacités de stockage carburant à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "ccfb1dfb3e4331e75e7b": {
+    "synthese": "Mise à jour des informations sur les services bancaires à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "27d68a4b3691a3e254c0": {
+    "synthese": "Mise à jour des conditions d'accueil (niveaux de protection) sur PPR à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "06c8e4981feb2fa24332": {
+    "synthese": "Précision sur les lignes de guidage PRKG pour envergure max 12m à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "06efad06ae10663f0a9c": {
+    "synthese": "Restriction d'utilisation du TWY B pour envergure supérieure à 27m à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "eb331f87a69b1654b47b": {
+    "synthese": "Suppression des équipements ABN/IBN et LDI à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "d17c2d282c1f6f3cbc4b": {
+    "synthese": "Confirmation du temps de commutation électrique à 13s à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "b8cece27976040af1b77": {
+    "synthese": "Mise à jour des caractéristiques du NDB LMT (420 kHz) à LFDH.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "bab7d874e3aaf0ade3ae": {
+    "synthese": "Mise à jour des consignes recommandées pour les départs IFR RWY 18/36 à LFDH.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "dfd15865f3bb0e79c873": {
+    "synthese": "Mise à jour de la distance ville pour LFDN.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "4031030b5894f812d5d6": {
+    "synthese": "Mise à jour de la température de référence à LFDN.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "abe33babc2eb8f4e1c14": {
+    "synthese": "Mise à jour des horaires AFIS et procédures PPR à LFDN.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "7f9c68e83cb65f7bbb4d": {
+    "synthese": "Mise à jour des caractéristiques du VOR-DME GTQ (111.25 MHz) à LFJL.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "9f9f504af352477b1e6e": {
+    "synthese": "Avertissement sur les fluctuations du signal VOR à LFKF.",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "79673d68d1f077f22180": {
+    "synthese": "Mise à jour de l'entité gestionnaire de LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "081ee940b433441af236": {
+    "synthese": "Mise à jour des modalités et moyens de paiement pour l'avitaillement à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "26e3dac01b818f314000": {
+    "synthese": "Mise à jour de la disponibilité du service GRF H24 à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "90e294586aed684cc49b": {
+    "synthese": "Mise à jour des limitations de TWY et procédures spécifiques Sécurité Civile à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "35d58c3c3d3976f1741f": {
+    "synthese": "Mise à jour des données de piste et balisage à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "cfb02f4c0e4c613fb5dd": {
+    "synthese": "Suppression du balisage axial TWY à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "cb400dd8e88cc90d7b64": {
+    "synthese": "Mise à jour des caractéristiques techniques et restrictions d'utilisation de la FATO à LFKJ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "7e9fc68a22dae0553c52": {
+    "synthese": "Mise à jour de la fréquence AJACCIO Approche (121.050 MHz).",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "d9112100e9d5fe8f5cfc": {
+    "synthese": "Mise à jour de la fréquence AJACCIO Tour/Gonio (118.080 MHz).",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "6ae8761eb7ecb25208e1": {
+    "synthese": "Mise à jour des caractéristiques du VOR-DME MOU (116.7 MHz) à LFLN.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "9968f46bae06a63b41cc": {
+    "synthese": "Mise à jour des limites géographiques de la RMZ VALENCE.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "ef6a3e7b6d63961ada35": {
+    "synthese": "Mise à jour des limites géographiques et verticales de la CTR CANNES (LFMD).",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "fb7ba67990c8323a8073": {
+    "synthese": "Mise à jour des caractéristiques du VOR-DME AVN (114.6 MHz).",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "d8e1481f32ceef5d6587": {
+    "synthese": "Mise à jour des données de navigation RNAV pour LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "b063c2e1fd7f6a5304b4": {
+    "synthese": "Suppression d'une ligne de données obsolète pour LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "43ae3fcf7dd5260910bb": {
+    "synthese": "Mise à jour des points de report BAMGO, KELAM, LACUN, LANET, MUDIC, ORBIL, QUQUH, SIJAN, SUBIL.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "a30c501f58acce98a8f0": {
+    "synthese": "Ajout du point LACUN dans les données LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "92cdf9c55a15d05308ac": {
+    "synthese": "Ajout du point QUQUH dans les données LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "a29b4a664902d7e3f125": {
+    "synthese": "Mise à jour des coordonnées des points de procédure et seuils de piste à LFMP.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "6923d0d0ef2f171c2748": {
+    "synthese": "Ajout du point MP004 à LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "aa57f8f7a5218be8089c": {
+    "synthese": "Ajout du point MP005 à LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "3640a98d40eb1f17b6b6": {
+    "synthese": "Ajout du point MP006 à LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "d371f5d68c84bcdad506": {
+    "synthese": "Ajout du point MP430 à LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Routine"
+  },
+  "c44cf42f3c5fc583a5cd": {
+    "synthese": "Mise à jour des coordonnées des points FAF et IF pour les approches ILS/VOR à LFMP.",
+    "nature": "FIX / Repère",
+    "importance": "Important"
+  },
+  "fc3b275aae7a11c1467a": {
+    "synthese": "Mise à jour des paramètres de la procédure RNP RWY 15 à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "ff9ff049e204ef66e593": {
+    "synthese": "Mise à jour du codage RNP RWY 15 incluant les waypoints BAMGO, LANET, MP502, IMP15, MP503, FMP15, RW15, MP510.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "82b132fd775fee62aa22": {
+    "synthese": "Mise à jour des caps magnétiques pour la procédure RNP RWY 15.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "9891124b0101bad905b1": {
+    "synthese": "Mise à jour de la séquence des waypoints pour la procédure RNP RWY 15.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "3e9cba60c529a3f38ae9": {
+    "synthese": "Mise à jour du codage de l'approche ILS Y RWY 33 à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "840544e609e07824e86e": {
+    "synthese": "Mise à jour des précisions de navigation pour la procédure RNP Y RWY 33.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "b2072fd379e72ab4b27e": {
+    "synthese": "Mise à jour des paramètres de la procédure RNP Y RWY 33 à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "b6454c2a1c136fd5fe16": {
+    "synthese": "Mise à jour de la structure de la procédure RNP Y RWY 33 incluant les segments INA et APCH.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "f84c26bb4425414d637c": {
+    "synthese": "Mise à jour des précisions de navigation pour la procédure RNP Z RWY 33.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "152dfb7948b832a0171d": {
+    "synthese": "Mise à jour des paramètres de la procédure RNP Z RWY 33 (LPV) à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "d23bec1ea6e193d86069": {
+    "synthese": "Mise à jour de la structure de la procédure RNP Z RWY 33 incluant les segments INA et APCH.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "d2219aaab0e6544ff2ea": {
+    "synthese": "Mise à jour des caps magnétiques pour les SID RNAV à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "8e69bebb2b8315c1479f": {
+    "synthese": "Mise à jour des procédures SID RNAV BAMGO 5L/5R à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "b12fc36dcfe95405c4cf": {
+    "synthese": "Suppression d'une ligne de données STAR RNAV RWY 15.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "e540c6071f6329195390": {
+    "synthese": "Ajout de la procédure STAR LACUN 4F à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Important"
+  },
+  "b8ee3fff89746139d66c": {
+    "synthese": "Ajout du point IF LACUN pour la STAR RNAV à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "20584535651d28db7f23": {
+    "synthese": "Ajout du segment TF vers BAMGO pour la STAR RNAV à LFMP.",
+    "nature": "Tableau DATA",
+    "importance": "Routine"
+  },
+  "bf18b1c323d0d686bca3": {
+    "synthese": "Mise à jour des horaires d'ouverture ATS pour l'aérodrome de Perpignan (LFMP).",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "e2de9478ca5ce535b493": {
+    "synthese": "Mise à jour des caractéristiques physiques et des seuils de piste pour LFMP.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "78f10124215c0a0cda33": {
+    "synthese": "Modification des limites latérales et verticales de la CTR Perpignan (LFMP).",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "97a9505decca9e4629fb": {
+    "synthese": "Confirmation de la fréquence 118.305 MHz pour le service VDF de Perpignan.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Routine"
+  },
+  "7f7e83cd6f000759b7b8": {
+    "synthese": "Précision sur le service A/A sur 118.305 MHz en cas d'absence ATS à Perpignan.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "12d0c5972497ad159e45": {
+    "synthese": "Mise à jour des caractéristiques techniques du VOR-DME PPG et de l'ILS 33.",
+    "nature": "VOR / NDB",
+    "importance": "Important"
+  },
+  "532d7ab94904be30f8a2": {
+    "synthese": "Modification des limites de la CTR Béziers (LFMU) partie 1.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "a18ff199bfd83d6dd5cb": {
+    "synthese": "Modification des limites de la CTR Béziers (LFMU) partie 2.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "5eaefd4189fd7e65eeda": {
+    "synthese": "Suppression d'une ligne de données pour l'aérodrome de LFSM.",
+    "nature": "Administratif / Éditorial",
+    "importance": "Routine"
+  },
+  "af2ec909e37870e31995": {
+    "synthese": "Mise à jour des données du NDB HR à LFSM.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "d0f809b9a820a4de5def": {
+    "synthese": "Ajout des données du NDB HR à LFSM.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "e111c5d651e0f74a0cb6": {
+    "synthese": "Ajout des caractéristiques du VOR-DME SAV à LFST.",
+    "nature": "VOR / NDB",
+    "importance": "Important"
+  },
+  "539cb8943ea2c5c3a0e1": {
+    "synthese": "Mise à jour des caractéristiques physiques des pistes 05/23 et 13/31 à LFTH.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "7bf0903925a56b6eb09f": {
+    "synthese": "Modification des limites de la CTR Garons (LFTW) et des zones exclues.",
+    "nature": "Espace ATS / Fréquence",
+    "importance": "Important"
+  },
+  "76015c22f56b77ac8b2b": {
+    "synthese": "Mise à jour concernant le revêtement de l'aire de trafic à LFTZ.",
+    "nature": "Données aérodrome",
+    "importance": "Routine"
+  },
+  "5fd841e23905f136514b": {
+    "synthese": "Mise à jour du PCN du TWY A à LFTZ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "9377356253f6497b8475": {
+    "synthese": "Ajout d'une note sur les fluctuations du signal VOR-DME STP à LFTZ.",
+    "nature": "VOR / NDB",
+    "importance": "À vérifier"
+  },
+  "f67bec894f14f4863829": {
+    "synthese": "Ajout de précisions sur les secteurs du VOR-DME STP à LFTZ.",
+    "nature": "VOR / NDB",
+    "importance": "Routine"
+  },
+  "22194ff975229fe38712": {
+    "synthese": "Ajout des procédures de décollage et atterrissage préférentiels à LFTZ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "ece3b0a393d657c047fb": {
+    "synthese": "Précision sur le point de départ du décollage QFU 059 à LFTZ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  },
+  "dcc2d07fc00a9d30e050": {
+    "synthese": "Ajout d'une consigne de sécurité pour les pilotes au décollage QFU 059 à LFTZ.",
+    "nature": "Données aérodrome",
+    "importance": "Important"
+  }
+}
