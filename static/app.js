@@ -10,6 +10,10 @@ let selectedFile = null;
 let activeTab = "overview";
 let pollTimer = null;
 
+/* Menu d'accueil — catalogue des analyses sauvegardées */
+let catalogData = { analyses: [] };
+let selectedAnalysisId = null;
+
 /* Tableau principal */
 let visibleRows = [];
 let selectedUid = null;
@@ -765,7 +769,7 @@ function badgeHtml(label) {
    ========================================================================== */
 
 async function init() {
-  setupUploadEvents();
+  setupHomeEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
   setupGlobalSearch();
@@ -798,6 +802,11 @@ async function init() {
   );
 
   try {
+    /* Toujours démarrer sur le menu d'accueil :
+       aucun chargement automatique de la dernière session. */
+    await refreshCatalog();
+    showHomeView();
+
     const response = await fetch(
       "/api/status"
     );
@@ -806,15 +815,7 @@ async function init() {
       await response.json();
 
     if (status.running) {
-      showUploadView(false);
       startPolling();
-    } else if (
-      status.has_session
-    ) {
-      await loadSession();
-      showWorkspaceView();
-    } else {
-      showUploadView(false);
     }
   } catch (error) {
     console.error(error);
@@ -830,7 +831,7 @@ async function init() {
    IMPORT DU PDF
    ========================================================================== */
 
-function setupUploadEvents() {
+function setupHomeEvents() {
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
 
@@ -893,7 +894,17 @@ function setupUploadEvents() {
           fileInput.files[0]
         );
       }
+
+      /* Permet de re-sélectionner un fichier
+         sans relancer l'application. */
+      fileInput.value = "";
     }
+  );
+
+  addListener(
+    "removeFileBtn",
+    "click",
+    clearSelectedFile
   );
 
   addListener(
@@ -903,20 +914,41 @@ function setupUploadEvents() {
   );
 
   addListener(
-    "backToSessionBtn",
+    "refreshCatalogBtn",
     "click",
-    showWorkspaceView
+    refreshCatalog
   );
 
   addListener(
-    "newPdfBtn",
+    "openAnalysisBtn",
     "click",
-    () => {
-      closeGlobalSearch();
+    openSelectedAnalysis
+  );
 
-      showUploadView(
-        Boolean(sessionData)
-      );
+  addListener(
+    "reanalyzeBtn",
+    "click",
+    reanalyzeSelectedAnalysis
+  );
+
+  addListener(
+    "resetTrackingBtn",
+    "click",
+    resetSelectedTracking
+  );
+
+  addListener(
+    "deleteAnalysisBtn",
+    "click",
+    deleteSelectedAnalysis
+  );
+
+  addListener(
+    "homeBtn",
+    "click",
+    async () => {
+      await refreshCatalog();
+      showHomeView();
     }
   );
 
@@ -957,7 +989,36 @@ function setSelectedFile(file) {
     </span>
   `;
 
+  $("removeFileBtn").classList.remove(
+    "hidden"
+  );
+
   $("startBtn").disabled = false;
+}
+
+
+function clearSelectedFile() {
+  selectedFile = null;
+
+  $("fileInput").value = "";
+
+  $("dropLabel").innerHTML = `
+    Glisse-dépose ton PDF ici
+
+    <br />
+
+    <span>
+      ou clique pour parcourir ton Mac
+    </span>
+  `;
+
+  $("removeFileBtn").classList.add(
+    "hidden"
+  );
+
+  $("startBtn").disabled = true;
+
+  hideError();
 }
 
 
@@ -1128,10 +1189,10 @@ function startPolling(
    AFFICHAGE DES VUES
    ========================================================================== */
 
-function showUploadView(canReturn) {
+function showHomeView() {
   closeGlobalSearch();
 
-  $("uploadView").classList.remove(
+  $("homeView").classList.remove(
     "hidden"
   );
 
@@ -1139,20 +1200,32 @@ function showUploadView(canReturn) {
     "hidden"
   );
 
-  $("newPdfBtn").classList.add(
+  /* Menu d'accueil : la recherche globale reste
+     disponible uniquement dans l'espace de travail. */
+  $("globalSearchWrap").classList.add(
     "hidden"
   );
 
-  $("backToSessionBtn")
-    .classList.toggle(
-      "hidden",
-      !canReturn
-    );
+  document
+    .querySelector(".topbar")
+    .classList.add("no-search");
+
+  $("cycleBadge").classList.add(
+    "hidden"
+  );
+
+  $("retryAiBtn").classList.add(
+    "hidden"
+  );
+
+  $("homeBtn").classList.add(
+    "hidden"
+  );
 }
 
 
 function showWorkspaceView() {
-  $("uploadView").classList.add(
+  $("homeView").classList.add(
     "hidden"
   );
 
@@ -1160,7 +1233,15 @@ function showWorkspaceView() {
     "hidden"
   );
 
-  $("newPdfBtn").classList.remove(
+  $("globalSearchWrap").classList.remove(
+    "hidden"
+  );
+
+  document
+    .querySelector(".topbar")
+    .classList.remove("no-search");
+
+  $("homeBtn").classList.remove(
     "hidden"
   );
 
@@ -1234,6 +1315,596 @@ async function loadSession() {
   renderOverview();
   renderBulletinInventory();
   switchTab(activeTab);
+}
+
+
+/* ==========================================================================
+   MENU D'ACCUEIL — CATALOGUE DES ANALYSES
+   ========================================================================== */
+
+async function refreshCatalog() {
+  try {
+    const response = await fetch(
+      "/api/catalog"
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        "Catalogue inaccessible."
+      );
+    }
+
+    catalogData = await response.json();
+  } catch (error) {
+    console.error(error);
+
+    catalogData = { analyses: [] };
+
+    showError(
+      "Impossible de charger les analyses sauvegardées."
+    );
+  }
+
+  renderCatalogList();
+}
+
+
+function getSelectedAnalysis() {
+  return (
+    (catalogData.analyses || []).find(
+      (entry) =>
+        entry.analysis_id ===
+        selectedAnalysisId
+    ) || null
+  );
+}
+
+
+function formatDateTime(isoValue) {
+  if (!isoValue) {
+    return "—";
+  }
+
+  const date = new Date(isoValue);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+
+function renderCatalogList() {
+  const list = $("analysisList");
+
+  const analyses =
+    catalogData.analyses || [];
+
+  if (!analyses.length) {
+    selectedAnalysisId = null;
+
+    list.innerHTML = `
+      <div class="analysis-empty">
+        Aucune analyse sauvegardée pour
+        le moment. Dépose un PDF à droite
+        pour en créer une.
+      </div>
+    `;
+
+    $("analysisDetail").textContent =
+      "Chaque analyse conserve son PDF source, ses résultats et ton suivi sur cet appareil.";
+
+    updateAnalysisButtons();
+    return;
+  }
+
+  if (
+    !analyses.some(
+      (entry) =>
+        entry.analysis_id ===
+        selectedAnalysisId
+    )
+  ) {
+    selectedAnalysisId =
+      analyses[0].analysis_id;
+  }
+
+  list.innerHTML = analyses
+    .map(
+      (entry) => `
+        <div
+          class="analysis-item ${
+            entry.analysis_id ===
+            selectedAnalysisId
+              ? "selected"
+              : ""
+          }"
+          data-analysis-id="${esc(
+            entry.analysis_id
+          )}"
+          role="option"
+          aria-selected="${
+            entry.analysis_id ===
+            selectedAnalysisId
+          }"
+        >
+          <span class="analysis-item-title">
+            AIRAC ${esc(
+              entry.full_cycle || "—"
+            )} — ${esc(entry.filename)}
+          </span>
+
+          <span class="analysis-item-date">
+            ouverte le ${esc(
+              formatDateTime(
+                entry.last_opened_at
+              )
+            )}
+          </span>
+        </div>
+      `
+    )
+    .join("");
+
+  list
+    .querySelectorAll(".analysis-item")
+    .forEach((element) => {
+      element.addEventListener(
+        "click",
+        () => {
+          selectedAnalysisId =
+            element.dataset.analysisId;
+
+          renderCatalogList();
+        }
+      );
+
+      element.addEventListener(
+        "dblclick",
+        () => {
+          openSelectedAnalysis();
+        }
+      );
+    });
+
+  const entry = getSelectedAnalysis();
+
+  $("analysisDetail").textContent = entry
+    ? `AIRAC ${entry.full_cycle || "—"} — ${entry.filename} — ${entry.item_count || 0} modification(s), ${entry.checked_count || 0} relevée(s) — analyse et PDF sauvegardés localement.`
+    : "";
+
+  updateAnalysisButtons();
+}
+
+
+function updateAnalysisButtons() {
+  const hasSelection = Boolean(
+    getSelectedAnalysis()
+  );
+
+  [
+    "openAnalysisBtn",
+    "reanalyzeBtn",
+    "resetTrackingBtn",
+    "deleteAnalysisBtn",
+  ].forEach((id) => {
+    $(id).disabled = !hasSelection;
+  });
+}
+
+
+async function openSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/open`,
+      {
+        method: "POST",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible d’ouvrir cette analyse."
+      );
+    }
+
+    await loadSession();
+    showWorkspaceView();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+/* ==========================================================================
+   BOÎTE DE DIALOGUE (CONFIRMATIONS)
+   ========================================================================== */
+
+function showDialog({
+  title,
+  message,
+  detail,
+  options,
+  buttons,
+}) {
+  return new Promise((resolve) => {
+    const backdrop = $("dialogBackdrop");
+
+    $("dialogTitle").textContent =
+      title || "";
+
+    $("dialogMessage").textContent =
+      message || "";
+
+    const oldDetail =
+      backdrop.querySelector(
+        ".dialog-detail"
+      );
+
+    if (oldDetail) {
+      oldDetail.remove();
+    }
+
+    if (detail) {
+      const detailElement =
+        document.createElement("p");
+
+      detailElement.className =
+        "dialog-detail";
+
+      detailElement.textContent = detail;
+
+      $("dialogMessage").after(
+        detailElement
+      );
+    }
+
+    const optionsRoot = $("dialogOptions");
+    const resolvedOptions = {};
+
+    optionsRoot.innerHTML = "";
+
+    (options || []).forEach((option) => {
+      const label =
+        document.createElement("label");
+
+      label.className = "dialog-option";
+
+      const input =
+        document.createElement("input");
+
+      input.type = "checkbox";
+      input.checked = Boolean(
+        option.checked
+      );
+
+      resolvedOptions[option.id] =
+        Boolean(option.checked);
+
+      input.addEventListener(
+        "change",
+        () => {
+          resolvedOptions[option.id] =
+            input.checked;
+        }
+      );
+
+      label.appendChild(input);
+      label.appendChild(
+        document.createTextNode(
+          option.label
+        )
+      );
+
+      optionsRoot.appendChild(label);
+    });
+
+    const buttonsRoot = $("dialogButtons");
+
+    buttonsRoot.innerHTML = "";
+
+    const close = (buttonId) => {
+      backdrop.classList.add("hidden");
+
+      document.removeEventListener(
+        "keydown",
+        onKeyDown
+      );
+
+      resolve({
+        button: buttonId,
+        options: resolvedOptions,
+      });
+    };
+
+    (
+      buttons || [
+        {
+          id: "ok",
+          label: "OK",
+          kind: "primary",
+        },
+      ]
+    ).forEach((button) => {
+      const element =
+        document.createElement("button");
+
+      element.type = "button";
+      element.className = `btn btn-${
+        button.kind || "ghost-soft"
+      }`;
+      element.textContent = button.label;
+
+      element.addEventListener(
+        "click",
+        () => close(button.id)
+      );
+
+      buttonsRoot.appendChild(element);
+    });
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close("cancel");
+      }
+    };
+
+    document.addEventListener(
+      "keydown",
+      onKeyDown
+    );
+
+    backdrop.classList.remove("hidden");
+  });
+}
+
+
+/* ==========================================================================
+   TROIS ACTIONS : RÉANALYSER, RÉINITIALISER, SUPPRIMER
+   ========================================================================== */
+
+async function reanalyzeSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Réanalyser le PDF",
+    message: `L’extraction sera relancée avec les paramètres actuellement configurés (chapitres exclus, terrains militaires, données administratives).`,
+    detail: `Sans la conservation des décisions manuelles, toutes les coches ✓ et exclusions manuelles de l’analyse AIRAC ${entry.full_cycle || "—"} seront effacées.`,
+    options: [
+      {
+        id: "keep_manual",
+        label:
+          "Conserver les décisions manuelles (coches ✓ et exclusions manuelles)",
+        checked: false,
+      },
+      {
+        id: "use_ai",
+        label:
+          "Relancer aussi les synthèses IA (Gemini) après l’extraction",
+        checked: true,
+      },
+    ],
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Réanalyser le PDF",
+        kind: "warn-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/reanalyze`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          keep_manual: Boolean(
+            result.options.keep_manual
+          ),
+          use_ai: Boolean(
+            result.options.use_ai
+          ),
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de relancer l’analyse."
+      );
+    }
+
+    $("progressBox").classList.remove(
+      "hidden"
+    );
+
+    $("progressFill").style.width = "3%";
+
+    $("progressMsg").textContent =
+      "Préparation de la réanalyse...";
+
+    startPolling();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+async function resetSelectedTracking() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Réinitialiser le suivi",
+    message: `Toutes les modifications seront décochées et les éléments écartés manuellement seront restaurés.`,
+    detail: `Les exclusions automatiques configurées sont conservées et les synthèses IA seront effacées (relançables avec « Relancer l’IA »). Le PDF et les résultats d’extraction de l’analyse AIRAC ${entry.full_cycle || "—"} sont conservés.`,
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Réinitialiser le suivi",
+        kind: "warn-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}/reset-tracking`,
+      {
+        method: "POST",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de réinitialiser le suivi."
+      );
+    }
+
+    await refreshCatalog();
+
+    if (
+      sessionData &&
+      sessionData.analysis_id ===
+        entry.analysis_id
+    ) {
+      await loadSession();
+    }
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+
+async function deleteSelectedAnalysis() {
+  const entry = getSelectedAnalysis();
+
+  if (!entry) {
+    return;
+  }
+
+  const result = await showDialog({
+    title: "Supprimer l’analyse",
+    message: `Supprimer définitivement l’analyse AIRAC ${entry.full_cycle || "—"} (${entry.filename}) ?`,
+    detail:
+      "L’état sauvegardé ET le PDF source seront effacés de cet appareil pour libérer de l’espace disque. Cette action est irréversible.",
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "confirm",
+        label: "Supprimer l’analyse",
+        kind: "danger-soft",
+      },
+    ],
+  });
+
+  if (result.button !== "confirm") {
+    return;
+  }
+
+  hideError();
+
+  try {
+    const response = await fetch(
+      `/api/analyses/${entry.analysis_id}`,
+      {
+        method: "DELETE",
+      }
+    );
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}));
+
+      throw new Error(
+        body.detail ||
+          "Impossible de supprimer cette analyse."
+      );
+    }
+
+    if (
+      sessionData &&
+      sessionData.analysis_id ===
+        entry.analysis_id
+    ) {
+      sessionData = null;
+    }
+
+    selectedAnalysisId = null;
+
+    await refreshCatalog();
+  } catch (error) {
+    showError(error.message);
+  }
 }
 
 
@@ -3928,6 +4599,15 @@ function resetPreview() {
 function handleKeyboardNavigation(
   event
 ) {
+  /* Navigation réservée à l'espace de travail ouvert. */
+  if (
+    $("workspaceView").classList.contains(
+      "hidden"
+    )
+  ) {
+    return;
+  }
+
   const activeElement =
     document.activeElement;
 

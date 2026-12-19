@@ -1,8 +1,13 @@
+import hashlib
 import json
-from pathlib import Path
+import os
+import re
+import shutil
 import threading
 import uuid
 import webbrowser
+from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -10,13 +15,27 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 
-from airac_engine import extract_airac_pdf, recompute_summaries, render_page_png, run_ai_enrichment
+from airac_engine import (
+    extract_airac_pdf,
+    load_excluded_chapters,
+    load_excluded_data_rules,
+    load_military_oaci,
+    recompute_summaries,
+    render_page_png,
+    row_cache_key,
+    run_ai_enrichment,
+)
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 SESSIONS_DIR = BASE_DIR / ".sessions"
+ANALYSES_DIR = SESSIONS_DIR / "analyses"
+CATALOG_FILE = SESSIONS_DIR / "catalog.json"
+LEGACY_SESSION_FILE = SESSIONS_DIR / "last_session.json"
+CACHE_IA_FILE = BASE_DIR / "cache_ia_airac.json"
+
 SESSIONS_DIR.mkdir(exist_ok=True)
-LAST_SESSION_FILE = SESSIONS_DIR / "last_session.json"
+ANALYSES_DIR.mkdir(exist_ok=True)
 
 app = FastAPI(title="IVAO France — AIRAC Analyzer")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -24,6 +43,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 STATE_LOCK = threading.Lock()
 JOB_STATE = {"running": False, "progress": 0, "message": "Prêt", "error": None}
 CURRENT_SESSION: dict | None = None
+
+ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 
 class ExcludePayload(BaseModel):
@@ -34,24 +55,434 @@ class CheckPayload(BaseModel):
     checked: bool
 
 
-def load_last_session():
-    global CURRENT_SESSION
-    if LAST_SESSION_FILE.exists():
+class ReanalyzePayload(BaseModel):
+    keep_manual: bool = False
+    use_ai: bool = True
+
+
+# =============================================================================
+# STOCKAGE MULTI-ANALYSES (.sessions/catalog.json + .sessions/analyses/<id>/)
+# =============================================================================
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def atomic_write_json(path: Path, data) -> None:
+    """Écrit un JSON de façon atomique (écriture temporaire puis remplacement)."""
+    temp_path = path.with_name(path.name + ".tmp")
+    temp_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(temp_path, path)
+
+
+def get_analysis_dir(analysis_id: str) -> Path:
+    if not ANALYSIS_ID_RE.fullmatch(analysis_id):
+        raise HTTPException(status_code=400, detail="Identifiant d'analyse invalide.")
+    return ANALYSES_DIR / analysis_id
+
+
+def analysis_session_file(analysis_id: str) -> Path:
+    return get_analysis_dir(analysis_id) / "session.json"
+
+
+def analysis_pdf_file(analysis_id: str) -> Path:
+    return get_analysis_dir(analysis_id) / "source.pdf"
+
+
+def public_session(session: dict) -> dict:
+    return {k: v for k, v in session.items() if k != "pdf_path"}
+
+
+def catalog_entry_from_session(session: dict) -> dict:
+    metadata = session.get("meta", {})
+    items = session.get("items", [])
+    return {
+        "analysis_id": session.get("analysis_id")
+        or session.get("session_id"),
+        "filename": session.get("filename", ""),
+        "full_cycle": metadata.get("full_cycle", ""),
+        "short_cycle": metadata.get("short_cycle", ""),
+        "eff_date": metadata.get("eff_date", ""),
+        "total_pages": session.get("total_pages", 0),
+        "item_count": len(items),
+        "checked_count": sum(
+            1
+            for item in items
+            if item.get("checked") and not item.get("excluded")
+        ),
+        "created_at": session.get("created_at", ""),
+        "updated_at": session.get("updated_at", ""),
+        "last_opened_at": session.get("last_opened_at", ""),
+        "status": "ready",
+    }
+
+
+def sorted_catalog_entries(catalog: dict) -> list:
+    """Analyses triées de la plus récemment utilisée à la plus ancienne."""
+    return sorted(
+        catalog.get("analyses", []),
+        key=lambda entry: (
+            entry.get("last_opened_at")
+            or entry.get("created_at")
+            or ""
+        ),
+        reverse=True,
+    )
+
+
+def load_catalog() -> dict:
+    """Charge le catalogue en ignorant les analyses manquantes.
+
+    Un catalogue absent, vide ou illisible est reconstruit à partir du
+    contenu de `.sessions/analyses/`.
+    """
+    entries = []
+    if CATALOG_FILE.exists():
         try:
-            data = json.loads(LAST_SESSION_FILE.read_text(encoding="utf-8"))
-            if "items" in data and Path(data.get("pdf_path", "")).exists():
-                for it in data["items"]:
-                    it.setdefault("checked", False)
-                recompute_summaries(data)
-                CURRENT_SESSION = data
+            raw = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+            entries = [
+                entry
+                for entry in raw.get("analyses", [])
+                if isinstance(entry, dict) and entry.get("analysis_id")
+            ]
         except Exception:
-            CURRENT_SESSION = None
+            entries = []
+
+    valid: dict[str, dict] = {}
+    for entry in entries:
+        analysis_id = str(entry["analysis_id"])
+        if (
+            ANALYSIS_ID_RE.fullmatch(analysis_id)
+            and analysis_session_file(analysis_id).exists()
+            and analysis_pdf_file(analysis_id).exists()
+        ):
+            valid[analysis_id] = entry
+
+    # Complète avec les analyses présentes sur le disque mais absentes
+    # du catalogue (catalogue perdu, analyse copiée, etc.).
+    for session_path in sorted(ANALYSES_DIR.glob("*/session.json")):
+        analysis_id = session_path.parent.name
+        if analysis_id in valid:
+            continue
+        if not ANALYSIS_ID_RE.fullmatch(analysis_id):
+            continue
+        if not analysis_pdf_file(analysis_id).exists():
+            continue
+        try:
+            data = json.loads(session_path.read_text(encoding="utf-8"))
+            if "items" not in data:
+                continue
+            data["analysis_id"] = analysis_id
+            valid[analysis_id] = catalog_entry_from_session(data)
+        except Exception:
+            continue
+
+    return {"version": 1, "analyses": list(valid.values())}
 
 
-def save_session(session: dict):
+def save_catalog(catalog: dict) -> None:
+    atomic_write_json(CATALOG_FILE, catalog)
+
+
+def upsert_catalog_entry(session: dict) -> None:
+    catalog = load_catalog()
+    entry = catalog_entry_from_session(session)
+    catalog["analyses"] = [
+        existing
+        for existing in catalog.get("analyses", [])
+        if existing.get("analysis_id") != entry["analysis_id"]
+    ] + [entry]
+    save_catalog(catalog)
+
+
+def config_snapshot() -> dict:
+    """Configuration actuellement utilisée, archivée avec l'analyse.
+
+    La clé API Gemini reste dans `.env` et n'est jamais copiée ici.
+    """
+    military_oaci = sorted(load_military_oaci(BASE_DIR))
+    excluded_chapters = load_excluded_chapters(BASE_DIR)
+    excluded_data_rules = load_excluded_data_rules(BASE_DIR)
+    return {
+        "military_oaci": military_oaci,
+        "excluded_chapters": [
+            {"prefix": prefix, "reason": reason}
+            for prefix, reason in excluded_chapters
+        ],
+        "excluded_data_rules": [
+            {"pattern": pattern, "reason": reason}
+            for pattern, reason in excluded_data_rules
+        ],
+    }
+
+
+def annotate_item_states(session: dict) -> None:
+    """Complète les champs de suivi manuel/auto des éléments extrait."""
+    for item in session.get("items", []):
+        item.setdefault("checked", False)
+        if item.get("exclude_source") == "auto":
+            item["default_exclude_reason"] = (
+                item.get("exclude_reason", "")
+                or item.get("default_exclude_reason", "")
+            )
+        else:
+            item.setdefault("default_exclude_reason", "")
+        item.setdefault("manual_excluded", False)
+        item.setdefault("auto_exclusion_overridden", False)
+        item.setdefault("manual_previous_state", None)
+
+
+def persist_session(session: dict) -> None:
+    """Écrit `session.json` et met à jour le catalogue (sans changer la session active)."""
+    analysis_id = (
+        session.get("analysis_id") or session.get("session_id") or ""
+    )
+    if not ANALYSIS_ID_RE.fullmatch(str(analysis_id)):
+        raise HTTPException(status_code=500, detail="Analyse sans identifiant valide.")
+    session["analysis_id"] = analysis_id
+    session["updated_at"] = now_iso()
+    analysis_dir = get_analysis_dir(analysis_id)
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(analysis_dir / "session.json", session)
+    upsert_catalog_entry(session)
+
+
+def save_session(session: dict) -> None:
+    """Persistance immédiate + activation de la session."""
     global CURRENT_SESSION
     CURRENT_SESSION = session
-    LAST_SESSION_FILE.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+    persist_session(session)
+
+
+def load_analysis_session(analysis_id: str) -> dict:
+    """Charge l'état sauvegardé d'une analyse SANS relancer PyMuPDF ni Gemini."""
+    session_path = analysis_session_file(analysis_id)
+    if not session_path.exists():
+        raise HTTPException(status_code=404, detail="Analyse introuvable.")
+    try:
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+    except Exception as err:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Session illisible : {err}",
+        )
+    if "items" not in data:
+        raise HTTPException(
+            status_code=500,
+            detail="Session illisible (contenu inattendu).",
+        )
+
+    pdf_path = analysis_pdf_file(analysis_id)
+    if pdf_path.exists():
+        data["pdf_path"] = str(pdf_path)
+    elif not Path(data.get("pdf_path", "")).exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Le PDF source de cette analyse est introuvable.",
+        )
+
+    for item in data["items"]:
+        item.setdefault("checked", False)
+    annotate_item_states(data)
+    data["analysis_id"] = analysis_id
+    data["session_id"] = data.get("session_id") or analysis_id
+    return data
+
+
+def open_analysis(analysis_id: str) -> dict:
+    """Ouvre une analyse sauvegardée : rechargement des données et du PDF source."""
+    global CURRENT_SESSION
+    data = load_analysis_session(analysis_id)
+    recompute_summaries(data)
+    data["last_opened_at"] = now_iso()
+    CURRENT_SESSION = data
+    save_session(data)
+    return data
+
+
+def migrate_legacy_session() -> None:
+    """Importe l'ancienne logique « dernière session » dans le stockage multi-analyses."""
+    if not LEGACY_SESSION_FILE.exists():
+        return
+    try:
+        data = json.loads(LEGACY_SESSION_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return
+
+    session_id = data.get("session_id")
+    if (
+        not session_id
+        or not ANALYSIS_ID_RE.fullmatch(str(session_id))
+        or "items" not in data
+    ):
+        return
+
+    if analysis_session_file(session_id).exists():
+        LEGACY_SESSION_FILE.rename(SESSIONS_DIR / "last_session.json.migrated")
+        return
+
+    pdf_path = Path(data.get("pdf_path", ""))
+    if not pdf_path.exists():
+        candidates = sorted(SESSIONS_DIR.glob(f"{session_id}_*.pdf"))
+        pdf_path = candidates[0] if candidates else Path()
+    if not pdf_path.exists():
+        return  # Sans PDF source, la migration est impossible : on laisse tel quel.
+
+    analysis_dir = get_analysis_dir(session_id)
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(pdf_path), str(analysis_pdf_file(session_id)))
+    data["pdf_path"] = str(analysis_pdf_file(session_id))
+    data["analysis_id"] = session_id
+    annotate_item_states(data)
+    data.setdefault("created_at", now_iso())
+    data.setdefault("last_opened_at", data.get("created_at"))
+    atomic_write_json(analysis_session_file(session_id), data)
+    upsert_catalog_entry(data)
+    LEGACY_SESSION_FILE.rename(SESSIONS_DIR / "last_session.json.migrated")
+
+
+migrate_legacy_session()
+
+
+# =============================================================================
+# SUIVI MANUEL / RÉINITIALISATION
+# =============================================================================
+
+def item_signature(item: dict) -> str:
+    """Empreinte stable d'un élément, utilisée pour conserver les décisions
+    manuelles lors d'une réanalyse (les uid sont des numéros de séquence)."""
+    raw = "|".join(
+        [
+            str(item.get("ref_aip", "")),
+            str(item.get("page_label", "")),
+            str(item.get("category", "")),
+            str(item.get("action", "")),
+            str(item.get("extrait_brut", ""))[:400],
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def capture_manual_states(items: list) -> dict:
+    states = {}
+    for item in items:
+        if (
+            item.get("checked")
+            or item.get("manual_excluded")
+            or item.get("auto_exclusion_overridden")
+        ):
+            states[item_signature(item)] = {
+                "checked": bool(item.get("checked")),
+                "manual_excluded": bool(item.get("manual_excluded")),
+                "auto_exclusion_overridden": bool(
+                    item.get("auto_exclusion_overridden")
+                ),
+            }
+    return states
+
+
+def apply_manual_states(session: dict, states: dict) -> None:
+    for item in session.get("items", []):
+        state = states.get(item_signature(item))
+        if not state:
+            continue
+
+        if state["manual_excluded"]:
+            item["excluded"] = True
+            item["exclude_source"] = "manual"
+            item["exclude_reason"] = "Supprimé manuellement"
+            item["manual_excluded"] = True
+            item["auto_exclusion_overridden"] = False
+            item["checked"] = False
+        elif (
+            state["auto_exclusion_overridden"]
+            and item.get("default_exclude_reason")
+        ):
+            item["excluded"] = False
+            item["exclude_source"] = None
+            item["exclude_reason"] = ""
+            item["manual_excluded"] = False
+            item["auto_exclusion_overridden"] = True
+            if (
+                item.get("ai_status") == "skipped"
+                and item.get("scope") != "military"
+            ):
+                item["ai_status"] = "pending"
+
+        if state["checked"] and not item.get("excluded"):
+            item["checked"] = True
+
+
+def evict_cache_keys(keys: list) -> None:
+    """Retire du cache IA les synthèses réinitialisées pour permettre
+    une vraie relance des modèles."""
+    if not keys:
+        return
+    try:
+        cache = (
+            json.loads(CACHE_IA_FILE.read_text(encoding="utf-8"))
+            if CACHE_IA_FILE.exists()
+            else {}
+        )
+    except Exception:
+        return
+
+    changed = False
+    for key in keys:
+        if key in cache:
+            del cache[key]
+            changed = True
+
+    if changed:
+        atomic_write_json(CACHE_IA_FILE, cache)
+
+
+def apply_reset_tracking(session: dict) -> None:
+    """Réinitialise le suivi : décoche tout, restaure les exclusions
+    manuelles, conserve les exclusions automatiques configurées et
+    efface les synthèses IA."""
+    cache_keys = []
+
+    for item in session.get("items", []):
+        item["checked"] = False
+
+        default_reason = item.get("default_exclude_reason", "")
+        manual = item.get("manual_excluded") or item.get("exclude_source") == "manual"
+        overridden = item.get("auto_exclusion_overridden", False)
+
+        if manual or overridden:
+            if default_reason:
+                # L'exclusion automatique configurée est conservée.
+                item["excluded"] = True
+                item["exclude_source"] = "auto"
+                item["exclude_reason"] = default_reason
+            else:
+                item["excluded"] = False
+                item["exclude_source"] = None
+                item["exclude_reason"] = ""
+                if (
+                    item.get("ai_status") == "skipped"
+                    and item.get("scope") != "military"
+                ):
+                    item["ai_status"] = "pending"
+            item["manual_excluded"] = False
+            item["auto_exclusion_overridden"] = False
+            item["manual_previous_state"] = None
+
+        if item.get("ai_status") in ("done", "failed"):
+            cache_keys.append(row_cache_key(item))
+            item["summary"] = ""
+            item["ai_status"] = (
+                "skipped"
+                if item.get("excluded") or item.get("scope") == "military"
+                else "pending"
+            )
+
+    recompute_summaries(session)
+    evict_cache_keys(cache_keys)
 
 
 def set_job(running: bool | None = None, progress: int | None = None, message: str | None = None, error: str | None = None):
@@ -65,8 +496,15 @@ def set_job(running: bool | None = None, progress: int | None = None, message: s
         JOB_STATE["error"] = error
 
 
-load_last_session()
+def guard_no_running_job(detail: str) -> None:
+    with STATE_LOCK:
+        if JOB_STATE["running"]:
+            raise HTTPException(status_code=409, detail=detail)
 
+
+# =============================================================================
+# ROUTES
+# =============================================================================
 
 @app.get("/")
 def index():
@@ -76,28 +514,163 @@ def index():
 @app.get("/api/status")
 def get_status():
     with STATE_LOCK:
-        return {**JOB_STATE, "has_session": CURRENT_SESSION is not None}
+        return {
+            **JOB_STATE,
+            "has_session": CURRENT_SESSION is not None,
+            "active_analysis_id": (
+                CURRENT_SESSION.get("analysis_id")
+                if CURRENT_SESSION
+                else None
+            ),
+        }
+
+
+@app.get("/api/catalog")
+def get_catalog():
+    catalog = load_catalog()
+    return {
+        "analyses": sorted_catalog_entries(catalog),
+        "active_analysis_id": (
+            CURRENT_SESSION.get("analysis_id")
+            if CURRENT_SESSION
+            else None
+        ),
+    }
 
 
 @app.get("/api/session")
 def get_session():
     if not CURRENT_SESSION:
         raise HTTPException(status_code=404, detail="Aucune analyse chargée.")
-    return {k: v for k, v in CURRENT_SESSION.items() if k != "pdf_path"}
+    return public_session(CURRENT_SESSION)
+
+
+@app.post("/api/analyses/{analysis_id}/open")
+def open_analysis_route(analysis_id: str):
+    """Reprend une analyse sauvegardée sans relancer l'extraction ni l'IA."""
+    guard_no_running_job("Un traitement est en cours : réessaie dans un instant.")
+    session = open_analysis(analysis_id)
+    return public_session(session)
+
+
+@app.delete("/api/analyses/{analysis_id}")
+def delete_analysis(analysis_id: str):
+    """Supprime définitivement l'état sauvegardé ET le PDF source."""
+    global CURRENT_SESSION
+    guard_no_running_job(
+        "Un traitement est en cours : impossible de supprimer maintenant."
+    )
+    analysis_dir = get_analysis_dir(analysis_id)
+    if not analysis_dir.exists():
+        raise HTTPException(status_code=404, detail="Analyse introuvable.")
+
+    shutil.rmtree(analysis_dir)
+
+    catalog = load_catalog()
+    catalog["analyses"] = [
+        entry
+        for entry in catalog.get("analyses", [])
+        if entry.get("analysis_id") != analysis_id
+    ]
+    save_catalog(catalog)
+
+    if CURRENT_SESSION and (
+        CURRENT_SESSION.get("analysis_id") == analysis_id
+        or CURRENT_SESSION.get("session_id") == analysis_id
+    ):
+        CURRENT_SESSION = None
+
+    return {"ok": True}
+
+
+@app.post("/api/analyses/{analysis_id}/reset-tracking")
+def reset_tracking(analysis_id: str):
+    """Réinitialise le suivi d'une analyse (coches, exclusions manuelles, IA)."""
+    guard_no_running_job(
+        "Un traitement est en cours : impossible de réinitialiser maintenant."
+    )
+    session = open_analysis(analysis_id)
+    apply_reset_tracking(session)
+    save_session(session)
+    return public_session(session)
+
+
+@app.post("/api/analyses/{analysis_id}/reanalyze")
+def reanalyze(analysis_id: str, body: ReanalyzePayload):
+    """Relance l'extraction du PDF source avec les paramètres actuellement configurés."""
+    guard_no_running_job("Une analyse est déjà en cours.")
+    session_path = analysis_session_file(analysis_id)
+    if not session_path.exists() or not analysis_pdf_file(analysis_id).exists():
+        raise HTTPException(status_code=404, detail="Analyse introuvable.")
+
+    set_job(running=True, progress=2, message=f"Réanalyse de {analysis_id}...", error=None)
+
+    def worker():
+        try:
+            previous = load_analysis_session(analysis_id)
+            saved_states = (
+                capture_manual_states(previous.get("items", []))
+                if body.keep_manual
+                else {}
+            )
+            previous_created_at = previous.get("created_at")
+
+            session = extract_airac_pdf(
+                Path(previous["pdf_path"]),
+                session_id=analysis_id,
+                on_progress=lambda p, m: set_job(progress=p, message=m),
+                project_dir=BASE_DIR,
+            )
+            annotate_item_states(session)
+            session["filename"] = (
+                previous.get("filename") or session.get("filename", "")
+            )
+            session["analysis_id"] = analysis_id
+            session["use_ai"] = body.use_ai
+            session["config_snapshot"] = config_snapshot()
+            session["created_at"] = previous_created_at or now_iso()
+            session["last_opened_at"] = now_iso()
+
+            if saved_states:
+                apply_manual_states(session, saved_states)
+
+            recompute_summaries(session)
+            save_session(session)
+
+            if body.use_ai:
+                session = run_ai_enrichment(
+                    session,
+                    project_dir=BASE_DIR,
+                    on_progress=lambda p, m: set_job(progress=p, message=m),
+                    start_pct=45,
+                )
+                save_session(session)
+            else:
+                set_job(progress=100, message="Réanalyse terminée (mode sans IA).")
+            set_job(running=False, progress=100)
+        except Exception as err:
+            set_job(
+                running=False,
+                progress=0,
+                message="Erreur pendant la réanalyse.",
+                error=str(err),
+            )
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "analysis_id": analysis_id}
 
 
 @app.post("/api/analyze")
 async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
-    with STATE_LOCK:
-        if JOB_STATE["running"]:
-            raise HTTPException(status_code=409, detail="Une analyse est déjà en cours.")
+    guard_no_running_job("Une analyse est déjà en cours.")
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Merci de déposer un fichier .pdf.")
 
-    session_id = uuid.uuid4().hex[:10]
+    analysis_id = uuid.uuid4().hex
     safe_name = Path(file.filename).name
-    saved_pdf = SESSIONS_DIR / f"{session_id}_{safe_name}"
+    saved_pdf = analysis_pdf_file(analysis_id)
+    saved_pdf.parent.mkdir(parents=True, exist_ok=True)
     saved_pdf.write_bytes(await file.read())
 
     set_job(running=True, progress=2, message=f"Chargement de {safe_name}...", error=None)
@@ -106,10 +679,17 @@ async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
         try:
             session = extract_airac_pdf(
                 saved_pdf,
-                session_id=session_id,
+                session_id=analysis_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 project_dir=BASE_DIR,
             )
+            annotate_item_states(session)
+            session["filename"] = safe_name
+            session["analysis_id"] = analysis_id
+            session["use_ai"] = use_ai
+            session["config_snapshot"] = config_snapshot()
+            session["created_at"] = now_iso()
+            session["last_opened_at"] = now_iso()
             save_session(session)
             if use_ai:
                 session = run_ai_enrichment(
@@ -126,14 +706,12 @@ async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
             set_job(running=False, progress=0, message="Erreur pendant l'analyse.", error=str(err))
 
     threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True, "session_id": session_id}
+    return {"ok": True, "session_id": analysis_id, "analysis_id": analysis_id}
 
 
 @app.post("/api/retry-ai")
 def retry_ai():
-    with STATE_LOCK:
-        if JOB_STATE["running"]:
-            raise HTTPException(status_code=409, detail="Un traitement est déjà en cours.")
+    guard_no_running_job("Un traitement est déjà en cours.")
     if not CURRENT_SESSION:
         raise HTTPException(status_code=404, detail="Aucune session active.")
 
@@ -191,10 +769,17 @@ def set_item_excluded(uid: str, body: ExcludePayload):
             target["checked"] = False
             target["exclude_source"] = "manual"
             target["exclude_reason"] = "Supprimé manuellement"
+            target["manual_excluded"] = True
+            target["auto_exclusion_overridden"] = False
+            target["manual_previous_state"] = None
         else:
+            default_reason = target.get("default_exclude_reason", "")
             target["excluded"] = False
             target["exclude_source"] = None
             target["exclude_reason"] = ""
+            target["manual_excluded"] = False
+            target["auto_exclusion_overridden"] = bool(default_reason)
+            target["manual_previous_state"] = None
             if target["scope"] != "military" and not target["summary"] and target["category"] != "Carte" and not target.get("is_pagination"):
                 target["ai_status"] = "pending"
 
