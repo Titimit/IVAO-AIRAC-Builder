@@ -8,6 +8,7 @@ import threading
 import uuid
 import webbrowser
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,7 +55,23 @@ BASE_STORE = BASE_DIR / "base"
 SESSIONS_DIR.mkdir(exist_ok=True)
 ANALYSES_DIR.mkdir(exist_ok=True)
 
-app = FastAPI(title="IVAO France — AIRAC Analyzer")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Cycle de vie de l'application (remplace on_event, déprécié)."""
+    # Au démarrage : termine (ou annule) un merge de base interrompu,
+    # pour ne jamais laisser la base dans un état incohérent.
+    try:
+        recover_pending_merge(BASE_STORE)
+    except Exception:
+        pass
+
+    yield
+
+
+app = FastAPI(
+    title="IVAO France — AIRAC Analyzer",
+    lifespan=lifespan,
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 STATE_LOCK = threading.Lock()
@@ -1044,15 +1061,6 @@ def get_page_image(session_id: str, page_num: int, box: str | None = Query(None)
 class BaseTransferPayload(BaseModel):
     analysis_id: str
     cycle: str
-
-
-@app.on_event("startup")
-def _recover_base_merge_on_startup() -> None:
-    """Termine (ou annule) un merge de base interrompu par un crash."""
-    try:
-        recover_pending_merge(BASE_STORE)
-    except Exception:
-        pass
 
 
 def _year_hint(*values) -> int | None:
