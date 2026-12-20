@@ -71,7 +71,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="IVAO France — AIRAC Analyzer",
+    title="IVAO — AIRAC Builder",
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -1773,7 +1773,7 @@ def api_settings_ai_key_test(body: AiKeyPayload):
 
 if __name__ == "__main__":
     url = "http://127.0.0.1:8000"
-    print(f"\n>>> IVAO AIRAC Analyzer lancé sur : {url}")
+    print(f"\n>>> IVAO AIRAC Builder lancé sur : {url}")
     print(">>> Ferme ce terminal (ou Ctrl+C) pour arrêter l'application.\n")
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
