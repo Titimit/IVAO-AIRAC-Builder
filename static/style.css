@@ -1876,6 +1876,281 @@ body.split-resizing img {
   white-space: normal;
 }
 
+/* --- Merge vers la base de référence (vue d'ensemble) --- */
+
+.merge-card h3 small {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.merge-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.merge-controls label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.merge-cycle-input {
+  width: 130px;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.merge-cycle-input::placeholder {
+  color: #9ca3af;
+  opacity: 1;
+}
+
+.merge-summary {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: var(--accent);
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* États du merge : violet « à merger », vert « mergé » (esprit GitHub) */
+.merge-card.state-todo {
+  border-left: 5px solid #8250df;
+  box-shadow: 0 1px 3px rgba(130, 80, 223, 0.14);
+}
+
+.merge-card.state-done {
+  border-left: 5px solid #22c55e;
+  box-shadow: 0 1px 3px rgba(34, 197, 94, 0.14);
+}
+
+.merge-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.merge-state-badge.is-todo {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #c4b5fd;
+}
+
+.merge-state-badge.is-done {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+/* Bouton principal du merge : violet plein tant que le cycle attend une action */
+.merge-card.state-todo .merge-controls .btn-restore {
+  background: #8250df;
+  border-color: #8250df;
+  color: #ffffff;
+}
+
+.merge-card.state-todo .merge-controls .btn-restore:hover:not(:disabled) {
+  background: #7047c9;
+  border-color: #7047c9;
+}
+
+.merge-card.state-done .merge-controls .btn-restore {
+  background: #ffffff;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+.merge-card.state-done .merge-controls .btn-restore:hover:not(:disabled) {
+  background: #f0fdf4;
+  border-color: #22c55e;
+}
+
+/* Spinner compact dans un bouton (aperçu en cours…) */
+.btn-restore .spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
+/* Progression animée du merge */
+.merge-progress {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.merge-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.merge-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #22c55e);
+  transition: width 0.5s ease;
+}
+
+.merge-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.merge-progress-row #mergeProgressMsg {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fin de merge : flash vert / rouge sur la carte */
+@keyframes merge-flash-ok {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  }
+
+  100% {
+    box-shadow: 0 0 0 14px rgba(34, 197, 94, 0);
+  }
+}
+
+@keyframes merge-flash-error {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
+  }
+
+  100% {
+    box-shadow: 0 0 0 14px rgba(220, 38, 38, 0);
+  }
+}
+
+.merge-card.flash-ok {
+  animation: merge-flash-ok 1.4s ease-out;
+  border-color: #86efac;
+}
+
+.merge-card.flash-error {
+  animation: merge-flash-error 1.4s ease-out;
+  border-color: #fca5a5;
+}
+
+/* Résumé glissant + ligne d'historique en surbrillance */
+@keyframes merge-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.merge-summary.slide-in {
+  animation: merge-slide-in 0.5s ease;
+}
+
+@keyframes merge-row-new {
+  from {
+    background: #fde68a;
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+.merge-history tbody tr.row-new {
+  animation: merge-row-new 2.5s ease forwards;
+}
+
+/* Micro-transitions des boutons de la carte merge */
+.merge-controls .btn-restore {
+  transition:
+    0.15s ease,
+    transform 0.15s ease;
+}
+
+.merge-controls .btn-restore:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.merge-controls .btn-restore:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
+
+/* Apparition des dialogues */
+@keyframes dialog-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.dialog-card {
+  animation: dialog-pop 0.22s ease;
+}
+
+.merge-history {
+  margin-top: 12px;
+}
+
+.merge-history summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.merge-history table {
+  margin-top: 8px;
+  width: 100%;
+}
+
+.merge-history td,
+.merge-history th {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
 /* --- Comparaison avant/après : vue côte à côte --- */
 
 .compare-view {

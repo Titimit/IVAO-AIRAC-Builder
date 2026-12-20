@@ -8,6 +8,7 @@ import threading
 import uuid
 import webbrowser
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,8 +28,14 @@ from airac_engine import (
     load_excluded_chapters,
     load_excluded_data_rules,
     load_military_oaci,
+    merge_pages_to_base,
     normalize_cycle,
+    current_airac_cycle,
+    format_cycle_label,
+    is_cycle_stale,
+    preview_base_merge,
     recompute_summaries,
+    recover_pending_merge,
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
@@ -48,7 +55,23 @@ BASE_STORE = BASE_DIR / "base"
 SESSIONS_DIR.mkdir(exist_ok=True)
 ANALYSES_DIR.mkdir(exist_ok=True)
 
-app = FastAPI(title="IVAO France — AIRAC Analyzer")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Cycle de vie de l'application (remplace on_event, déprécié)."""
+    # Au démarrage : termine (ou annule) un merge de base interrompu,
+    # pour ne jamais laisser la base dans un état incohérent.
+    try:
+        recover_pending_merge(BASE_STORE)
+    except Exception:
+        pass
+
+    yield
+
+
+app = FastAPI(
+    title="IVAO France — AIRAC Analyzer",
+    lifespan=lifespan,
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 STATE_LOCK = threading.Lock()
@@ -1040,25 +1063,58 @@ class BaseTransferPayload(BaseModel):
     cycle: str
 
 
+def _year_hint(*values) -> int | None:
+    """Première année (AAAA) trouvée dans les valeurs fournies, sinon None."""
+    for value in values:
+        for token in str(value or "").replace("/", " ").split():
+            if len(token) == 4 and token.isdigit():
+                return int(token)
+    return None
+
+
 def base_status_payload() -> dict:
     meta = load_base_meta(BASE_STORE) or {}
     loaded = bool(meta) and (BASE_STORE / "index.json").exists()
     cycle_num = int(meta.get("cycle_num") or 0)
-    # Le cycle est un numéro mensuel (cycle 12 ≈ décembre) : la base est
-    # considérée à jour quand son numéro correspond au mois en cours.
-    current_month = datetime.now().month
 
     ops = meta.get("ops") or []
+
+    # Libellés canoniques « N/AAAA » (les opérations anciennes sans année
+    # sont complétées avec la date de l'opération).
+    cycle_label = format_cycle_label(
+        meta.get("cycle", ""),
+        meta.get("updated_at", ""),
+    )
+
+    last_op = dict(ops[-1]) if ops else {}
+    if last_op:
+        last_op["cycle"] = format_cycle_label(
+            last_op.get("cycle", ""),
+            last_op.get("at", ""),
+        )
+
+    # Rappel de mise à jour : la base n'est « pas à jour » que si son cycle
+    # (année, numéro) est strictement antérieur au cycle AIRAC en cours
+    # (cadence de 28 jours) — être en avance n'est jamais un retard.
+    current_label, current_num = current_airac_cycle()
+
+    stale = bool(
+        loaded
+        and is_cycle_stale(cycle_label, cycle_num)
+    )
+
     return {
         "loaded": loaded,
-        "cycle": meta.get("cycle", ""),
+        "cycle": cycle_label,
         "cycle_num": cycle_num,
         "page_count": meta.get("page_count", 0),
         "created_at": meta.get("created_at", ""),
         "updated_at": meta.get("updated_at", ""),
-        "last_op": ops[-1] if ops else {},
-        "current_month": current_month,
-        "stale": bool(loaded and cycle_num and cycle_num != current_month),
+        "last_op": last_op,
+        "current_month": datetime.now().month,
+        "current_cycle": current_label,
+        "current_cycle_num": current_num,
+        "stale": stale,
     }
 
 
@@ -1123,31 +1179,117 @@ async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
     return {"ok": True}
 
 
-@app.post("/api/base/transfer")
-def api_base_transfer(body: BaseTransferPayload):
-    """Transfert : met la base à jour avec les pages d'une analyse d'amendement."""
-    guard_no_running_job("Un traitement est déjà en cours.")
+def _validate_merge_request(body: BaseTransferPayload):
+    """Analyse + cycle validés pour tout merge ; erreurs HTTP explicites.
 
+    Le cycle saisi sans année est complété avec l'année de l'analyse
+    (cycle AIRAC du document), puis l'année courante.
+    """
     session_path = analysis_session_file(body.analysis_id)
     pdf_path = analysis_pdf_file(body.analysis_id)
+
     if not session_path.exists() or not pdf_path.exists():
         raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
 
-    _, cycle_num = normalize_cycle(body.cycle)
+    session = load_analysis_session(body.analysis_id)
+    meta = session.get("meta") or {}
+
+    cycle_label, cycle_num = normalize_cycle(
+        body.cycle,
+        default_year=_year_hint(
+            meta.get("full_cycle"),
+            meta.get("eff_date"),
+        ),
+    )
     if not cycle_num:
         raise HTTPException(
             status_code=400,
             detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
         )
 
+    return pdf_path, cycle_label, cycle_num
+
+
+@app.get("/api/base/history")
+def api_base_history():
+    """Historique persistant des opérations sur la base (du plus récent au plus ancien)."""
+    recover_pending_merge(BASE_STORE)
+
+    meta = load_base_meta(BASE_STORE) or {}
+    ops = meta.get("ops") or []
+
+    # Libellés de cycle canoniques « N/AAAA » (legacy complété par la date).
+    formatted_ops = []
+    for op in ops:
+        entry = dict(op)
+        entry["cycle"] = format_cycle_label(
+            entry.get("cycle", ""),
+            entry.get("at", ""),
+        )
+        formatted_ops.append(entry)
+
+    return {
+        "loaded": bool(meta) and (BASE_STORE / "index.json").exists(),
+        "created_at": meta.get("created_at", ""),
+        "cycle": format_cycle_label(
+            meta.get("cycle", ""),
+            meta.get("updated_at", ""),
+        ),
+        "cycle_num": meta.get("cycle_num", 0),
+        "page_count": meta.get("page_count", 0),
+        "ops": list(reversed(formatted_ops)),
+    }
+
+
+@app.post("/api/base/merge/preview")
+def api_base_merge_preview(body: BaseTransferPayload):
+    """Aperçu du merge : compte les pages sans rien écrire (compteurs + avertissements)."""
+    recover_pending_merge(BASE_STORE)
+
+    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
+
+    counts = preview_base_merge(pdf_path, BASE_STORE)
+    meta = load_base_meta(BASE_STORE) or {}
+    base_exists = bool(meta) and (BASE_STORE / "index.json").exists()
+    base_cycle_num = int(meta.get("cycle_num") or 0)
+
+    warning = ""
+    if base_exists and base_cycle_num and cycle_num < base_cycle_num:
+        warning = (
+            f"Le cycle demandé ({cycle_label}) est plus ancien que le cycle "
+            f"actuel de la base ({meta.get('cycle')}) : ce merge peut écraser "
+            "des données plus récentes."
+        )
+
+    session = load_analysis_session(body.analysis_id)
+
+    return {
+        **counts,
+        "cycle": cycle_label,
+        "cycle_num": cycle_num,
+        "base_exists": base_exists,
+        "base_cycle": meta.get("cycle", ""),
+        "source_name": session.get("filename") or pdf_path.name,
+        "warning": warning,
+    }
+
+
+@app.post("/api/base/merge")
+def api_base_merge(body: BaseTransferPayload):
+    """Merge : fusionne toutes les pages de l'analyse dans la base, en un seul bloc."""
+    guard_no_running_job("Un traitement est déjà en cours.")
+    recover_pending_merge(BASE_STORE)
+
+    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
+
     session = load_analysis_session(body.analysis_id)
     source_name = session.get("filename") or pdf_path.name
 
-    set_job(running=True, progress=1, message="Transfert des pages vers la base...", error=None)
+    set_job(running=True, progress=1, message="Merge des pages dans la base...", error=None)
 
     def worker():
         try:
-            result = transfer_pages_to_base(
+            result = merge_pages_to_base(
                 pdf_path,
                 BASE_STORE,
                 body.cycle,
@@ -1158,21 +1300,23 @@ def api_base_transfer(body: BaseTransferPayload):
                 running=False,
                 progress=100,
                 message=(
-                    f"Base mise à jour : {result['added']} page(s) ajoutée(s), "
-                    f"{result['updated']} remplacée(s) (cycle {result['cycle']}, "
-                    f"{result['skipped']} page(s) sans référence ignorée(s))."
+                    f"Merge terminé (cycle {result['cycle']}) : "
+                    f"{result['updated']} page(s) mise(s) à jour, "
+                    f"{result['added']} page(s) ajoutée(s), "
+                    f"{result['skipped_no_ref']} page(s) sans référence ignorée(s), "
+                    f"{result['skipped_older_amdt']} page(s) en regard non fusionnée(s)."
                 ),
             )
         except Exception as err:
             set_job(
                 running=False,
                 progress=0,
-                message="Erreur pendant le transfert vers la base.",
+                message="Erreur pendant le merge vers la base.",
                 error=str(err),
             )
 
     threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True}
+    return {"ok": True, "cycle": cycle_label}
 
 
 @app.delete("/api/base")

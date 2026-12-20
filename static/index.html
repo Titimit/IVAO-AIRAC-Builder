@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-3"
+    href="/static/style.css?v=cmp2-6"
   />
 </head>
 
@@ -414,16 +414,7 @@
             class="btn btn-primary"
             type="button"
           >
-            📥 Importer le PDF de base
-          </button>
-
-          <button
-            id="transferBaseBtn"
-            class="btn btn-warn-soft"
-            type="button"
-            disabled
-          >
-            ⇥ Transférer vers la base
+            Importer le PDF de Base
           </button>
 
           <button
@@ -440,8 +431,9 @@
           class="base-hint"
         >
           L'import découpe le gros PDF page par page (image + texte).
-          À chaque analyse d'amendement, « Transférer vers la base »
-          la met à jour avec les pages du dernier cycle.
+          À chaque analyse d'amendement, la carte « Merge vers la base
+          de référence » (onglet Vue d'ensemble) met à jour la base
+          avec les pages du dernier cycle.
         </div>
       </section>
     </div>
@@ -559,6 +551,110 @@
         id="kpiGrid"
         class="kpi-grid"
       ></div>
+
+
+      <!-- Merge vers la base de référence -->
+      <div
+        id="mergeCard"
+        class="card merge-card"
+      >
+        <h3>
+          Merge vers la Base de référence
+
+          <span
+            id="mergeStateBadge"
+            class="merge-state-badge"
+          ></span>
+
+          <small>
+            — fusionne toutes les pages de cette analyse (y compris les
+            modifs écartées) dans la Base.
+          </small>
+        </h3>
+
+        <div class="merge-controls">
+          <label for="mergeCycleInput">
+            Cycle AIRAC à merger
+          </label>
+
+          <input
+            id="mergeCycleInput"
+            class="merge-cycle-input"
+            placeholder="ex. 13/2026"
+            maxlength="12"
+          />
+
+          <button
+            id="mergePreviewBtn"
+            class="btn-restore"
+          >
+            Préanalyser le merge
+          </button>
+        </div>
+
+        <div
+          id="mergeProgressBox"
+          class="merge-progress hidden"
+        >
+          <div class="merge-progress-track">
+            <div
+              id="mergeProgressFill"
+              class="merge-progress-fill"
+            ></div>
+          </div>
+
+          <div class="merge-progress-row">
+            <span class="spinner"></span>
+
+            <span id="mergeProgressMsg">
+              Merge en cours…
+            </span>
+
+            <span id="mergeProgressPct">
+              0 %
+            </span>
+          </div>
+        </div>
+
+        <div
+          id="mergeSummaryLine"
+          class="merge-summary hidden"
+        ></div>
+
+        <details
+          id="mergeHistoryBox"
+          class="merge-history"
+        >
+          <summary>
+            Historique des merges
+          </summary>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th>Date</th>
+                <th>Opération</th>
+                <th>Source</th>
+                <th>Ajoutées</th>
+                <th>Mises à jour</th>
+                <th>Ignorées</th>
+              </tr>
+            </thead>
+
+            <tbody id="mergeHistoryBody">
+              <tr>
+                <td
+                  colspan="7"
+                  class="empty-table-message"
+                >
+                  Aucune opération pour l’instant.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      </div>
 
       <!-- Résumés -->
       <div class="overview-tables">
@@ -1123,6 +1219,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-3"></script>
+  <script src="/static/app.js?v=cmp2-6"></script>
 </body>
 </html>

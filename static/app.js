@@ -777,6 +777,7 @@ function badgeHtml(label) {
 async function init() {
   setupHomeEvents();
   setupBaseEvents();
+  setupMergeEvents();
   setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
@@ -1326,10 +1327,17 @@ async function loadSession() {
 
   closeGlobalSearch();
 
+  /* Le champ cycle reflète TOUJOURS l'analyse ouverte : on le vide pour
+     ne jamais garder la valeur saisie sur une analyse précédente — le
+     remplissage dans refreshMergeCard remet ensuite le cycle courant,
+     et le placeholder « ex. 13/2026 » guide le format si on l'efface. */
+  $("mergeCycleInput").value = "";
+
   refreshCounters();
   renderOverview();
   renderBulletinInventory();
   switchTab(activeTab);
+  refreshMergeCard();
 }
 
 
@@ -1513,7 +1521,6 @@ function updateAnalysisButtons() {
     "reanalyzeBtn",
     "resetTrackingBtn",
     "deleteAnalysisBtn",
-    "transferBaseBtn",
   ].forEach((id) => {
     $(id).disabled = !hasSelection;
   });
@@ -4386,7 +4393,10 @@ function renderBasePanel() {
     banner.textContent =
       `📦 La base est au cycle ${baseStatus.cycle} ` +
       `(${baseStatus.page_count} pages) : aucun transfert ` +
-      `pour le cycle ${baseStatus.current_month} en cours. ` +
+      `pour le cycle ${
+        baseStatus.current_cycle ||
+        baseStatus.current_month
+      } en cours. ` +
       `Pense à la mettre à jour depuis une analyse.`;
   } else {
     banner.classList.add("hidden");
@@ -4406,17 +4416,19 @@ function promptCycleDialog({
   detail,
   confirmLabel,
 }) {
-  const currentMonth =
-    (baseStatus && baseStatus.current_month) ||
-    new Date().getMonth() + 1;
+  const now = new Date();
+
+  const currentCycle =
+    (baseStatus && baseStatus.current_cycle) ||
+    `${now.getMonth() + 1}/${now.getFullYear()}`;
 
   return showDialog({
     title,
     message,
     detail,
     input: {
-      value: String(currentMonth),
-      placeholder: "12",
+      value: String(currentCycle),
+      placeholder: "12/2026",
     },
     buttons: [
       {
@@ -4431,6 +4443,572 @@ function promptCycleDialog({
       },
     ],
   });
+}
+
+
+/* ==========================================================================
+   MERGE VERS LA BASE DE RÉFÉRENCE (VUE D'ENSEMBLE)
+   ========================================================================== */
+
+function mergeOpLabel(type) {
+  if (type === "import") {
+    return "Import initial";
+  }
+
+  if (type === "transfer") {
+    return "Transfert";
+  }
+
+  return "Merge";
+}
+
+
+function mergeOpCounts(op) {
+  if (op.type === "import") {
+    return {
+      added: op.pages ?? 0,
+      updated: "—",
+      skipped: "—",
+    };
+  }
+
+  return {
+    added: op.pages_added ?? 0,
+    updated: op.pages_updated ?? 0,
+    skipped: op.pages_skipped ?? 0,
+  };
+}
+
+
+function analysisCycleLabel() {
+  const raw = String(
+    (sessionData &&
+      sessionData.meta &&
+      sessionData.meta.full_cycle) ||
+    ""
+  ).trim();
+
+  const match = raw.match(
+    /^(\d{1,2})(?:\s*\/\s*(\d{4}))?$/
+  );
+
+  if (!match) {
+    return "";
+  }
+
+  return (
+    `${match[1].padStart(2, "0")}/` +
+    `${match[2] || new Date().getFullYear()}`
+  );
+}
+
+
+function renderMergeState(history) {
+  const card = $("mergeCard");
+  const badge = $("mergeStateBadge");
+  const button = $("mergePreviewBtn");
+
+  card.classList.remove(
+    "state-todo",
+    "state-done"
+  );
+
+  badge.classList.remove(
+    "is-todo",
+    "is-done"
+  );
+
+  const analysisLabel =
+    analysisCycleLabel();
+
+  if (!analysisLabel) {
+    badge.classList.add("hidden");
+    button.dataset.idleLabel =
+      "Préanalyser le merge";
+    return;
+  }
+
+  const baseYear = Number(
+    String(
+      (history && history.cycle) || ""
+    ).split("/")[1]
+  ) || 0;
+
+  const baseNum =
+    (history && history.loaded &&
+      Number(history.cycle_num)) ||
+    0;
+
+  const analysisYear = Number(
+    analysisLabel.split("/")[1]
+  );
+
+  const analysisNum = Number(
+    analysisLabel.split("/")[0]
+  );
+
+  /* La base couvre-t-elle déjà ce cycle (ou au-delà) ? */
+  const isDone = Boolean(
+    baseNum &&
+      (baseYear > analysisYear ||
+        (baseYear === analysisYear &&
+          baseNum >= analysisNum))
+  );
+
+  if (!baseNum) {
+    badge.textContent =
+      `⬤ Base absente — merger le cycle ` +
+      `${analysisLabel}`;
+    badge.classList.add("is-todo");
+  } else if (!isDone) {
+    badge.textContent =
+      `⬤ Cycle ${analysisLabel} à merger`;
+    badge.classList.add("is-todo");
+  } else {
+    const op = ((history && history.ops) || []).find(
+      (candidate) =>
+        candidate.cycle === analysisLabel
+    );
+
+    let when = "";
+
+    const atMatch = String(
+      (op && op.at) || ""
+    ).match(
+      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
+    );
+
+    if (atMatch) {
+      when =
+        ` — mergé le ${atMatch[3]}/${atMatch[2]}` +
+        ` à ${atMatch[4]}:${atMatch[5]}`;
+    }
+
+    badge.textContent =
+      `✓ Cycle ${analysisLabel} dans la base` +
+      when;
+    badge.classList.add("is-done");
+  }
+
+  badge.classList.remove("hidden");
+
+  card.classList.add(
+    isDone ? "state-done" : "state-todo"
+  );
+
+  button.dataset.idleLabel = isDone
+    ? "Re-merger ce cycle"
+    : "Préanalyser le merge";
+
+  if (!button.disabled) {
+    button.textContent =
+      button.dataset.idleLabel;
+  }
+}
+
+
+function setPreviewRunning(running) {
+  const button = $("mergePreviewBtn");
+
+  if (running) {
+    button.disabled = true;
+    $("mergeCycleInput").disabled = true;
+    button.innerHTML =
+      `<span class="spinner"></span> ` +
+      "Aperçu en cours…";
+  } else {
+    button.disabled = false;
+    $("mergeCycleInput").disabled = false;
+    setMergeRunning(false);
+  }
+}
+
+
+async function refreshMergeCard() {
+  if (!sessionData) {
+    return;
+  }
+
+  const cycleInput = $("mergeCycleInput");
+
+  const detected =
+    (sessionData.meta &&
+      sessionData.meta.full_cycle) ||
+    "";
+
+  if (!cycleInput.value && detected) {
+    cycleInput.value = detected;
+  }
+
+  try {
+    const response = await fetch(
+      "/api/base/history"
+    );
+
+    const history = await response
+      .json()
+      .catch(() => ({}));
+
+    const ops = history.ops || [];
+
+    $("mergeHistoryBody").innerHTML = ops.length
+      ? ops
+          .map((op) => {
+            const counts = mergeOpCounts(op);
+
+            return `
+              <tr>
+                <td>${esc(op.cycle || "—")}</td>
+                <td>${esc(
+                  String(op.at || "")
+                    .replace("T", " ")
+                    .slice(0, 16)
+                )}</td>
+                <td>${esc(
+                  mergeOpLabel(op.type)
+                )}</td>
+                <td>${esc(op.source || "—")}</td>
+                <td>${esc(String(counts.added))}</td>
+                <td>${esc(
+                  String(counts.updated)
+                )}</td>
+                <td>${esc(
+                  String(counts.skipped)
+                )}</td>
+              </tr>
+            `;
+          })
+          .join("")
+      : `
+          <tr>
+            <td
+              colspan="7"
+              class="empty-table-message"
+            >
+              Aucune opération pour l’instant.
+            </td>
+          </tr>
+        `;
+
+    const summary = $("mergeSummaryLine");
+
+    if (history.loaded) {
+      summary.textContent =
+        `Base : cycle ${history.cycle || "—"}` +
+        ` — ${history.page_count || 0} page(s).` +
+        (ops.length
+          ? ` Dernière opération : ${
+              mergeOpLabel(ops[0].type)
+            } (${ops[0].cycle || "—"}).`
+          : "");
+
+      summary.classList.remove("hidden");
+    } else {
+      summary.classList.add("hidden");
+    }
+
+    renderMergeState(history);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function setMergeRunning(running) {
+  const button = $("mergePreviewBtn");
+
+  if (running) {
+    button.disabled = true;
+    button.dataset.idleLabel =
+      button.dataset.idleLabel ||
+      button.textContent;
+    button.textContent = "⏳ Merge en cours…";
+  } else {
+    button.disabled = false;
+    button.textContent =
+      button.dataset.idleLabel ||
+      "Préanalyser le merge";
+  }
+}
+
+
+function updateMergeProgress(status) {
+  const pct = Math.max(
+    0,
+    Math.min(100, Number(status.progress) || 0)
+  );
+
+  $("mergeProgressFill").style.width =
+    `${pct}%`;
+
+  $("mergeProgressPct").textContent =
+    `${Math.round(pct)} %`;
+
+  $("mergeProgressMsg").textContent =
+    status.message || "Merge en cours…";
+}
+
+
+function flashMergeCard(kind) {
+  const card = $("mergeCard");
+
+  card.classList.remove(
+    "flash-ok",
+    "flash-error"
+  );
+
+  /* Reflow : rejoue l'animation même si elle vient de se terminer. */
+  void card.offsetWidth;
+
+  card.classList.add(
+    kind === "error" ? "flash-error" : "flash-ok"
+  );
+
+  window.setTimeout(() => {
+    card.classList.remove(
+      "flash-ok",
+      "flash-error"
+    );
+  }, 1600);
+}
+
+
+function finishMergeRun(status) {
+  $("mergeProgressBox").classList.add(
+    "hidden"
+  );
+
+  setMergeRunning(false);
+
+  if (status && status.error) {
+    flashMergeCard("error");
+
+    showDialog({
+      title: "Merge impossible",
+      message: status.error,
+      detail:
+        "La Base n'a pas été laissée dans un " +
+        "état incohérent (une opération " +
+        "interrompue est reprise automatiquement).",
+    });
+
+    return;
+  }
+
+  flashMergeCard("ok");
+
+  refreshBaseStatus();
+
+  refreshMergeCard().then(() => {
+    const summary = $("mergeSummaryLine");
+
+    summary.classList.remove("slide-in");
+    void summary.offsetWidth;
+    summary.classList.add("slide-in");
+
+    const firstRow = $(
+      "mergeHistoryBody"
+    ).querySelector("tr");
+
+    if (firstRow) {
+      firstRow.classList.add("row-new");
+    }
+  });
+}
+
+
+function pollMergeRun() {
+  const timer = window.setInterval(
+    async () => {
+      try {
+        const response = await fetch(
+          "/api/status"
+        );
+
+        const status = await response.json();
+
+        updateMergeProgress(status);
+
+        if (!status.running) {
+          window.clearInterval(timer);
+          finishMergeRun(status);
+        }
+      } catch (error) {
+        window.clearInterval(timer);
+
+        finishMergeRun({
+          error:
+            (error && error.message) ||
+            "Erreur de suivi du merge.",
+        });
+      }
+    },
+    600
+  );
+}
+
+
+function setupMergeEvents() {
+  $("mergePreviewBtn").addEventListener(
+    "click",
+    async () => {
+      if (!sessionData) {
+        return;
+      }
+
+      const cycle = $("mergeCycleInput")
+        .value.trim();
+
+      if (!cycle) {
+        await showDialog({
+          title: "Cycle requis",
+          message:
+            "Précisez le numéro de cycle AIRAC " +
+            "en cours de fusion (ex. « 13/2026 ») " +
+            "avant de lancer le merge.",
+          detail:
+            "Ce cycle identifie les données " +
+            "ajoutées dans la Base et alimente " +
+            "le rappel de mise à jour.",
+        });
+
+        return;
+      }
+
+      let preview;
+
+      setPreviewRunning(true);
+
+      try {
+        const response = await fetch(
+          "/api/base/merge/preview",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              analysis_id: sessionData.session_id,
+              cycle,
+            }),
+          }
+        );
+
+        preview = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            preview.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+      } catch (error) {
+        setPreviewRunning(false);
+
+        await showDialog({
+          title: "Aperçu du merge impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+
+        return;
+      }
+
+      setPreviewRunning(false);
+
+      const answer = await showDialog({
+        title: "Confirmer le merge",
+        message:
+          `Cycle ${preview.cycle} — ` +
+          `${preview.to_update} page(s) seront ` +
+          "mises à jour (écrasées), " +
+          `${preview.to_add} page(s) ajoutée(s), ` +
+          `${preview.ignored_no_ref} page(s) sans ` +
+          "référence ignorée(s), " +
+          `${preview.ignored_older_amdt} page(s) en ` +
+          "regard non fusionnée(s)." +
+          (preview.base_exists
+            ? ""
+            : " La base sera créée."),
+        detail:
+          (preview.warning
+            ? `⚠ ${preview.warning}`
+            : "") ||
+          "Cette opération remplace les pages " +
+            "existantes de la base et est exécutée " +
+            "en un seul bloc, toutes les pages " +
+            "d'un coup.",
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+          },
+          {
+            id: "ok",
+            label: "Confirmer le merge",
+            kind: "primary",
+          },
+        ],
+      });
+
+      if (answer.button !== "ok") {
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          "/api/base/merge",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              analysis_id: sessionData.session_id,
+              cycle,
+            }),
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        $("mergeProgressFill").style.width =
+          "0%";
+
+        $("mergeProgressPct").textContent =
+          "0 %";
+
+        $("mergeProgressMsg").textContent =
+          "Préparation du merge…";
+
+        $("mergeProgressBox").classList.remove(
+          "hidden"
+        );
+
+        setMergeRunning(true);
+        pollMergeRun();
+      } catch (error) {
+        await showDialog({
+          title: "Merge impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
 }
 
 
@@ -4502,85 +5080,6 @@ function setupBaseEvents() {
       } catch (error) {
         await showDialog({
           title: "Import impossible",
-          message:
-            (error && error.message) ||
-            "Erreur inattendue.",
-        });
-      }
-    }
-  );
-
-  $("transferBaseBtn").addEventListener(
-    "click",
-    async () => {
-      if (!selectedAnalysisId) {
-        return;
-      }
-
-      const entry = (
-        catalogData.analyses || []
-      ).find(
-        (candidate) =>
-          candidate.analysis_id ===
-          selectedAnalysisId
-      );
-
-      const answer = await promptCycleDialog({
-        title:
-          "Transférer les pages vers la base",
-        message:
-          "Les pages de cette analyse remplacent " +
-          "la base aux mêmes références et " +
-          "complètent la base ailleurs.",
-        detail:
-          `Analyse : ${
-            (entry && entry.filename) ||
-            selectedAnalysisId
-          }. À quel numéro de cycle AIRAC ` +
-          "correspond ce transfert ?",
-        confirmLabel: "Transférer",
-      });
-
-      if (answer.button !== "ok") {
-        return;
-      }
-
-      try {
-        const response = await fetch(
-          "/api/base/transfer",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              analysis_id: selectedAnalysisId,
-              cycle: (answer.input || "").trim(),
-            }),
-          }
-        );
-
-        const result = await response
-          .json()
-          .catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(
-            result.detail ||
-              `Erreur ${response.status}`
-          );
-        }
-
-        $("progressBox").classList.remove(
-          "hidden"
-        );
-
-        startPolling(false, async () => {
-          await refreshBaseStatus();
-        });
-      } catch (error) {
-        await showDialog({
-          title: "Transfert impossible",
           message:
             (error && error.message) ||
             "Erreur inattendue.",
