@@ -4676,6 +4676,8 @@ function actionButtons(row) {
         ✓
       </button>
 
+      ${regenButtonHtml(row)}
+
       ${compareButtonHtml(row)}
 
       <button
@@ -4915,7 +4917,6 @@ function renderEnrouteTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
-              ${regenButtonHtml(row)}
             </td>
 
             <td>
@@ -5018,7 +5019,6 @@ function renderAirportTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
-              ${regenButtonHtml(row)}
             </td>
 
             <td>
@@ -5107,10 +5107,10 @@ function renderCheckedTable(
                     row.extrait_brut
                       .slice(0, 150)
                   )}
-                  ${regenButtonHtml(row)}
                 </td>
 
                 <td>
+                  ${regenButtonHtml(row)}
                   ${compareButtonHtml(row)}
                   <button
                     class="btn-restore"
@@ -5208,10 +5208,10 @@ function renderExcludedTable(
                 row.extrait_brut
                   .slice(0, 150)
               )}
-              ${regenButtonHtml(row)}
             </td>
 
             <td>
+              ${regenButtonHtml(row)}
               ${compareButtonHtml(row)}
               <button
                 class="btn-restore"

@@ -612,8 +612,14 @@ body {
   font-size: 13px;
   cursor: pointer;
   transition: 0.15s;
-  margin-left: 6px;
+  margin-right: 6px;
   vertical-align: middle;
+}
+
+/* Dans le groupe d'actions de la ligne : espaces réguliers */
+.row-actions .regen-btn,
+.row-actions .btn-cmp {
+  margin: 0;
 }
 
 .regen-btn:hover:not(:disabled) {
