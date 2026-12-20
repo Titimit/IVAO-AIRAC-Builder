@@ -50,7 +50,6 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 
 
-- Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
 
 - Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
