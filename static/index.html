@@ -235,21 +235,21 @@
       </h3>
 
       <div class="settings-card">
-        <div
-          id="aiKeyRow"
-          class="settings-row settings-row-action"
-          role="button"
-          tabindex="0"
-        >
+        <div class="settings-row settings-row-stacked">
           <div>
             <div class="settings-row-label">
               🔑 Clé API
             </div>
 
-            <div class="settings-row-value">
-              <span id="aiKeyMasked">
-                ••••••••••••
-              </span>
+            <div class="settings-key-line">
+              <input
+                id="aiKeyInput"
+                class="settings-key-input is-masked"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Clique pour saisir une clé (AIza…)"
+              />
 
               <span
                 id="aiKeyStatus"
@@ -258,26 +258,17 @@
                 …
               </span>
             </div>
-          </div>
 
-          <span class="settings-row-chevron">
-            ›
-          </span>
+            <div class="settings-row-help">
+              Clique sur la ligne pour modifier la clé.
+            </div>
+          </div>
         </div>
 
         <div
           id="aiKeyEditor"
           class="settings-ai-editor hidden"
         >
-          <input
-            id="aiKeyInput"
-            class="settings-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="GEMINI_API_KEY=AIza…"
-          />
-
           <div class="settings-ai-actions">
             <button
               id="aiKeyTestBtn"
@@ -308,8 +299,7 @@
             id="aiKeyTestResult"
             class="settings-ai-result hidden"
           ></div>
-        </div>
-      </div>
+              </div>
 
       <!-- RECHERCHE -->
       <h3 class="settings-section-title">

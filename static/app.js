@@ -1495,9 +1495,12 @@ async function refreshAiKeyRow() {
 
   const state = aiKeyState || {};
 
+  const input = $("aiKeyInput");
+
+  input.value = state.key || "";
+
   if (state.present) {
-    $("aiKeyMasked").textContent =
-      state.masked || "••••••••";
+    input.classList.add("is-masked");
 
     $("aiKeyStatus").textContent =
       "● Clé configurée";
@@ -1505,28 +1508,44 @@ async function refreshAiKeyRow() {
     $("aiKeyStatus").className =
       "settings-pill settings-pill-ok";
   } else {
-    $("aiKeyMasked").textContent =
-      "Aucune clé configurée";
+    input.classList.remove("is-masked");
 
     $("aiKeyStatus").textContent = "○ absente";
 
     $("aiKeyStatus").className =
       "settings-pill settings-pill-warn";
   }
+
+  $("aiKeyEditor").classList.add("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
 }
 
 
-function openAiKeyEditor() {
+function enterAiKeyEditMode() {
+  const input = $("aiKeyInput");
+
+  input.classList.remove("is-masked");
+
   $("aiKeyEditor").classList.remove("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
+}
+
+
+function exitAiKeyEditMode() {
+  $("aiKeyEditor").classList.add("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
 
   const input = $("aiKeyInput");
 
   input.value =
     (aiKeyState && aiKeyState.key) || "";
 
-  input.focus();
-
-  $("aiKeyTestResult").classList.add("hidden");
+  if (aiKeyState && aiKeyState.present) {
+    input.classList.add("is-masked");
+  }
 }
 
 
@@ -1572,22 +1591,20 @@ function setupSettingsPanel() {
     }
   );
 
-  const aiRow = $("aiKeyRow");
-
-  aiRow.addEventListener(
-    "click",
-    openAiKeyEditor
+  /* Une ligne floutée au repos ; un clic rend la clé lisible et
+     modifiable directement (aucune étape « révéler »). */
+  $("aiKeyInput").addEventListener(
+    "focus",
+    enterAiKeyEditMode
   );
 
-  aiRow.addEventListener(
+  $("aiKeyInput").addEventListener(
     "keydown",
     (event) => {
-      if (
-        event.key === "Enter" ||
-        event.key === " "
-      ) {
+      if (event.key === "Escape") {
         event.preventDefault();
-        openAiKeyEditor();
+        exitAiKeyEditMode();
+        $("aiKeyInput").blur();
       }
     }
   );
@@ -1595,10 +1612,8 @@ function setupSettingsPanel() {
   $("aiKeyCancelBtn").addEventListener(
     "click",
     () => {
-      $("aiKeyEditor").classList.add("hidden");
-      $("aiKeyTestResult").classList.add(
-        "hidden"
-      );
+      exitAiKeyEditMode();
+      $("aiKeyInput").blur();
     }
   );
 
@@ -1696,9 +1711,9 @@ function setupSettingsPanel() {
           );
         }
 
-        $("aiKeyEditor").classList.add("hidden");
-
         await refreshAiKeyRow();
+
+        $("aiKeyInput").blur();
       } catch (error) {
         await showDialog({
           title: "Enregistrement impossible",
@@ -2248,6 +2263,13 @@ function showDialog({
     if (oldTextarea) {
       oldTextarea.remove();
     }
+
+    backdrop
+      .querySelector(".dialog-card")
+      .classList.toggle(
+        "dialog-card-wide",
+        Boolean(textarea)
+      );
 
     let inputElement = null;
 
