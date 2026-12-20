@@ -1708,8 +1708,10 @@ body.split-resizing img {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* Dialogue modal : AU-DESSUS du panneau Paramètres (z 70) —
+     son fond assombrit tout, jamais coupé par un panneau. */
+  z-index: 90;
   padding: 24px;
-  z-index: 60;
 }
 
 .dialog-card {
