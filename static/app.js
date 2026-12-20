@@ -4524,7 +4524,7 @@ function renderMergeState(history) {
   if (!analysisLabel) {
     badge.classList.add("hidden");
     button.dataset.idleLabel =
-      "Prévisualiser le merge";
+      "Préanalyser le merge";
     return;
   }
 
@@ -4598,7 +4598,7 @@ function renderMergeState(history) {
 
   button.dataset.idleLabel = isDone
     ? "Re-merger ce cycle"
-    : "Prévisualiser le merge";
+    : "Préanalyser le merge";
 
   if (!button.disabled) {
     button.textContent =
@@ -4727,7 +4727,7 @@ function setMergeRunning(running) {
     button.disabled = false;
     button.textContent =
       button.dataset.idleLabel ||
-      "Prévisualiser le merge";
+      "Préanalyser le merge";
   }
 }
 
@@ -4787,7 +4787,7 @@ function finishMergeRun(status) {
       title: "Merge impossible",
       message: status.error,
       detail:
-        "La base n'a pas été laissée dans un " +
+        "La Base n'a pas été laissée dans un " +
         "état incohérent (une opération " +
         "interrompue est reprise automatiquement).",
     });
@@ -4868,7 +4868,7 @@ function setupMergeEvents() {
             "avant de lancer le merge.",
           detail:
             "Ce cycle identifie les données " +
-            "ajoutées dans la base et alimente " +
+            "ajoutées dans la Base et alimente " +
             "le rappel de mise à jour.",
         });
 
