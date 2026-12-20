@@ -36,6 +36,8 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 // - - ajouter d'une option qui permet de comparer la page avec celle du sia du cycle précédent pour que l'IA puisse comparer la nouvelle page avec l'ancienne et ainsi me donner exactement le changement et ce qu'il y avait avant. Pour cela, il y a moyen de récupérer le pdf du cycle airac précédent complet pour pouvoir récupérer la page concernée et la comparer avec la nouvelle qui est dans l'amendement. Pour repérer et trouver une page dans l’amendement, on peut utiliser la référence de la page qui est marquée en haut à droite de la page et ce pour chaque page du PDF, grâce à cette référence, on peut prendre la page exacte du précédent PDF et celle du nouveau et demander a l’IA lorsqu’elle fait sa synthèse de comparer les deux versions pour me dire précisément quel est le changement et quelles valeurs il y avait avant.
 
 
+- Rajouter le systeme : quand on est dans une analyse d'amendement, on doit avoir un bouton/un espace/zone dans la catégorie "vue d'ensemble" pour pouvoir faire le transfert et la maj de la base avec les nouvelles pages du nouveau cycle : Dans cette option, on le script doit prendre l'ensemble des pages de l'amendement, meme celle qui n'ont pas été prise en compte ou meme mise dans la catégorie "écarté", et faire un remplacement dans la base actuelle de toutes ces pages. Il faut que tu vois ca un peu comme un merge de branche sur un projet github, cette option doit permettre de pouvoir merge sur la base, toutes les nouvelles pages et maj de page en écrasant celle qui était deja la et en rajoutant les nouvelles. Aussi, au moment de faire le merge, on doit pouvoir préciser a l'app quelle cycle on est en train de merge pour que l'app sache qu'on est en train de rajouter les données de tel cycle.(Je propose qu'on ait une liste avec un petit historique des merges de cycle qui ont été fait sur la base depuis ca création).
+
 - Un Onglet : Paramètres dans le menu de démarage. un accès aux paramètres est pertinent, surtout parce que plusieurs réglages deviennent importants. Je voudrais que dans le bandeau bleu, en haut, il y ait un bouton/icon de paramètre. Quand on clique dessus, un menu apparait par la droite. Lorsque le menu apparait par la droite, le reste de page du menu de démarage, s'assombri un peu pour mettre en évidence le menu de paramètre. Dans ce menu, ca doit etre un menu de paramètre qui permet de règler plusieurs valeurs et accèder a plusieurs variables, ces différentes variables doivent etre présentés en ligne selon le format d'onglet de paramètre, c'est a dire, un onglet vertical sur la droite de l'écran :
     * liste des terrains militaires : Pour cette variable, on doit pouvoir cliquer dans un champs et cela doit nous ouvrir une fenetre avec l'editeur du fichier "aerodrome_militaire.txt" pour qu'on puisse le modifier et valider ensuite les modifs.
     * chapitres exclus : exactement la meme chose que pour la liste des terrains militaires.
@@ -45,9 +47,10 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
     * Déplacer dans ce menu de paramètre toute la partie liée à la gestion la Base de référence : La partie pour l'import et la gestion du pdf. Il faut aussi rajouter l'indicatif de progression d'importation à cet endroit mais l'afficher uniquement quand on fait un import depuis cet onglet paramètre. On peut par contre, enlever le bouton pour transfèrer vers la base parce que ce bouton et le systeme qui va avec devra etre placer à l'intérieur de l'editeur d'analyse d'amendement pour pouvoir, une fois l'analyse terminer, faire le transfert des pages de cet amendement directement dans la base depuis l'analyse de cet amendement.
 
 
+
+
+
 - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
-
-
 
 
 - Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
