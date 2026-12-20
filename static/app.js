@@ -1149,15 +1149,10 @@ function startPolling(
           $("liveBannerMsg").textContent =
             `${status.message} (${status.progress}%)`;
         } else if (target === "settings") {
-          $("settingsImportProgress").classList.remove(
-            "hidden"
+          setSettingsImportRunning(
+            status.progress,
+            status.message
           );
-
-          $("settingsImportFill").style.width =
-            `${status.progress}%`;
-
-          $("settingsImportMsg").textContent =
-            status.message;
         } else {
           $("progressBox").classList.remove(
             "hidden"
@@ -1174,11 +1169,10 @@ function startPolling(
           clearInterval(pollTimer);
 
           if (target === "settings") {
-            window.setTimeout(() => {
-              $("settingsImportProgress").classList.add(
-                "hidden"
-              );
-            }, 8000);
+            setSettingsImportDone(
+              !status.error,
+              status.error || status.message
+            );
           }
 
           $("liveBanner").classList.add(
@@ -1319,6 +1313,116 @@ function closeSettings() {
     panel.classList.add("hidden");
     backdrop.classList.add("hidden");
   }, SETTINGS_CLOSE_MS);
+}
+
+
+function setSettingsImportRunning(
+  progress,
+  message
+) {
+  $("settingsImportProgress").classList.remove(
+    "hidden"
+  );
+
+  const icon = $("settingsImportIcon");
+
+  icon.textContent = "⏳";
+  icon.classList.remove(
+    "is-done",
+    "is-error"
+  );
+  icon.classList.add("is-running");
+
+  $("settingsImportTitle").textContent =
+    "Import de la base en cours…";
+
+  const fill = $("settingsImportFill");
+
+  fill.classList.remove(
+    "is-done",
+    "is-error"
+  );
+  fill.classList.add("is-running");
+  fill.style.width = `${progress}%`;
+
+  $("settingsImportPct").textContent =
+    `${progress} %`;
+
+  $("settingsImportMsg").textContent =
+    message || "";
+}
+
+
+function setSettingsImportPrep() {
+  setSettingsImportRunning(
+    0,
+    "Envoi du PDF en cours…"
+  );
+
+  $("settingsImportTitle").textContent =
+    "Préparation de l'import…";
+}
+
+
+function setSettingsImportDone(ok, message) {
+  const icon = $("settingsImportIcon");
+
+  icon.classList.remove("is-running");
+
+  const fill = $("settingsImportFill");
+
+  fill.classList.remove("is-running");
+
+  if (ok) {
+    icon.textContent = "✓";
+    icon.classList.add("is-done");
+
+    $("settingsImportTitle").textContent =
+      "Import terminé";
+
+    fill.classList.add("is-done");
+    fill.style.width = "100%";
+
+    $("settingsImportPct").textContent =
+      "100 %";
+  } else {
+    icon.textContent = "✕";
+    icon.classList.add("is-error");
+
+    $("settingsImportTitle").textContent =
+      "Import interrompu";
+
+    fill.classList.add("is-error");
+  }
+
+  $("settingsImportMsg").textContent =
+    message || "";
+
+  /* Le bilan reste lisible quelques secondes, puis la zone se referme. */
+  window.setTimeout(() => {
+    $("settingsImportProgress").classList.add(
+      "hidden"
+    );
+
+    fill.classList.remove(
+      "is-done",
+      "is-error"
+    );
+    fill.style.width = "0%";
+
+    icon.classList.remove(
+      "is-done",
+      "is-error"
+    );
+    icon.textContent = "⏳";
+
+    $("settingsImportTitle").textContent =
+      "Préparation de l'import…";
+
+    $("settingsImportPct").textContent = "0 %";
+
+    $("settingsImportMsg").textContent = "";
+  }, 8000);
 }
 
 
@@ -5691,6 +5795,8 @@ function setupBaseEvents() {
         (answer.input || "").trim()
       );
 
+      setSettingsImportPrep();
+
       try {
         const response = await fetch(
           "/api/base/import",
@@ -5711,10 +5817,6 @@ function setupBaseEvents() {
           );
         }
 
-        $("settingsImportProgress").classList.remove(
-          "hidden"
-        );
-
         startPolling(
           false,
           async () => {
@@ -5723,6 +5825,12 @@ function setupBaseEvents() {
           "settings"
         );
       } catch (error) {
+        setSettingsImportDone(
+          false,
+          (error && error.message) ||
+            "Erreur inattendue."
+        );
+
         await showDialog({
           title: "Import impossible",
           message:
