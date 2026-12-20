@@ -1327,6 +1327,12 @@ async function loadSession() {
 
   closeGlobalSearch();
 
+  /* Le champ cycle reflète TOUJOURS l'analyse ouverte : on le vide pour
+     ne jamais garder la valeur saisie sur une analyse précédente — le
+     remplissage dans refreshMergeCard remet ensuite le cycle courant,
+     et le placeholder « ex. 13/2026 » guide le format si on l'efface. */
+  $("mergeCycleInput").value = "";
+
   refreshCounters();
   renderOverview();
   renderBulletinInventory();

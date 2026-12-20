@@ -1906,6 +1906,11 @@ body.split-resizing img {
   font-weight: 600;
 }
 
+.merge-cycle-input::placeholder {
+  color: #9ca3af;
+  opacity: 1;
+}
+
 .merge-summary {
   margin-top: 10px;
   padding: 8px 10px;
