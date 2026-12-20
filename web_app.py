@@ -1328,7 +1328,7 @@ def compare_item(uid: str):
             warning = (
                 "La page de la base porte la même date que celle de "
                 f"l'amendement ({entry['date_iso']}) : la base semble du même "
-                "cycle (mauvais PDF de base ?)."
+                "cycle."
             )
 
         base_image = None
