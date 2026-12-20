@@ -27,8 +27,11 @@ from airac_engine import (
     load_excluded_chapters,
     load_excluded_data_rules,
     load_military_oaci,
+    merge_pages_to_base,
     normalize_cycle,
+    preview_base_merge,
     recompute_summaries,
+    recover_pending_merge,
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
@@ -1040,6 +1043,15 @@ class BaseTransferPayload(BaseModel):
     cycle: str
 
 
+@app.on_event("startup")
+def _recover_base_merge_on_startup() -> None:
+    """Termine (ou annule) un merge de base interrompu par un crash."""
+    try:
+        recover_pending_merge(BASE_STORE)
+    except Exception:
+        pass
+
+
 def base_status_payload() -> dict:
     meta = load_base_meta(BASE_STORE) or {}
     loaded = bool(meta) and (BASE_STORE / "index.json").exists()
@@ -1158,9 +1170,10 @@ def api_base_transfer(body: BaseTransferPayload):
                 running=False,
                 progress=100,
                 message=(
-                    f"Base mise à jour : {result['added']} page(s) ajoutée(s), "
-                    f"{result['updated']} remplacée(s) (cycle {result['cycle']}, "
-                    f"{result['skipped']} page(s) sans référence ignorée(s))."
+                    f"Base mise à jour : {result['updated']} page(s) remplacée(s), "
+                    f"{result['added']} ajoutée(s) (cycle {result['cycle']}, "
+                    f"{result.get('skipped_no_ref', result['skipped'])} page(s) sans référence ignorée(s), "
+                    f"{result.get('skipped_older_amdt', 0)} page(s) en regard non fusionnée(s))."
                 ),
             )
         except Exception as err:
@@ -1173,6 +1186,120 @@ def api_base_transfer(body: BaseTransferPayload):
 
     threading.Thread(target=worker, daemon=True).start()
     return {"ok": True}
+
+
+def _validate_merge_request(body: BaseTransferPayload):
+    """Analyse + cycle validés pour tout merge ; erreurs HTTP explicites."""
+    session_path = analysis_session_file(body.analysis_id)
+    pdf_path = analysis_pdf_file(body.analysis_id)
+
+    if not session_path.exists() or not pdf_path.exists():
+        raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
+
+    cycle_label, cycle_num = normalize_cycle(body.cycle)
+    if not cycle_num:
+        raise HTTPException(
+            status_code=400,
+            detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
+        )
+
+    return pdf_path, cycle_label, cycle_num
+
+
+@app.get("/api/base/history")
+def api_base_history():
+    """Historique persistant des opérations sur la base (du plus récent au plus ancien)."""
+    recover_pending_merge(BASE_STORE)
+
+    meta = load_base_meta(BASE_STORE) or {}
+    ops = meta.get("ops") or []
+
+    return {
+        "loaded": bool(meta) and (BASE_STORE / "index.json").exists(),
+        "created_at": meta.get("created_at", ""),
+        "cycle": meta.get("cycle", ""),
+        "cycle_num": meta.get("cycle_num", 0),
+        "page_count": meta.get("page_count", 0),
+        "ops": list(reversed(ops)),
+    }
+
+
+@app.post("/api/base/merge/preview")
+def api_base_merge_preview(body: BaseTransferPayload):
+    """Aperçu du merge : compte les pages sans rien écrire (compteurs + avertissements)."""
+    recover_pending_merge(BASE_STORE)
+
+    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
+
+    counts = preview_base_merge(pdf_path, BASE_STORE)
+    meta = load_base_meta(BASE_STORE) or {}
+    base_exists = bool(meta) and (BASE_STORE / "index.json").exists()
+    base_cycle_num = int(meta.get("cycle_num") or 0)
+
+    warning = ""
+    if base_exists and base_cycle_num and cycle_num < base_cycle_num:
+        warning = (
+            f"Le cycle demandé ({cycle_label}) est plus ancien que le cycle "
+            f"actuel de la base ({meta.get('cycle')}) : ce merge peut écraser "
+            "des données plus récentes."
+        )
+
+    session = load_analysis_session(body.analysis_id)
+
+    return {
+        **counts,
+        "cycle": cycle_label,
+        "cycle_num": cycle_num,
+        "base_exists": base_exists,
+        "base_cycle": meta.get("cycle", ""),
+        "source_name": session.get("filename") or pdf_path.name,
+        "warning": warning,
+    }
+
+
+@app.post("/api/base/merge")
+def api_base_merge(body: BaseTransferPayload):
+    """Merge : fusionne toutes les pages de l'analyse dans la base, en un seul bloc."""
+    guard_no_running_job("Un traitement est déjà en cours.")
+    recover_pending_merge(BASE_STORE)
+
+    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
+
+    session = load_analysis_session(body.analysis_id)
+    source_name = session.get("filename") or pdf_path.name
+
+    set_job(running=True, progress=1, message="Merge des pages dans la base...", error=None)
+
+    def worker():
+        try:
+            result = merge_pages_to_base(
+                pdf_path,
+                BASE_STORE,
+                body.cycle,
+                on_progress=lambda p, m: set_job(progress=p, message=m),
+                source_name=source_name,
+            )
+            set_job(
+                running=False,
+                progress=100,
+                message=(
+                    f"Merge terminé (cycle {result['cycle']}) : "
+                    f"{result['updated']} page(s) mise(s) à jour, "
+                    f"{result['added']} page(s) ajoutée(s), "
+                    f"{result['skipped_no_ref']} page(s) sans référence ignorée(s), "
+                    f"{result['skipped_older_amdt']} page(s) en regard non fusionnée(s)."
+                ),
+            )
+        except Exception as err:
+            set_job(
+                running=False,
+                progress=0,
+                message="Erreur pendant le merge vers la base.",
+                error=str(err),
+            )
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "cycle": cycle_label}
 
 
 @app.delete("/api/base")

@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-3"
+    href="/static/style.css?v=cmp2-4"
   />
 </head>
 
@@ -554,6 +554,80 @@
       id="panel-overview"
       class="panel overview-panel"
     >
+      <!-- Merge vers la base de référence -->
+      <div
+        id="mergeCard"
+        class="card merge-card"
+      >
+        <h3>
+          🔄 Merge vers la base de référence
+
+          <small>
+            — fusionne toutes les pages de cette analyse (y compris les
+            modifs écartées) dans la base, en un seul bloc
+          </small>
+        </h3>
+
+        <div class="merge-controls">
+          <label for="mergeCycleInput">
+            Cycle AIRAC à merger
+          </label>
+
+          <input
+            id="mergeCycleInput"
+            class="merge-cycle-input"
+            placeholder="ex. 13/2026"
+            maxlength="12"
+          />
+
+          <button
+            id="mergePreviewBtn"
+            class="btn-restore"
+          >
+            Prévisualiser le merge
+          </button>
+        </div>
+
+        <div
+          id="mergeSummaryLine"
+          class="merge-summary hidden"
+        ></div>
+
+        <details
+          id="mergeHistoryBox"
+          class="merge-history"
+        >
+          <summary>
+            Historique des merges
+          </summary>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th>Date</th>
+                <th>Opération</th>
+                <th>Source</th>
+                <th>Ajoutées</th>
+                <th>Mises à jour</th>
+                <th>Ignorées</th>
+              </tr>
+            </thead>
+
+            <tbody id="mergeHistoryBody">
+              <tr>
+                <td
+                  colspan="7"
+                  class="empty-table-message"
+                >
+                  Aucune opération pour l’instant.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      </div>
+
       <!-- Indicateurs -->
       <div
         id="kpiGrid"
@@ -1123,6 +1197,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-3"></script>
+  <script src="/static/app.js?v=cmp2-4"></script>
 </body>
 </html>

@@ -777,6 +777,7 @@ function badgeHtml(label) {
 async function init() {
   setupHomeEvents();
   setupBaseEvents();
+  setupMergeEvents();
   setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
@@ -1330,6 +1331,7 @@ async function loadSession() {
   renderOverview();
   renderBulletinInventory();
   switchTab(activeTab);
+  refreshMergeCard();
 }
 
 
@@ -4431,6 +4433,279 @@ function promptCycleDialog({
       },
     ],
   });
+}
+
+
+/* ==========================================================================
+   MERGE VERS LA BASE DE RÉFÉRENCE (VUE D'ENSEMBLE)
+   ========================================================================== */
+
+function mergeOpLabel(type) {
+  if (type === "import") {
+    return "Import initial";
+  }
+
+  if (type === "transfer") {
+    return "Transfert";
+  }
+
+  return "Merge";
+}
+
+
+function mergeOpCounts(op) {
+  if (op.type === "import") {
+    return {
+      added: op.pages ?? 0,
+      updated: "—",
+      skipped: "—",
+    };
+  }
+
+  return {
+    added: op.pages_added ?? 0,
+    updated: op.pages_updated ?? 0,
+    skipped: op.pages_skipped ?? 0,
+  };
+}
+
+
+async function refreshMergeCard() {
+  if (!sessionData) {
+    return;
+  }
+
+  const cycleInput = $("mergeCycleInput");
+
+  const detected =
+    (sessionData.meta &&
+      sessionData.meta.full_cycle) ||
+    "";
+
+  if (!cycleInput.value && detected) {
+    cycleInput.value = detected;
+  }
+
+  try {
+    const response = await fetch(
+      "/api/base/history"
+    );
+
+    const history = await response
+      .json()
+      .catch(() => ({}));
+
+    const ops = history.ops || [];
+
+    $("mergeHistoryBody").innerHTML = ops.length
+      ? ops
+          .map((op) => {
+            const counts = mergeOpCounts(op);
+
+            return `
+              <tr>
+                <td>${esc(op.cycle || "—")}</td>
+                <td>${esc(
+                  String(op.at || "")
+                    .replace("T", " ")
+                    .slice(0, 16)
+                )}</td>
+                <td>${esc(
+                  mergeOpLabel(op.type)
+                )}</td>
+                <td>${esc(op.source || "—")}</td>
+                <td>${esc(String(counts.added))}</td>
+                <td>${esc(
+                  String(counts.updated)
+                )}</td>
+                <td>${esc(
+                  String(counts.skipped)
+                )}</td>
+              </tr>
+            `;
+          })
+          .join("")
+      : `
+          <tr>
+            <td
+              colspan="7"
+              class="empty-table-message"
+            >
+              Aucune opération pour l’instant.
+            </td>
+          </tr>
+        `;
+
+    const summary = $("mergeSummaryLine");
+
+    if (history.loaded) {
+      summary.textContent =
+        `Base : cycle ${history.cycle || "—"}` +
+        ` — ${history.page_count || 0} page(s).` +
+        (ops.length
+          ? ` Dernière opération : ${
+              mergeOpLabel(ops[0].type)
+            } (${ops[0].cycle || "—"}).`
+          : "");
+
+      summary.classList.remove("hidden");
+    } else {
+      summary.classList.add("hidden");
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function setupMergeEvents() {
+  $("mergePreviewBtn").addEventListener(
+    "click",
+    async () => {
+      if (!sessionData) {
+        return;
+      }
+
+      const cycle = $("mergeCycleInput")
+        .value.trim();
+
+      if (!cycle) {
+        await showDialog({
+          title: "Cycle requis",
+          message:
+            "Précisez le numéro de cycle AIRAC " +
+            "en cours de fusion (ex. « 13/2026 ») " +
+            "avant de lancer le merge.",
+          detail:
+            "Ce cycle identifie les données " +
+            "ajoutées dans la base et alimente " +
+            "le rappel de mise à jour.",
+        });
+
+        return;
+      }
+
+      let preview;
+
+      try {
+        const response = await fetch(
+          "/api/base/merge/preview",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              analysis_id: sessionData.session_id,
+              cycle,
+            }),
+          }
+        );
+
+        preview = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            preview.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+      } catch (error) {
+        await showDialog({
+          title: "Aperçu du merge impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+
+        return;
+      }
+
+      const answer = await showDialog({
+        title: "Confirmer le merge",
+        message:
+          `Cycle ${preview.cycle} — ` +
+          `${preview.to_update} page(s) seront ` +
+          "mises à jour (écrasées), " +
+          `${preview.to_add} page(s) ajoutée(s), ` +
+          `${preview.ignored_no_ref} page(s) sans ` +
+          "référence ignorée(s), " +
+          `${preview.ignored_older_amdt} page(s) en ` +
+          "regard non fusionnée(s)." +
+          (preview.base_exists
+            ? ""
+            : " La base sera créée."),
+        detail:
+          (preview.warning
+            ? `⚠ ${preview.warning}`
+            : "") ||
+          "Cette opération remplace les pages " +
+            "existantes de la base et est exécutée " +
+            "en un seul bloc, toutes les pages " +
+            "d'un coup.",
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+          },
+          {
+            id: "ok",
+            label: "Confirmer le merge",
+            kind: "primary",
+          },
+        ],
+      });
+
+      if (answer.button !== "ok") {
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          "/api/base/merge",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              analysis_id: sessionData.session_id,
+              cycle,
+            }),
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        $("progressBox").classList.remove(
+          "hidden"
+        );
+
+        startPolling(false, async () => {
+          await refreshBaseStatus();
+          await refreshMergeCard();
+        });
+      } catch (error) {
+        await showDialog({
+          title: "Merge impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
 }
 
 

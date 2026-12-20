@@ -5104,7 +5104,186 @@ def build_base_store(
     }
 
 
-def transfer_pages_to_base(
+MERGE_STAGE_NAME = ".merge_stage"
+
+
+def _merge_stage_journal(
+    stage: Path,
+    payload: dict,
+) -> None:
+    """Écrit le journal de merge de façon atomique (écriture puis permutation)."""
+    journal_path = stage / "journal.json"
+    tmp_path = stage / "journal.json.new"
+
+    tmp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+    os.replace(tmp_path, journal_path)
+
+
+def _commit_merge_stage(
+    store_dir: Path,
+    stage: Path,
+) -> None:
+    """Phase de commit : pose les fichiers préparés puis permute l'index.
+
+    Chaque fichier est posé par remplacement atomique (jamais de fichier à
+    moitié écrit) ; index.json et base.json sont permutés en dernier.
+    Idempotent : une interruption est reprise par recover_pending_merge.
+    """
+    pages_stage = stage / "pages"
+
+    if pages_stage.exists():
+        for src in sorted(pages_stage.rglob("*")):
+            if not src.is_file():
+                continue
+
+            dest = (
+                store_dir
+                / "pages"
+                / src.relative_to(pages_stage)
+            )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, dest)
+
+    for name in ("index.json", "base.json"):
+        src = stage / name
+
+        if src.exists():
+            os.replace(src, store_dir / name)
+
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+def recover_pending_merge(
+    store_dir: Path,
+) -> str | None:
+    """Termine ou annule un merge interrompu. Renvoie un message, sinon None.
+
+    - journal « committing » : on termine les remplacements (roll forward) ;
+    - sinon (staging) : la base vivante n'a jamais été touchée, on jette le
+      staging — la base existante est strictement inchangée.
+    """
+    stage = store_dir / MERGE_STAGE_NAME
+
+    if not stage.exists():
+        return None
+
+    try:
+        journal = json.loads(
+            (stage / "journal.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    except Exception:
+        journal = {}
+
+    if journal.get("status") == "committing":
+        _commit_merge_stage(store_dir, stage)
+
+        return (
+            "Un merge interrompu a été terminé "
+            "automatiquement (reprise après interruption)."
+        )
+
+    shutil.rmtree(stage, ignore_errors=True)
+
+    return (
+        "Un merge interrompu avant écriture a été "
+        "annulé : la base existante est inchangée."
+    )
+
+
+def _amdt_main_tag(doc) -> str:
+    """Marqueur AMDT majoritaire du document (cycle courant du PDF)."""
+    tag_counts: dict[str, int] = {}
+
+    for page_index in range(len(doc)):
+        tag_match = re.search(
+            r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
+            doc[page_index].get_text("text"),
+        )
+
+        if tag_match:
+            tag = tag_match.group(1)
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+    return max(
+        tag_counts,
+        key=tag_counts.get,
+        default="",
+    )
+
+
+def preview_base_merge(
+    pdf_path: Path,
+    store_dir: Path,
+) -> dict:
+    """Compte à froid les pages du PDF qui seraient fusionnées dans la base.
+
+    Aucune écriture. Mêmes règles que merge_pages_to_base : identité par
+    base_ref_key, pages « en regard » d'un cycle antérieur exclues, pages
+    sans référence lisible ignorées.
+    """
+    index = load_base_index(store_dir)
+    known_keys = set(index.keys())
+
+    to_add = 0
+    to_update = 0
+    ignored_no_ref = 0
+    ignored_older_amdt = 0
+
+    doc = pymupdf.open(pdf_path)
+
+    try:
+        total = len(doc)
+        main_tag = _amdt_main_tag(doc)
+
+        for page_index in range(total):
+            page = doc[page_index]
+
+            tag_match = re.search(
+                r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
+                page.get_text("text"),
+            )
+            page_tag = tag_match.group(1) if tag_match else ""
+
+            if (
+                main_tag
+                and page_tag
+                and is_older_amdt_tag(page_tag, main_tag)
+            ):
+                ignored_older_amdt += 1
+                continue
+
+            ref_info = extract_page_reference(page)
+
+            if not ref_info["ok"]:
+                ignored_no_ref += 1
+                continue
+
+            key = base_ref_key(ref_info["ref"])
+
+            if key in known_keys:
+                to_update += 1
+            else:
+                to_add += 1
+                known_keys.add(key)
+    finally:
+        doc.close()
+
+    return {
+        "total": total,
+        "to_add": to_add,
+        "to_update": to_update,
+        "ignored_no_ref": ignored_no_ref,
+        "ignored_older_amdt": ignored_older_amdt,
+    }
+
+
+def merge_pages_to_base(
     pdf_path: Path,
     store_dir: Path,
     cycle: str,
@@ -5113,19 +5292,53 @@ def transfer_pages_to_base(
     ]
     | None = None,
     source_name: str = "",
+    op_type: str = "merge",
 ) -> dict:
-    """Transfert incrémental : met la base à jour avec les pages d'un amendement.
+    """Merge : fusionne TOUTES les pages d'un amendement dans la base, en un bloc.
 
-    Les pages dont la référence existe déjà sont remplacées (image + texte) ;
-    les nouvelles pages sont ajoutées. Les pages « en regard » d'un cycle plus
-    ancien (marqueur AMDT antérieur au marqueur majoritaire du document) et
-    les pages sans référence lisible sont ignorées. Le numéro de cycle du
-    transfert est enregistré dans base.json (rappel de mise à jour).
+    Identité d'une page : base_ref_key de sa référence de page (même clé =
+    même page, écrasée en conservant ses chemins de fichiers ; clé absente =
+    ajout). Les pages « en regard » d'un cycle antérieur et les pages sans
+    référence lisible sont ignorées (comptées à part). Le cycle fourni est
+    obligatoire et devient le cycle de la base.
+
+    Exécution atomique en deux phases : préparation complète dans un dossier
+    de staging (la base vivante n'est pas touchée), puis commit par
+    remplacements atomiques et permutation de l'index. Toute interruption
+    est reprise par recover_pending_merge sans laisser la base incohérente.
     """
     cycle_label, cycle_num = normalize_cycle(cycle)
 
+    if not cycle_num:
+        raise ValueError(
+            "Numéro de cycle invalide "
+            "(ex. « 12 » ou « 12/2026 »)."
+        )
+
+    recover_pending_merge(store_dir)
+
     store_dir.mkdir(parents=True, exist_ok=True)
-    (store_dir / "pages").mkdir(parents=True, exist_ok=True)
+
+    stage = store_dir / MERGE_STAGE_NAME
+
+    if stage.exists():
+        shutil.rmtree(stage)
+
+    (stage / "pages").mkdir(parents=True)
+
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+
+    _merge_stage_journal(
+        stage,
+        {
+            "status": "staging",
+            "cycle": cycle_label,
+            "source": source_name,
+            "at": now,
+        },
+    )
 
     index = load_base_index(store_dir)
     meta = load_base_meta(store_dir) or {}
@@ -5136,62 +5349,40 @@ def transfer_pages_to_base(
     ]
     next_num = max(existing_nums, default=0) + 1
 
-    pages_dir = store_dir / "pages"
+    added = 0
+    updated = 0
+    skipped_no_ref = 0
+    skipped_older_amdt = 0
 
     doc = pymupdf.open(pdf_path)
 
-    added = 0
-    updated = 0
-    skipped = 0
-
     try:
         total = len(doc)
-
-        # Marqueur AMDT majoritaire = cycle courant du document ; les pages
-        # portant un marqueur plus ancien sont des pages « en regard ».
-        tag_counts: dict[str, int] = {}
-
-        for page_index in range(total):
-            tag_match = re.search(
-                r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
-                doc[page_index].get_text("text"),
-            )
-
-            if tag_match:
-                tag = tag_match.group(1)
-                tag_counts[tag] = tag_counts.get(tag, 0) + 1
-
-        main_tag = max(
-            tag_counts,
-            key=tag_counts.get,
-            default="",
-        )
+        main_tag = _amdt_main_tag(doc)
 
         for page_index in range(total):
             page = doc[page_index]
-            skip_reason = ""
 
             tag_match = re.search(
                 r"~~~eaip-amdt~~~(A-\d{4}-\d{2})",
                 page.get_text("text"),
             )
-
             page_tag = tag_match.group(1) if tag_match else ""
 
-            if main_tag and page_tag and is_older_amdt_tag(
-                page_tag,
-                main_tag,
-            ):
-                skip_reason = "page en regard d'un cycle antérieur"
+            is_older = bool(
+                main_tag
+                and page_tag
+                and is_older_amdt_tag(page_tag, main_tag)
+            )
 
             status = None
 
-            if not skip_reason:
+            if not is_older:
                 status = _store_base_page(
                     doc,
                     page_index,
                     index,
-                    store_dir,
+                    stage,
                     source_name,
                     new_page_num=next_num,
                 )
@@ -5203,8 +5394,10 @@ def transfer_pages_to_base(
                 added += 1
             elif status == "updated":
                 updated += 1
+            elif is_older:
+                skipped_older_amdt += 1
             else:
-                skipped += 1
+                skipped_no_ref += 1
 
             if on_progress and (
                 page_index % 5 == 0
@@ -5214,10 +5407,10 @@ def transfer_pages_to_base(
                     int(
                         (page_index + 1)
                         / max(total, 1)
-                        * 100
+                        * 90
                     ),
                     (
-                        "Transfert vers la base : "
+                        "Merge vers la base : "
                         f"page {page_index + 1} / {total}"
                     ),
                 )
@@ -5243,34 +5436,81 @@ def transfer_pages_to_base(
 
     meta["ops"].append(
         {
-            "type": "transfer",
+            "type": op_type,
             "cycle": cycle_label,
             "pages_added": added,
             "pages_updated": updated,
-            "pages_skipped": skipped,
+            "pages_skipped": (
+                skipped_no_ref + skipped_older_amdt
+            ),
+            "pages_skipped_no_ref": skipped_no_ref,
+            "pages_skipped_older": skipped_older_amdt,
             "at": now,
             "source": source_name,
         }
     )
 
-    (store_dir / "index.json").write_text(
+    (stage / "index.json").write_text(
         json.dumps(index, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
 
-    (store_dir / "base.json").write_text(
+    (stage / "base.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
 
+    _merge_stage_journal(
+        stage,
+        {
+            "status": "committing",
+            "cycle": cycle_label,
+            "source": source_name,
+            "at": now,
+        },
+    )
+
+    if on_progress:
+        on_progress(95, "Merge vers la base : écriture finale...")
+
+    _commit_merge_stage(store_dir, stage)
+
+    if on_progress:
+        on_progress(100, "Merge terminé.")
+
     return {
         "added": added,
         "updated": updated,
-        "skipped": skipped,
+        "skipped": (
+            skipped_no_ref + skipped_older_amdt
+        ),
+        "skipped_no_ref": skipped_no_ref,
+        "skipped_older_amdt": skipped_older_amdt,
         "pages": len(index),
         "cycle": cycle_label,
         "cycle_num": cycle_num,
     }
+
+
+def transfer_pages_to_base(
+    pdf_path: Path,
+    store_dir: Path,
+    cycle: str,
+    on_progress: Callable[
+        [int, str], None
+    ]
+    | None = None,
+    source_name: str = "",
+) -> dict:
+    """Transfert incrémental = merge atomique (compatibilité API existante)."""
+    return merge_pages_to_base(
+        pdf_path,
+        store_dir,
+        cycle,
+        on_progress,
+        source_name,
+        op_type="transfer",
+    )
 
 
 def compare_item_to_base(
