@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-4"
+    href="/static/style.css?v=cmp2-5"
   />
 </head>
 
@@ -586,6 +586,30 @@
           >
             Prévisualiser le merge
           </button>
+        </div>
+
+        <div
+          id="mergeProgressBox"
+          class="merge-progress hidden"
+        >
+          <div class="merge-progress-track">
+            <div
+              id="mergeProgressFill"
+              class="merge-progress-fill"
+            ></div>
+          </div>
+
+          <div class="merge-progress-row">
+            <span class="spinner"></span>
+
+            <span id="mergeProgressMsg">
+              Merge en cours…
+            </span>
+
+            <span id="mergeProgressPct">
+              0 %
+            </span>
+          </div>
         </div>
 
         <div
@@ -1197,6 +1221,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-4"></script>
+  <script src="/static/app.js?v=cmp2-5"></script>
 </body>
 </html>

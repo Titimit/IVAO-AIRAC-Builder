@@ -4388,7 +4388,10 @@ function renderBasePanel() {
     banner.textContent =
       `📦 La base est au cycle ${baseStatus.cycle} ` +
       `(${baseStatus.page_count} pages) : aucun transfert ` +
-      `pour le cycle ${baseStatus.current_month} en cours. ` +
+      `pour le cycle ${
+        baseStatus.current_cycle ||
+        baseStatus.current_month
+      } en cours. ` +
       `Pense à la mettre à jour depuis une analyse.`;
   } else {
     banner.classList.add("hidden");
@@ -4408,17 +4411,19 @@ function promptCycleDialog({
   detail,
   confirmLabel,
 }) {
-  const currentMonth =
-    (baseStatus && baseStatus.current_month) ||
-    new Date().getMonth() + 1;
+  const now = new Date();
+
+  const currentCycle =
+    (baseStatus && baseStatus.current_cycle) ||
+    `${now.getMonth() + 1}/${now.getFullYear()}`;
 
   return showDialog({
     title,
     message,
     detail,
     input: {
-      value: String(currentMonth),
-      placeholder: "12",
+      value: String(currentCycle),
+      placeholder: "12/2026",
     },
     buttons: [
       {
@@ -4558,6 +4563,140 @@ async function refreshMergeCard() {
 }
 
 
+function setMergeRunning(running) {
+  const button = $("mergePreviewBtn");
+
+  if (running) {
+    button.disabled = true;
+    button.dataset.idleLabel =
+      button.dataset.idleLabel ||
+      button.textContent;
+    button.textContent = "⏳ Merge en cours…";
+  } else {
+    button.disabled = false;
+    button.textContent =
+      button.dataset.idleLabel ||
+      "Prévisualiser le merge";
+  }
+}
+
+
+function updateMergeProgress(status) {
+  const pct = Math.max(
+    0,
+    Math.min(100, Number(status.progress) || 0)
+  );
+
+  $("mergeProgressFill").style.width =
+    `${pct}%`;
+
+  $("mergeProgressPct").textContent =
+    `${Math.round(pct)} %`;
+
+  $("mergeProgressMsg").textContent =
+    status.message || "Merge en cours…";
+}
+
+
+function flashMergeCard(kind) {
+  const card = $("mergeCard");
+
+  card.classList.remove(
+    "flash-ok",
+    "flash-error"
+  );
+
+  /* Reflow : rejoue l'animation même si elle vient de se terminer. */
+  void card.offsetWidth;
+
+  card.classList.add(
+    kind === "error" ? "flash-error" : "flash-ok"
+  );
+
+  window.setTimeout(() => {
+    card.classList.remove(
+      "flash-ok",
+      "flash-error"
+    );
+  }, 1600);
+}
+
+
+function finishMergeRun(status) {
+  $("mergeProgressBox").classList.add(
+    "hidden"
+  );
+
+  setMergeRunning(false);
+
+  if (status && status.error) {
+    flashMergeCard("error");
+
+    showDialog({
+      title: "Merge impossible",
+      message: status.error,
+      detail:
+        "La base n'a pas été laissée dans un " +
+        "état incohérent (une opération " +
+        "interrompue est reprise automatiquement).",
+    });
+
+    return;
+  }
+
+  flashMergeCard("ok");
+
+  refreshBaseStatus();
+
+  refreshMergeCard().then(() => {
+    const summary = $("mergeSummaryLine");
+
+    summary.classList.remove("slide-in");
+    void summary.offsetWidth;
+    summary.classList.add("slide-in");
+
+    const firstRow = $(
+      "mergeHistoryBody"
+    ).querySelector("tr");
+
+    if (firstRow) {
+      firstRow.classList.add("row-new");
+    }
+  });
+}
+
+
+function pollMergeRun() {
+  const timer = window.setInterval(
+    async () => {
+      try {
+        const response = await fetch(
+          "/api/status"
+        );
+
+        const status = await response.json();
+
+        updateMergeProgress(status);
+
+        if (!status.running) {
+          window.clearInterval(timer);
+          finishMergeRun(status);
+        }
+      } catch (error) {
+        window.clearInterval(timer);
+
+        finishMergeRun({
+          error:
+            (error && error.message) ||
+            "Erreur de suivi du merge.",
+        });
+      }
+    },
+    600
+  );
+}
+
+
 function setupMergeEvents() {
   $("mergePreviewBtn").addEventListener(
     "click",
@@ -4688,14 +4827,21 @@ function setupMergeEvents() {
           );
         }
 
-        $("progressBox").classList.remove(
+        $("mergeProgressFill").style.width =
+          "0%";
+
+        $("mergeProgressPct").textContent =
+          "0 %";
+
+        $("mergeProgressMsg").textContent =
+          "Préparation du merge…";
+
+        $("mergeProgressBox").classList.remove(
           "hidden"
         );
 
-        startPolling(false, async () => {
-          await refreshBaseStatus();
-          await refreshMergeCard();
-        });
+        setMergeRunning(true);
+        pollMergeRun();
       } catch (error) {
         await showDialog({
           title: "Merge impossible",

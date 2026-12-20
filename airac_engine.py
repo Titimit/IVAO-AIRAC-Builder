@@ -4513,12 +4513,14 @@ _EN_MONTHS = {
 
 def normalize_cycle(
     cycle: str,
+    default_year: int | None = None,
 ) -> tuple[str, int]:
     """Normalise un numéro de cycle saisi : « 12 », « 12/2026 », « A-2026-12 ».
 
-    Renvoie (valeur affichée, numéro de cycle) ; numéro 0 si non reconnu.
-    Le numéro sert de simple repère mensuel (cycle 12 ≈ décembre) pour le
-    rappel de mise à jour de la base.
+    Renvoie (libellé canonique « N/AAAA », numéro de cycle) ; numéro 0 si non
+    reconnu. L'année absente est complétée par default_year, puis par l'année
+    courante : un seul format d'affichage partout. Le numéro sert de repère
+    pour le rappel de mise à jour de la base.
     """
     raw = clean_str(cycle or "").upper()
 
@@ -4540,14 +4542,102 @@ def normalize_cycle(
         year = match.group(2)
 
         if 1 <= num <= 13:
-            return (
-                f"{num:02d}/{year}"
-                if year
-                else f"{num:02d}",
-                num,
+            year = year or str(
+                default_year
+                or datetime.now(timezone.utc).year
             )
 
+            return f"{num:02d}/{year}", num
+
     return raw, 0
+
+
+def format_cycle_label(
+    label: str,
+    at_iso: str = "",
+) -> str:
+    """Libellé de cycle canonique « N/AAAA » pour l'affichage.
+
+    Complète un libellé legacy sans année (« 12 ») avec l'année de la date
+    fournie (date d'opération de l'historique), puis l'année courante. Les
+    libellés non numériques sont renvoyés tels quels.
+    """
+    match = re.fullmatch(
+        r"(\d{1,2})(?:\s*/\s*(\d{4}))?",
+        clean_str(label or "").strip(),
+    )
+
+    if not match:
+        return label or ""
+
+    num = match.group(1).zfill(2)
+    year = match.group(2)
+
+    if not year and at_iso:
+        year_match = re.match(r"(\d{4})", str(at_iso))
+
+        if year_match:
+            year = year_match.group(1)
+
+    if not year:
+        year = str(datetime.now(timezone.utc).year)
+
+    return f"{num}/{year}"
+
+
+# Cycle 1/2026 effectif le 22 janvier 2026 ; cadence de 28 jours,
+# 13 cycles par année (le cycle 13/2026 est effectif le 24 décembre 2026).
+AIRAC_CYCLE_EPOCH = datetime(2026, 1, 22).date()
+AIRAC_CYCLES_PER_YEAR = 13
+
+
+def current_airac_cycle(
+    today=None,
+) -> tuple[str, int]:
+    """Cycle AIRAC en cours à la date donnée (cadence de 28 jours).
+
+    Renvoie (« N/AAAA », numéro). Comparer des cycles d'années différentes
+    sur le seul numéro n'a pas de sens : utiliser (année, numéro).
+    """
+    if today is None:
+        today = datetime.now(timezone.utc).date()
+
+    rel = (today - AIRAC_CYCLE_EPOCH).days // 28
+    index = rel + AIRAC_CYCLES_PER_YEAR
+
+    year = 2025 + index // AIRAC_CYCLES_PER_YEAR
+    num = index % AIRAC_CYCLES_PER_YEAR + 1
+
+    return f"{num:02d}/{year}", num
+
+
+def is_cycle_stale(
+    base_label: str,
+    base_num: int,
+    today=None,
+) -> bool:
+    """La base est « pas à jour » si son cycle est strictement antérieur au
+    cycle AIRAC en cours — être en avance (cycle mergé avant son entrée en
+    vigueur) n'est jamais un retard. Un libellé sans année est replié sur
+    l'année du cycle courant.
+    """
+    if not base_num:
+        return False
+
+    current_label, current_num = current_airac_cycle(today)
+
+    def _year_of(label: str) -> int:
+        if "/" in (label or ""):
+            try:
+                return int(label.split("/")[-1])
+            except ValueError:
+                pass
+        return 0
+
+    base_year = _year_of(base_label) or _year_of(current_label)
+    current_year = _year_of(current_label)
+
+    return (base_year, base_num) < (current_year, current_num)
 
 
 def extract_page_reference(

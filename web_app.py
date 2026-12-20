@@ -29,6 +29,9 @@ from airac_engine import (
     load_military_oaci,
     merge_pages_to_base,
     normalize_cycle,
+    current_airac_cycle,
+    format_cycle_label,
+    is_cycle_stale,
     preview_base_merge,
     recompute_summaries,
     recover_pending_merge,
@@ -1052,25 +1055,58 @@ def _recover_base_merge_on_startup() -> None:
         pass
 
 
+def _year_hint(*values) -> int | None:
+    """Première année (AAAA) trouvée dans les valeurs fournies, sinon None."""
+    for value in values:
+        for token in str(value or "").replace("/", " ").split():
+            if len(token) == 4 and token.isdigit():
+                return int(token)
+    return None
+
+
 def base_status_payload() -> dict:
     meta = load_base_meta(BASE_STORE) or {}
     loaded = bool(meta) and (BASE_STORE / "index.json").exists()
     cycle_num = int(meta.get("cycle_num") or 0)
-    # Le cycle est un numéro mensuel (cycle 12 ≈ décembre) : la base est
-    # considérée à jour quand son numéro correspond au mois en cours.
-    current_month = datetime.now().month
 
     ops = meta.get("ops") or []
+
+    # Libellés canoniques « N/AAAA » (les opérations anciennes sans année
+    # sont complétées avec la date de l'opération).
+    cycle_label = format_cycle_label(
+        meta.get("cycle", ""),
+        meta.get("updated_at", ""),
+    )
+
+    last_op = dict(ops[-1]) if ops else {}
+    if last_op:
+        last_op["cycle"] = format_cycle_label(
+            last_op.get("cycle", ""),
+            last_op.get("at", ""),
+        )
+
+    # Rappel de mise à jour : la base n'est « pas à jour » que si son cycle
+    # (année, numéro) est strictement antérieur au cycle AIRAC en cours
+    # (cadence de 28 jours) — être en avance n'est jamais un retard.
+    current_label, current_num = current_airac_cycle()
+
+    stale = bool(
+        loaded
+        and is_cycle_stale(cycle_label, cycle_num)
+    )
+
     return {
         "loaded": loaded,
-        "cycle": meta.get("cycle", ""),
+        "cycle": cycle_label,
         "cycle_num": cycle_num,
         "page_count": meta.get("page_count", 0),
         "created_at": meta.get("created_at", ""),
         "updated_at": meta.get("updated_at", ""),
-        "last_op": ops[-1] if ops else {},
-        "current_month": current_month,
-        "stale": bool(loaded and cycle_num and cycle_num != current_month),
+        "last_op": last_op,
+        "current_month": datetime.now().month,
+        "current_cycle": current_label,
+        "current_cycle_num": current_num,
+        "stale": stale,
     }
 
 
@@ -1140,17 +1176,7 @@ def api_base_transfer(body: BaseTransferPayload):
     """Transfert : met la base à jour avec les pages d'une analyse d'amendement."""
     guard_no_running_job("Un traitement est déjà en cours.")
 
-    session_path = analysis_session_file(body.analysis_id)
-    pdf_path = analysis_pdf_file(body.analysis_id)
-    if not session_path.exists() or not pdf_path.exists():
-        raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
-
-    _, cycle_num = normalize_cycle(body.cycle)
-    if not cycle_num:
-        raise HTTPException(
-            status_code=400,
-            detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
-        )
+    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
 
     session = load_analysis_session(body.analysis_id)
     source_name = session.get("filename") or pdf_path.name
@@ -1189,14 +1215,27 @@ def api_base_transfer(body: BaseTransferPayload):
 
 
 def _validate_merge_request(body: BaseTransferPayload):
-    """Analyse + cycle validés pour tout merge ; erreurs HTTP explicites."""
+    """Analyse + cycle validés pour tout merge ; erreurs HTTP explicites.
+
+    Le cycle saisi sans année est complété avec l'année de l'analyse
+    (cycle AIRAC du document), puis l'année courante.
+    """
     session_path = analysis_session_file(body.analysis_id)
     pdf_path = analysis_pdf_file(body.analysis_id)
 
     if not session_path.exists() or not pdf_path.exists():
         raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
 
-    cycle_label, cycle_num = normalize_cycle(body.cycle)
+    session = load_analysis_session(body.analysis_id)
+    meta = session.get("meta") or {}
+
+    cycle_label, cycle_num = normalize_cycle(
+        body.cycle,
+        default_year=_year_hint(
+            meta.get("full_cycle"),
+            meta.get("eff_date"),
+        ),
+    )
     if not cycle_num:
         raise HTTPException(
             status_code=400,
@@ -1214,13 +1253,26 @@ def api_base_history():
     meta = load_base_meta(BASE_STORE) or {}
     ops = meta.get("ops") or []
 
+    # Libellés de cycle canoniques « N/AAAA » (legacy complété par la date).
+    formatted_ops = []
+    for op in ops:
+        entry = dict(op)
+        entry["cycle"] = format_cycle_label(
+            entry.get("cycle", ""),
+            entry.get("at", ""),
+        )
+        formatted_ops.append(entry)
+
     return {
         "loaded": bool(meta) and (BASE_STORE / "index.json").exists(),
         "created_at": meta.get("created_at", ""),
-        "cycle": meta.get("cycle", ""),
+        "cycle": format_cycle_label(
+            meta.get("cycle", ""),
+            meta.get("updated_at", ""),
+        ),
         "cycle_num": meta.get("cycle_num", 0),
         "page_count": meta.get("page_count", 0),
-        "ops": list(reversed(ops)),
+        "ops": list(reversed(formatted_ops)),
     }
 
 

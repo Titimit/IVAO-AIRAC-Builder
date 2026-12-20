@@ -1917,6 +1917,143 @@ body.split-resizing img {
   font-weight: 600;
 }
 
+/* Progression animée du merge */
+.merge-progress {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.merge-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.merge-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #22c55e);
+  transition: width 0.5s ease;
+}
+
+.merge-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.merge-progress-row #mergeProgressMsg {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fin de merge : flash vert / rouge sur la carte */
+@keyframes merge-flash-ok {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  }
+
+  100% {
+    box-shadow: 0 0 0 14px rgba(34, 197, 94, 0);
+  }
+}
+
+@keyframes merge-flash-error {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
+  }
+
+  100% {
+    box-shadow: 0 0 0 14px rgba(220, 38, 38, 0);
+  }
+}
+
+.merge-card.flash-ok {
+  animation: merge-flash-ok 1.4s ease-out;
+  border-color: #86efac;
+}
+
+.merge-card.flash-error {
+  animation: merge-flash-error 1.4s ease-out;
+  border-color: #fca5a5;
+}
+
+/* Résumé glissant + ligne d'historique en surbrillance */
+@keyframes merge-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.merge-summary.slide-in {
+  animation: merge-slide-in 0.5s ease;
+}
+
+@keyframes merge-row-new {
+  from {
+    background: #fde68a;
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+.merge-history tbody tr.row-new {
+  animation: merge-row-new 2.5s ease forwards;
+}
+
+/* Micro-transitions des boutons de la carte merge */
+.merge-controls .btn-restore {
+  transition:
+    0.15s ease,
+    transform 0.15s ease;
+}
+
+.merge-controls .btn-restore:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.merge-controls .btn-restore:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
+
+/* Apparition des dialogues */
+@keyframes dialog-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.dialog-card {
+  animation: dialog-pop 0.22s ease;
+}
+
 .merge-history {
   margin-top: 12px;
 }
