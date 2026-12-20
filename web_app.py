@@ -1179,49 +1179,6 @@ async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
     return {"ok": True}
 
 
-@app.post("/api/base/transfer")
-def api_base_transfer(body: BaseTransferPayload):
-    """Transfert : met la base à jour avec les pages d'une analyse d'amendement."""
-    guard_no_running_job("Un traitement est déjà en cours.")
-
-    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
-
-    session = load_analysis_session(body.analysis_id)
-    source_name = session.get("filename") or pdf_path.name
-
-    set_job(running=True, progress=1, message="Transfert des pages vers la base...", error=None)
-
-    def worker():
-        try:
-            result = transfer_pages_to_base(
-                pdf_path,
-                BASE_STORE,
-                body.cycle,
-                on_progress=lambda p, m: set_job(progress=p, message=m),
-                source_name=source_name,
-            )
-            set_job(
-                running=False,
-                progress=100,
-                message=(
-                    f"Base mise à jour : {result['updated']} page(s) remplacée(s), "
-                    f"{result['added']} ajoutée(s) (cycle {result['cycle']}, "
-                    f"{result.get('skipped_no_ref', result['skipped'])} page(s) sans référence ignorée(s), "
-                    f"{result.get('skipped_older_amdt', 0)} page(s) en regard non fusionnée(s))."
-                ),
-            )
-        except Exception as err:
-            set_job(
-                running=False,
-                progress=0,
-                message="Erreur pendant le transfert vers la base.",
-                error=str(err),
-            )
-
-    threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True}
-
-
 def _validate_merge_request(body: BaseTransferPayload):
     """Analyse + cycle validés pour tout merge ; erreurs HTTP explicites.
 

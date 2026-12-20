@@ -1521,7 +1521,6 @@ function updateAnalysisButtons() {
     "reanalyzeBtn",
     "resetTrackingBtn",
     "deleteAnalysisBtn",
-    "transferBaseBtn",
   ].forEach((id) => {
     $(id).disabled = !hasSelection;
   });
@@ -5081,85 +5080,6 @@ function setupBaseEvents() {
       } catch (error) {
         await showDialog({
           title: "Import impossible",
-          message:
-            (error && error.message) ||
-            "Erreur inattendue.",
-        });
-      }
-    }
-  );
-
-  $("transferBaseBtn").addEventListener(
-    "click",
-    async () => {
-      if (!selectedAnalysisId) {
-        return;
-      }
-
-      const entry = (
-        catalogData.analyses || []
-      ).find(
-        (candidate) =>
-          candidate.analysis_id ===
-          selectedAnalysisId
-      );
-
-      const answer = await promptCycleDialog({
-        title:
-          "Transférer les pages vers la base",
-        message:
-          "Les pages de cette analyse remplacent " +
-          "la base aux mêmes références et " +
-          "complètent la base ailleurs.",
-        detail:
-          `Analyse : ${
-            (entry && entry.filename) ||
-            selectedAnalysisId
-          }. À quel numéro de cycle AIRAC ` +
-          "correspond ce transfert ?",
-        confirmLabel: "Transférer",
-      });
-
-      if (answer.button !== "ok") {
-        return;
-      }
-
-      try {
-        const response = await fetch(
-          "/api/base/transfer",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              analysis_id: selectedAnalysisId,
-              cycle: (answer.input || "").trim(),
-            }),
-          }
-        );
-
-        const result = await response
-          .json()
-          .catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(
-            result.detail ||
-              `Erreur ${response.status}`
-          );
-        }
-
-        $("progressBox").classList.remove(
-          "hidden"
-        );
-
-        startPolling(false, async () => {
-          await refreshBaseStatus();
-        });
-      } catch (error) {
-        await showDialog({
-          title: "Transfert impossible",
           message:
             (error && error.message) ||
             "Erreur inattendue.",
