@@ -4475,6 +4475,150 @@ function mergeOpCounts(op) {
 }
 
 
+function analysisCycleLabel() {
+  const raw = String(
+    (sessionData &&
+      sessionData.meta &&
+      sessionData.meta.full_cycle) ||
+    ""
+  ).trim();
+
+  const match = raw.match(
+    /^(\d{1,2})(?:\s*\/\s*(\d{4}))?$/
+  );
+
+  if (!match) {
+    return "";
+  }
+
+  return (
+    `${match[1].padStart(2, "0")}/` +
+    `${match[2] || new Date().getFullYear()}`
+  );
+}
+
+
+function renderMergeState(history) {
+  const card = $("mergeCard");
+  const badge = $("mergeStateBadge");
+  const button = $("mergePreviewBtn");
+
+  card.classList.remove(
+    "state-todo",
+    "state-done"
+  );
+
+  badge.classList.remove(
+    "is-todo",
+    "is-done"
+  );
+
+  const analysisLabel =
+    analysisCycleLabel();
+
+  if (!analysisLabel) {
+    badge.classList.add("hidden");
+    button.dataset.idleLabel =
+      "Prévisualiser le merge";
+    return;
+  }
+
+  const baseYear = Number(
+    String(
+      (history && history.cycle) || ""
+    ).split("/")[1]
+  ) || 0;
+
+  const baseNum =
+    (history && history.loaded &&
+      Number(history.cycle_num)) ||
+    0;
+
+  const analysisYear = Number(
+    analysisLabel.split("/")[1]
+  );
+
+  const analysisNum = Number(
+    analysisLabel.split("/")[0]
+  );
+
+  /* La base couvre-t-elle déjà ce cycle (ou au-delà) ? */
+  const isDone = Boolean(
+    baseNum &&
+      (baseYear > analysisYear ||
+        (baseYear === analysisYear &&
+          baseNum >= analysisNum))
+  );
+
+  if (!baseNum) {
+    badge.textContent =
+      `⬤ Base absente — merger le cycle ` +
+      `${analysisLabel}`;
+    badge.classList.add("is-todo");
+  } else if (!isDone) {
+    badge.textContent =
+      `⬤ Cycle ${analysisLabel} à merger`;
+    badge.classList.add("is-todo");
+  } else {
+    const op = ((history && history.ops) || []).find(
+      (candidate) =>
+        candidate.cycle === analysisLabel
+    );
+
+    let when = "";
+
+    const atMatch = String(
+      (op && op.at) || ""
+    ).match(
+      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/
+    );
+
+    if (atMatch) {
+      when =
+        ` — mergé le ${atMatch[3]}/${atMatch[2]}` +
+        ` à ${atMatch[4]}:${atMatch[5]}`;
+    }
+
+    badge.textContent =
+      `✓ Cycle ${analysisLabel} dans la base` +
+      when;
+    badge.classList.add("is-done");
+  }
+
+  badge.classList.remove("hidden");
+
+  card.classList.add(
+    isDone ? "state-done" : "state-todo"
+  );
+
+  button.dataset.idleLabel = isDone
+    ? "Re-merger ce cycle"
+    : "Prévisualiser le merge";
+
+  if (!button.disabled) {
+    button.textContent =
+      button.dataset.idleLabel;
+  }
+}
+
+
+function setPreviewRunning(running) {
+  const button = $("mergePreviewBtn");
+
+  if (running) {
+    button.disabled = true;
+    $("mergeCycleInput").disabled = true;
+    button.innerHTML =
+      `<span class="spinner"></span> ` +
+      "Aperçu en cours…";
+  } else {
+    button.disabled = false;
+    $("mergeCycleInput").disabled = false;
+    setMergeRunning(false);
+  }
+}
+
+
 async function refreshMergeCard() {
   if (!sessionData) {
     return;
@@ -4557,6 +4701,8 @@ async function refreshMergeCard() {
     } else {
       summary.classList.add("hidden");
     }
+
+    renderMergeState(history);
   } catch (error) {
     console.error(error);
   }
@@ -4726,6 +4872,8 @@ function setupMergeEvents() {
 
       let preview;
 
+      setPreviewRunning(true);
+
       try {
         const response = await fetch(
           "/api/base/merge/preview",
@@ -4752,6 +4900,8 @@ function setupMergeEvents() {
           );
         }
       } catch (error) {
+        setPreviewRunning(false);
+
         await showDialog({
           title: "Aperçu du merge impossible",
           message:
@@ -4761,6 +4911,8 @@ function setupMergeEvents() {
 
         return;
       }
+
+      setPreviewRunning(false);
 
       const answer = await showDialog({
         title: "Confirmer le merge",
