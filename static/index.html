@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=regen-1"
+    href="/static/style.css?v=cmp2-3"
   />
 </head>
 
@@ -37,7 +37,7 @@
 
       <span class="brand-sep">•</span>
 
-      <span class="brand-name">AIRAC Analyzer (Aurora)</span>
+      <span class="brand-name">AIRAC Builder (Aurora)</span>
 
       <span
         id="cycleBadge"
@@ -176,13 +176,18 @@
       </div>
 
       <h1>
-        Analyseur AIRAC
+        Décodeur AIRAC
       </h1>
 
       <p class="subtitle">
-        Reprends une analyse existante ou commence
-        un nouvel amendement AIRAC.
+        Reprendre une analyse existante ou commencer
+        l'analyse d'un nouvel amendement AIRAC.
       </p>
+
+      <div
+        id="baseStaleBanner"
+        class="base-stale-banner hidden"
+      ></div>
     </div>
 
     <div class="home-grid">
@@ -307,12 +312,12 @@
             id="dropLabel"
             class="drop-label"
           >
-            Glisse-dépose ton PDF ici
+            Dépose ton PDF ici
 
             <br />
 
             <span>
-              ou clique pour parcourir ton Mac
+              ou clique pour parcourir tes fichiers
             </span>
           </div>
         </div>
@@ -334,8 +339,7 @@
             checked
           />
 
-          Activer la synthèse IA Gemini sur les tableaux
-          DATA et les textes civils
+          Activer la synthèse IA Gemini
         </label>
 
         <div class="upload-actions">
@@ -371,6 +375,74 @@
           id="errorBanner"
           class="error-banner hidden"
         ></div>
+      </section>
+
+      <!-- =========================================================
+           C — BASE DE RÉFÉRENCE (CYCLE PRÉCÉDENT)
+           ========================================================= -->
+      <section class="home-panel">
+        <div class="home-panel-header">
+          <div>
+            <h2>
+              Base de référence
+            </h2>
+
+            <p class="home-panel-sub">
+              Pages du cycle précédent, utilisées pour
+              comparer « ancien → nouveau ».
+            </p>
+          </div>
+        </div>
+
+        <div
+          id="baseStatusLine"
+          class="base-status-line"
+        >
+          Aucune base de référence chargée.
+        </div>
+
+        <input
+          id="baseFileInput"
+          type="file"
+          accept=".pdf"
+          hidden
+        />
+
+        <div class="home-actions">
+          <button
+            id="baseImportBtn"
+            class="btn btn-primary"
+            type="button"
+          >
+            📥 Importer le PDF de base
+          </button>
+
+          <button
+            id="transferBaseBtn"
+            class="btn btn-warn-soft"
+            type="button"
+            disabled
+          >
+            ⇥ Transférer vers la base
+          </button>
+
+          <button
+            id="deleteBaseBtn"
+            class="btn btn-danger-soft hidden"
+            type="button"
+          >
+            Supprimer la base
+          </button>
+        </div>
+
+        <div
+          id="baseHint"
+          class="base-hint"
+        >
+          L'import découpe le gros PDF page par page (image + texte).
+          À chaque analyse d'amendement, « Transférer vers la base »
+          la met à jour avec les pages du dernier cycle.
+        </div>
       </section>
     </div>
   </main>
@@ -687,7 +759,7 @@
                 id="bulletinPreviewPlaceholder"
                 class="preview-placeholder"
               >
-                Clique sur une page du bulletin pour
+                Cliquez sur une page du bulletin pour
                 l'afficher et centrer l'aperçu.
               </div>
 
@@ -838,6 +910,21 @@
         ></div>
 
         <div
+          id="basePreview"
+          class="base-preview hidden"
+        >
+          <div
+            id="basePreviewTitle"
+            class="base-preview-title"
+          ></div>
+
+          <div
+            id="basePreviewText"
+            class="base-preview-text"
+          ></div>
+        </div>
+
+        <div
           id="previewCanvas"
           class="preview-canvas"
         >
@@ -845,7 +932,7 @@
             id="previewPlaceholder"
             class="preview-placeholder"
           >
-            Clique sur une modification pour afficher
+            Cliquez sur une modification pour afficher
             et centrer automatiquement la zone concernée.
           </div>
 
@@ -854,6 +941,58 @@
             class="hidden"
             alt="Aperçu de la page PDF"
           />
+        </div>
+
+        <div
+          id="compareView"
+          class="compare-view hidden"
+        >
+          <div class="compare-toolbar">
+            <span
+              id="compareLabelBase"
+              class="compare-label"
+            >
+              Base
+            </span>
+
+            <button
+              id="compareFsBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+              title="Afficher les deux pages en plein écran"
+            >
+              ⛶ Plein écran
+            </button>
+
+            <span
+              id="compareLabelNew"
+              class="compare-label"
+            >
+              Amendement
+            </span>
+          </div>
+
+          <div class="compare-cols">
+            <div
+              id="compareColBase"
+              class="compare-col"
+            >
+              <img
+                id="compareImgBase"
+                alt="Version de base de la page"
+              />
+            </div>
+
+            <div
+              id="compareColNew"
+              class="compare-col"
+            >
+              <img
+                id="compareImgNew"
+                alt="Version amendement de la page"
+              />
+            </div>
+          </div>
         </div>
       </aside>
     </section>
@@ -888,6 +1027,102 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=regen-1"></script>
+  <!-- ===============================================================
+       COMPARAISON AVANT / APRÈS — PLEIN ÉCRAN
+       =============================================================== -->
+  <div
+    id="compareFs"
+    class="compare-fs hidden"
+  >
+    <div class="compare-fs-bar">
+      <strong id="compareFsTitle"></strong>
+
+      <div class="compare-fs-tools">
+        <button
+          id="fsZoomOutBtn"
+          class="btn-icon"
+          title="Dézoomer"
+        >
+          −
+        </button>
+
+        <button
+          id="fsZoomFitBtn"
+          class="btn-icon"
+          title="Ajuster à la largeur"
+        >
+          Ajuster
+        </button>
+
+        <button
+          id="fsZoomInBtn"
+          class="btn-icon"
+          title="Zoomer"
+        >
+          +
+        </button>
+
+        <button
+          id="fsBlinkBtn"
+          class="btn btn-ghost-soft"
+          type="button"
+          title="Alterner avant/après dans le même cadre (Espace)"
+        >
+          ◉ Avant/après
+        </button>
+
+        <button
+          id="fsCloseBtn"
+          class="btn btn-primary"
+          type="button"
+        >
+          Fermer (Échap)
+        </button>
+      </div>
+    </div>
+
+    <div
+      id="compareFsCols"
+      class="compare-fs-cols"
+    >
+      <div class="compare-fs-col">
+        <div
+          id="fsHeadBase"
+          class="compare-fs-head"
+        ></div>
+
+        <div
+          id="fsScrollBase"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgBase"
+            alt="Version de base de la page"
+          />
+        </div>
+      </div>
+
+      <div
+        id="fsColNew"
+        class="compare-fs-col"
+      >
+        <div class="compare-fs-head">
+          Amendement
+        </div>
+
+        <div
+          id="fsScrollNew"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgNew"
+            alt="Version amendement de la page"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=cmp2-3"></script>
 </body>
 </html>
