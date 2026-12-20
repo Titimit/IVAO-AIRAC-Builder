@@ -34,12 +34,14 @@ from airac_engine import (
     format_cycle_label,
     is_cycle_stale,
     preview_base_merge,
+    read_gemini_api_key,
     recompute_summaries,
     recover_pending_merge,
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
     run_ai_enrichment,
+    test_gemini_api_key,
     transfer_pages_to_base,
 )
 
@@ -1553,6 +1555,220 @@ def compare_item(uid: str):
         with STATE_LOCK:
             COMPARE_IN_FLIGHT.discard(uid)
         raise HTTPException(status_code=500, detail=str(err))
+
+
+# =============================================================================
+# PARAMÈTRES (panneau Paramètres du menu de démarrage)
+# =============================================================================
+
+CONFIG_DIR = BASE_DIR
+ENV_FILE = BASE_DIR / ".env"
+SETTINGS_PREFS_FILE = BASE_DIR / "parametres.json"
+
+CONFIG_KINDS = {
+    "militaires": {
+        "filename": "aerodromes_militaires.txt",
+        "title": "Terrains militaires",
+        "help": (
+            "Un code OACI par ligne (ex. LFBY). "
+            "Une ligne commençant par # est un commentaire."
+        ),
+    },
+    "chapitres": {
+        "filename": "chapitres_exclus.txt",
+        "title": "Chapitres exclus",
+        "help": (
+            "Une règle par ligne : PRÉFIXE | Raison "
+            "(ex. AD 2.E | Cartes hors département)."
+        ),
+    },
+    "donnees": {
+        "filename": "donnees_exclues.txt",
+        "title": "Motifs de données à exclure",
+        "help": (
+            "Une règle par ligne : MOTIF | Raison "
+            "(ex. COORD | Coordonnées techniques)."
+        ),
+    },
+}
+
+DEFAULT_SETTINGS_PREFS = {"search_limit": 24}
+
+
+class ConfigFilePayload(BaseModel):
+    content: str
+
+
+class AiKeyPayload(BaseModel):
+    key: str = ""
+
+
+class SettingsPrefsPayload(BaseModel):
+    search_limit: int
+
+
+def _config_count(kind: str) -> int:
+    """Nombre d'entrées parsées dans un fichier de configuration."""
+    if kind == "militaires":
+        return len(load_military_oaci(CONFIG_DIR))
+    if kind == "chapitres":
+        return len(load_excluded_chapters(CONFIG_DIR))
+    return len(load_excluded_data_rules(CONFIG_DIR))
+
+
+def _mask_key(key: str) -> str:
+    if not key:
+        return ""
+    if len(key) <= 10:
+        return "•" * len(key)
+    return f"{key[:4]}…{key[-3:]}"
+
+
+def _read_prefs() -> dict:
+    if SETTINGS_PREFS_FILE.exists():
+        try:
+            data = json.loads(
+                SETTINGS_PREFS_FILE.read_text(encoding="utf-8")
+            )
+
+            if isinstance(data, dict):
+                merged = dict(DEFAULT_SETTINGS_PREFS)
+
+                merged.update(
+                    {
+                        key: value
+                        for key, value in data.items()
+                        if key in DEFAULT_SETTINGS_PREFS
+                    }
+                )
+
+                return merged
+        except Exception:
+            pass
+
+    return dict(DEFAULT_SETTINGS_PREFS)
+
+
+@app.get("/api/settings")
+def api_settings_get():
+    return _read_prefs()
+
+
+@app.put("/api/settings")
+def api_settings_put(body: SettingsPrefsPayload):
+    if not (5 <= body.search_limit <= 200):
+        raise HTTPException(
+            status_code=400,
+            detail="La limite de résultats doit être comprise entre 5 et 200.",
+        )
+
+    prefs = _read_prefs()
+    prefs["search_limit"] = body.search_limit
+
+    SETTINGS_PREFS_FILE.write_text(
+        json.dumps(prefs, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    return prefs
+
+
+@app.get("/api/settings/config/{kind}")
+def api_settings_config_get(kind: str):
+    spec = CONFIG_KINDS.get(kind)
+
+    if not spec:
+        raise HTTPException(
+            status_code=404,
+            detail="Type de configuration inconnu.",
+        )
+
+    count = _config_count(kind)
+    path = CONFIG_DIR / spec["filename"]
+
+    return {
+        "kind": kind,
+        "filename": spec["filename"],
+        "title": spec["title"],
+        "help": spec["help"],
+        "content": path.read_text(encoding="utf-8"),
+        "count": count,
+    }
+
+
+@app.put("/api/settings/config/{kind}")
+def api_settings_config_put(kind: str, body: ConfigFilePayload):
+    spec = CONFIG_KINDS.get(kind)
+
+    if not spec:
+        raise HTTPException(
+            status_code=404,
+            detail="Type de configuration inconnu.",
+        )
+
+    path = CONFIG_DIR / spec["filename"]
+    path.write_text(body.content, encoding="utf-8")
+
+    return {"ok": True, "count": _config_count(kind)}
+
+
+@app.get("/api/settings/ai-key")
+def api_settings_ai_key_get():
+    key = read_gemini_api_key(CONFIG_DIR)
+
+    return {
+        "present": bool(key),
+        "key": key,
+        "masked": _mask_key(key),
+    }
+
+
+@app.put("/api/settings/ai-key")
+def api_settings_ai_key_put(body: AiKeyPayload):
+    key = body.key.strip().strip('"').strip("'")
+
+    if not key:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Clé vide : saisis une clé Google AI Studio "
+                "(AIza…, gratuite sur aistudio.google.com/apikey)."
+            ),
+        )
+
+    lines = (
+        ENV_FILE.read_text(encoding="utf-8").splitlines()
+        if ENV_FILE.exists()
+        else []
+    )
+
+    new_lines = []
+    replaced = False
+
+    for line in lines:
+        if line.startswith("GEMINI_API_KEY="):
+            new_lines.append(f"GEMINI_API_KEY={key}")
+            replaced = True
+        else:
+            new_lines.append(line)
+
+    if not replaced:
+        new_lines.append(f"GEMINI_API_KEY={key}")
+
+    ENV_FILE.write_text(
+        "\n".join(new_lines) + "\n",
+        encoding="utf-8",
+    )
+
+    return {"ok": True, "masked": _mask_key(key)}
+
+
+@app.post("/api/settings/ai-key/test")
+def api_settings_ai_key_test(body: AiKeyPayload):
+    key = body.key.strip() or None
+    ok, detail = test_gemini_api_key(CONFIG_DIR, api_key=key)
+
+    return {"ok": ok, "detail": detail}
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-6"
+    href="/static/style.css?v=cmp2-7"
   />
 </head>
 
@@ -97,6 +97,15 @@
 
     <div class="topbar-actions">
       <button
+        id="settingsBtn"
+        class="btn btn-ghost"
+        type="button"
+        title="Paramètres"
+      >
+        ⚙ Paramètres
+      </button>
+
+      <button
         id="retryAiBtn"
         class="btn btn-warn hidden"
       >
@@ -112,6 +121,295 @@
       </button>
     </div>
   </header>
+
+  <!-- ===============================================================
+       PANNEAU PARAMÈTRES (menu de démarrage)
+       =============================================================== -->
+  <div
+    id="settingsBackdrop"
+    class="settings-backdrop hidden"
+    aria-hidden="true"
+  ></div>
+
+  <aside
+    id="settingsPanel"
+    class="settings-panel hidden"
+    aria-label="Paramètres"
+  >
+    <div class="settings-panel-header">
+      <h2>
+        ⚙ Paramètres
+      </h2>
+
+      <button
+        id="settingsCloseBtn"
+        class="settings-close"
+        type="button"
+        title="Fermer les paramètres"
+        aria-label="Fermer les paramètres"
+      >
+        ✕
+      </button>
+    </div>
+
+    <div class="settings-panel-body">
+      <!-- ANALYSE -->
+      <h3 class="settings-section-title">
+        Analyse
+      </h3>
+
+      <div class="settings-card">
+        <button
+          id="editMilitairesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              🛩 Terrains militaires
+            </div>
+
+            <div
+              id="militairesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+
+        <button
+          id="editChapitresBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              📕 Chapitres exclus
+            </div>
+
+            <div
+              id="chapitresSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+
+        <button
+          id="editDonneesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              🚫 Motifs de données à exclure
+            </div>
+
+            <div
+              id="donneesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+      </div>
+
+      <!-- IA -->
+      <h3 class="settings-section-title">
+        IA (Gemini)
+      </h3>
+
+      <div class="settings-card">
+        <div
+          id="aiKeyRow"
+          class="settings-row settings-row-action"
+          role="button"
+          tabindex="0"
+        >
+          <div>
+            <div class="settings-row-label">
+              🔑 Clé API
+            </div>
+
+            <div class="settings-row-value">
+              <span id="aiKeyMasked">
+                ••••••••••••
+              </span>
+
+              <span
+                id="aiKeyStatus"
+                class="settings-pill"
+              >
+                …
+              </span>
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </div>
+
+        <div
+          id="aiKeyEditor"
+          class="settings-ai-editor hidden"
+        >
+          <input
+            id="aiKeyInput"
+            class="settings-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="GEMINI_API_KEY=AIza…"
+          />
+
+          <div class="settings-ai-actions">
+            <button
+              id="aiKeyTestBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+            >
+              Tester
+            </button>
+
+            <button
+              id="aiKeySaveBtn"
+              class="btn btn-primary"
+              type="button"
+            >
+              Enregistrer
+            </button>
+
+            <button
+              id="aiKeyCancelBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+            >
+              Annuler
+            </button>
+          </div>
+
+          <div
+            id="aiKeyTestResult"
+            class="settings-ai-result hidden"
+          ></div>
+        </div>
+      </div>
+
+      <!-- RECHERCHE -->
+      <h3 class="settings-section-title">
+        Recherche
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row">
+          <div>
+            <div class="settings-row-label">
+              Limite de résultats
+            </div>
+
+            <div class="settings-row-help">
+              Nombre maximal de résultats affichés
+              dans la barre de recherche globale de
+              l'analyse (par défaut 24).
+            </div>
+          </div>
+
+          <input
+            id="searchLimitInput"
+            class="settings-number"
+            type="number"
+            min="5"
+            max="200"
+            step="1"
+            value="24"
+          />
+        </div>
+      </div>
+
+      <!-- BASE DE RÉFÉRENCE -->
+      <h3 class="settings-section-title">
+        Base de référence
+      </h3>
+
+      <div class="settings-card">
+        <div
+          id="baseStatusLine"
+          class="base-status-line"
+        >
+          Aucune base de référence chargée.
+        </div>
+
+        <input
+          id="baseFileInput"
+          type="file"
+          accept=".pdf"
+          hidden
+        />
+
+        <div class="home-actions">
+          <button
+            id="baseImportBtn"
+            class="btn btn-primary"
+            type="button"
+          >
+            Importer le PDF de Base
+          </button>
+
+          <button
+            id="deleteBaseBtn"
+            class="btn btn-danger-soft hidden"
+            type="button"
+          >
+            Supprimer la base
+          </button>
+        </div>
+
+        <div
+          id="settingsImportProgress"
+          class="progress-box hidden"
+        >
+          <div class="progress-track">
+            <div
+              id="settingsImportFill"
+              class="progress-fill"
+            ></div>
+          </div>
+
+          <div
+            id="settingsImportMsg"
+            class="progress-msg"
+          ></div>
+        </div>
+
+        <div
+          id="baseHint"
+          class="base-hint"
+        >
+          L'import découpe le gros PDF page par page
+          (image + texte). À chaque analyse d'amendement,
+          la carte « Merge vers la base de référence »
+          (onglet Vue d'ensemble) met à jour la base avec
+          les pages du dernier cycle.
+        </div>
+      </div>
+    </div>
+  </aside>
 
   <!-- ===============================================================
        PANNEAU FLOTTANT DES RÉSULTATS DE LA RECHERCHE GLOBALE
@@ -377,65 +675,6 @@
         ></div>
       </section>
 
-      <!-- =========================================================
-           C — BASE DE RÉFÉRENCE (CYCLE PRÉCÉDENT)
-           ========================================================= -->
-      <section class="home-panel">
-        <div class="home-panel-header">
-          <div>
-            <h2>
-              Base de référence
-            </h2>
-
-            <p class="home-panel-sub">
-              Pages du cycle précédent, utilisées pour
-              comparer « ancien → nouveau ».
-            </p>
-          </div>
-        </div>
-
-        <div
-          id="baseStatusLine"
-          class="base-status-line"
-        >
-          Aucune base de référence chargée.
-        </div>
-
-        <input
-          id="baseFileInput"
-          type="file"
-          accept=".pdf"
-          hidden
-        />
-
-        <div class="home-actions">
-          <button
-            id="baseImportBtn"
-            class="btn btn-primary"
-            type="button"
-          >
-            Importer le PDF de Base
-          </button>
-
-          <button
-            id="deleteBaseBtn"
-            class="btn btn-danger-soft hidden"
-            type="button"
-          >
-            Supprimer la base
-          </button>
-        </div>
-
-        <div
-          id="baseHint"
-          class="base-hint"
-        >
-          L'import découpe le gros PDF page par page (image + texte).
-          À chaque analyse d'amendement, la carte « Merge vers la base
-          de référence » (onglet Vue d'ensemble) met à jour la base
-          avec les pages du dernier cycle.
-        </div>
-      </section>
     </div>
   </main>
 
@@ -1219,6 +1458,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-6"></script>
+  <script src="/static/app.js?v=cmp2-7"></script>
 </body>
 </html>
