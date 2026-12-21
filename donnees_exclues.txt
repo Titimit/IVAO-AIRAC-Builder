@@ -12,3 +12,11 @@
 Température de référence | Température de référence (donnée administrative AD 2)
 Reference temperature | Température de référence (donnée administrative AD 2)
 Reference elevation | Température de référence (donnée administrative AD 2)
+
+# Hélistations (répertoire des hélistations AD 1.3-2 : centres
+# hospitaliers et autres hélistations) — ces pages sont hors périmètre.
+FATO | Hélistation (répertoire des hélistations)
+TLOF | Hélistation (répertoire des hélistations)
+Centre hospitalier | Centre hospitalier (héliport)
+Hôpital | Centre hospitalier (héliport)
+Hélistation | Hélistation (répertoire des hélistations)
