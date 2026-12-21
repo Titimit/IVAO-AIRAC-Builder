@@ -20,6 +20,7 @@ import uvicorn
 
 from airac_engine import (
     build_base_store,
+    classify_tag,
     compare_item_to_base,
     extract_airac_pdf,
     extract_page_reference,
@@ -41,6 +42,8 @@ from airac_engine import (
     render_page_png,
     row_cache_key,
     run_ai_enrichment,
+    TAGS,
+    TAG_A_VERIFIER,
     test_gemini_api_key,
     transfer_pages_to_base,
 )
@@ -89,6 +92,10 @@ class ExcludePayload(BaseModel):
 
 class CheckPayload(BaseModel):
     checked: bool
+
+
+class TagPayload(BaseModel):
+    tag: str = ""
 
 
 class ReanalyzePayload(BaseModel):
@@ -270,6 +277,20 @@ def annotate_item_states(session: dict) -> None:
         item.setdefault("auto_exclusion_overridden", False)
         item.setdefault("manual_previous_state", None)
 
+        # Migration « importance » → tag. Le classement par règles est
+        # idempotent : reclasser un tag automatique ne change rien, et un
+        # tag manuel est conservé tel quel.
+        if item.pop("importance", None) is not None or not item.get("tag"):
+            if not item.get("tag_manuel"):
+                military_oaci = load_military_oaci(
+                    Path(str(session.get("project_dir") or BASE_DIR))
+                )
+                item["tag_auto"] = classify_tag(
+                    item, military_oaci
+                )
+                item["tag"] = item["tag_auto"]
+        item.setdefault("tag_manuel", False)
+
 
 def persist_session(session: dict) -> None:
     """Écrit `session.json` et met à jour le catalogue (sans changer la session active)."""
@@ -409,6 +430,7 @@ def capture_manual_states(items: list) -> dict:
             item.get("checked")
             or item.get("manual_excluded")
             or item.get("auto_exclusion_overridden")
+            or item.get("tag_manuel")
         ):
             states[item_signature(item)] = {
                 "checked": bool(item.get("checked")),
@@ -416,6 +438,8 @@ def capture_manual_states(items: list) -> dict:
                 "auto_exclusion_overridden": bool(
                     item.get("auto_exclusion_overridden")
                 ),
+                "tag": item.get("tag"),
+                "tag_manuel": bool(item.get("tag_manuel")),
             }
     return states
 
@@ -451,6 +475,10 @@ def apply_manual_states(session: dict, states: dict) -> None:
         if state["checked"] and not item.get("excluded"):
             item["checked"] = True
 
+        if state.get("tag_manuel"):
+            item["tag"] = state.get("tag") or item.get("tag")
+            item["tag_manuel"] = True
+
 
 def evict_cache_keys(keys: list) -> None:
     """Retire du cache IA les synthèses réinitialisées pour permettre
@@ -484,6 +512,10 @@ def apply_reset_tracking(session: dict) -> None:
 
     for item in session.get("items", []):
         item["checked"] = False
+
+        # « Réinitialiser le suivi » remet aussi les tags à zéro.
+        item["tag"] = item.get("tag_auto") or TAG_A_VERIFIER
+        item["tag_manuel"] = False
 
         default_reason = item.get("default_exclude_reason", "")
         manual = item.get("manual_excluded") or item.get("exclude_source") == "manual"
@@ -794,6 +826,42 @@ def set_item_checked(uid: str, body: CheckPayload):
             "item": target,
             "kpis": CURRENT_SESSION["kpis"],
         }
+
+
+@app.post("/api/item/{uid}/tag")
+def set_item_tag(uid: str, body: TagPayload):
+    """Change le tag (nature) d'une modif — ou rétablit le classement
+    automatique avec {"tag": ""}. Conservé dans la sauvegarde d'analyse."""
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        target = next((it for it in CURRENT_SESSION["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+
+        requested = (body.tag or "").strip()
+        if requested:
+            if requested not in TAGS:
+                raise HTTPException(status_code=400, detail="Tag inconnu.")
+            target["tag"] = requested
+            target["tag_manuel"] = True
+        else:
+            target["tag"] = target.get("tag_auto") or TAG_A_VERIFIER
+            target["tag_manuel"] = False
+
+        recompute_summaries(CURRENT_SESSION)
+        save_session(CURRENT_SESSION)
+        return {
+            "ok": True,
+            "item": target,
+            "kpis": CURRENT_SESSION["kpis"],
+        }
+
+
+@app.get("/api/tags")
+def list_available_tags():
+    return {"tags": list(TAGS)}
 
 
 @app.post("/api/item/{uid}/exclude")
