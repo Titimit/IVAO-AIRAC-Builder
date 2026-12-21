@@ -47,11 +47,10 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
+// - Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 
 
-
-- Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 - Ajouter un onglet a part qui permet de faire la meme chose mais avec cet fois le pdf de l'amdt mais des cartes vac des terrains non répertorié dans l'eaip france
 

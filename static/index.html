@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=vol1-5"
+    href="/static/style.css?v=vol1-9"
   />
 </head>
 
@@ -906,6 +906,146 @@
       </div>
     </nav>
 
+    <!-- Zone de vérification Aurora (onglet Relevées uniquement) -->
+    <div
+      id="auroraPanel"
+      class="aurora-panel hidden"
+    >
+      <div class="aurora-head">
+        <h3>
+          <button
+            id="auroraCollapseBtn"
+            type="button"
+            class="btn-icon"
+            title="Replier / déplier la zone"
+          >
+            ▾
+          </button>
+
+          Vérification Aurora
+          <span
+            id="auroraStateBadge"
+            class="merge-state-badge"
+          ></span>
+        </h3>
+
+        <div class="aurora-actions">
+          <input
+            type="file"
+            id="auroraFileInput"
+            accept=".zip"
+            class="hidden"
+          />
+
+          <button
+            id="auroraImportBtn"
+            type="button"
+            class="btn-restore"
+          >
+            Importer le zip Aurora
+          </button>
+
+          <button
+            id="auroraAnalyzeBtn"
+            type="button"
+            class="btn-restore"
+            disabled
+          >
+            Analyser les relevées
+          </button>
+
+          <label class="aurora-ai-toggle">
+            <input
+              type="checkbox"
+              id="auroraUseAiCheck"
+            />
+            IA sur les ambigus
+          </label>
+        </div>
+      </div>
+
+      <div id="auroraPanelBody">
+        <div
+          id="auroraDropHint"
+          class="aurora-hint"
+        >
+          Glissez-déposez le zip Aurora (branche complète ou SectorFiles) :
+          extraction locale, aucun commit.
+        </div>
+
+        <div
+          id="auroraSnapshotLine"
+          class="aurora-hint"
+        ></div>
+
+        <div
+          id="auroraCycleWarning"
+          class="aurora-warning hidden"
+        ></div>
+
+        <div
+          id="auroraSummaryLine"
+          class="aurora-summary hidden"
+        >
+          <span id="auroraSummaryText"></span>
+
+          <button
+            id="auroraViewResultsBtn"
+            type="button"
+            class="btn-restore"
+          >
+            Voir les résultats
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Résultats de la vérification Aurora (surimpression) -->
+    <div
+      id="auroraModalBackdrop"
+      class="dialog-backdrop hidden"
+    >
+      <div
+        class="dialog-card aurora-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auroraModalTitle"
+      >
+        <div class="aurora-modal-head">
+          <h2 id="auroraModalTitle">
+            Résultats de la vérification Aurora
+          </h2>
+
+          <label class="aurora-hide-treated">
+            <input
+              type="checkbox"
+              id="auroraHideTreatedCheck"
+            />
+            Masquer les traitées
+          </label>
+
+          <button
+            id="auroraModalClose"
+            type="button"
+            class="btn-icon"
+            title="Fermer (Échap)"
+          >
+            ✕
+          </button>
+        </div>
+
+        <p
+          id="auroraModalSummary"
+          class="aurora-modal-summary"
+        ></p>
+
+        <div
+          id="auroraModalResults"
+          class="aurora-results aurora-modal-results"
+        ></div>
+      </div>
+    </div>
+
     <!-- =============================================================
          ONGLET 1 — VUE D'ENSEMBLE
          ============================================================= -->
@@ -1572,6 +1712,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-5"></script>
+  <script src="/static/app.js?v=vol1-9"></script>
 </body>
 </html>

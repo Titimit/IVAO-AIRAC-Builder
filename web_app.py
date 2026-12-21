@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -49,6 +50,8 @@ from airac_engine import (
     test_gemini_api_key,
     transfer_pages_to_base,
 )
+from aurora_check import analyze_items as aurora_analyze_items
+from aurora_check import build_sector_index as aurora_build_index
 from volumes import (
     DEFAULT_VOLUME_ID,
     VOLUMES_FILE_NAME,
@@ -2205,6 +2208,332 @@ def api_settings_ai_key_put(body: AiKeyPayload):
     )
 
     return {"ok": True, "masked": _mask_key(key)}
+
+
+# =============================================================================
+# VÉRIFICATION AURORA (onglet Relevées — import zip, snapshots, analyse)
+# =============================================================================
+
+AURORA_IMPORTS_DIR = BASE_DIR / ".aurora_imports"
+AURORA_MAX_ZIP_BYTES = 100 * 1024 * 1024
+AURORA_MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+AURORA_MAX_ENTRIES = 20000
+
+
+class AuroraAnalyzePayload(BaseModel):
+    uids: list[str] | None = None
+    use_ai: bool = False
+
+
+class AuroraDeletePayload(BaseModel):
+    snapshot_id: str
+
+
+class AuroraSelectPayload(BaseModel):
+    snapshot_id: str | None = None
+
+
+def _aurora_snapshot_dir(snapshot_id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", snapshot_id or ""):
+        raise HTTPException(status_code=400, detail="Snapshot invalide.")
+    return AURORA_IMPORTS_DIR / snapshot_id
+
+
+def _aurora_load_manifest(snapshot_id: str) -> dict:
+    directory = _aurora_snapshot_dir(snapshot_id)
+    manifest_path = directory / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Snapshot Aurora introuvable.")
+    try:
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Manifeste du snapshot illisible.")
+
+
+def _aurora_guessed_cycle(name: str) -> str | None:
+    match = re.search(r"(\d{1,2})[-_/]?(\d{2,4})\b", name or "")
+    if not match:
+        return None
+    number, year = match.group(1), match.group(2)
+    if len(year) == 2:
+        year = "20" + year
+    return f"{int(number)}/{year}"
+
+
+def _aurora_current_cycle_compatible(name: str) -> bool:
+    guessed = _aurora_guessed_cycle(name)
+    if not guessed:
+        return True
+    try:
+        current = format_cycle_label(current_airac_cycle())
+    except Exception:
+        return True
+    return guessed == current
+
+
+def _aurora_public(manifest: dict) -> dict:
+    sector = manifest.get("sector_dir") or ""
+    counts = manifest.get("counts") or {}
+    return {
+        "snapshot_id": manifest.get("snapshot_id", ""),
+        "zip_name": manifest.get("zip_name", ""),
+        "imported_at": manifest.get("imported_at", ""),
+        "sha256": (manifest.get("sha256") or "")[:12],
+        "sector_dir": sector,
+        "entry_count": manifest.get("entry_count", 0),
+        "sector_file_count": manifest.get("sector_file_count", 0),
+        "counts": counts,
+        "guessed_cycle": manifest.get("guessed_cycle"),
+        "cycle_compatible": manifest.get("cycle_compatible", True),
+        "duplicate": manifest.get("duplicate", False),
+    }
+
+
+def _aurora_find_sector_root_in_zip(zf) -> tuple[str, int]:
+    candidates = []
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        parts = Path(info.filename).parts
+        for i, part in enumerate(parts):
+            if part.lower() == "sectorfiles":
+                prefix = "/".join(parts[: i + 1])
+                candidates.append(prefix)
+                break
+    if not candidates:
+        return "", 0
+    # Préférer le préfixe le plus court (dossier SectorFiles le plus haut).
+    candidates.sort(key=len)
+    prefix = candidates[0]
+    count = sum(
+        1
+        for info in zf.infolist()
+        if not info.is_dir() and info.filename.startswith(prefix + "/")
+    )
+    return prefix, count
+
+
+def _aurora_safe_member(name: str) -> bool:
+    if not name or name.startswith("/") or name.startswith("\\"):
+        return False
+    parts = Path(name).parts
+    return ".." not in parts and ":" not in parts[0]
+
+
+def _aurora_analyze_sync(items: list, sector_dir: Path, payload: AuroraAnalyzePayload) -> dict:
+    index = aurora_build_index(sector_dir)
+    return aurora_analyze_items(
+        items,
+        index,
+        project_dir=BASE_DIR,
+        use_ai=bool(payload.use_ai),
+    )
+
+
+@app.get("/api/aurora/snapshots")
+def api_aurora_snapshots():
+    snapshots = []
+    selected_id = None
+    try:
+        selected_id = (
+            json.loads(
+                (AURORA_IMPORTS_DIR / "selection.json").read_text(
+                    encoding="utf-8"
+                )
+            ).get("selected_id")
+        )
+    except Exception:
+        pass
+    if AURORA_IMPORTS_DIR.exists():
+        for manifest_path in sorted(AURORA_IMPORTS_DIR.glob("*/manifest.json")):
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            snapshots.append(_aurora_public(manifest))
+    return {"ok": True, "snapshots": snapshots, "selected_id": selected_id}
+
+
+@app.post("/api/aurora/import")
+async def api_aurora_import(file: UploadFile = File(...)):
+    guard_no_running_job("Un traitement est déjà en cours.")
+    filename = file.filename or ""
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Fichier .zip attendu.")
+    data = await file.read(AURORA_MAX_ZIP_BYTES + 1)
+    if len(data) > AURORA_MAX_ZIP_BYTES:
+        raise HTTPException(status_code=400, detail="Zip trop volumineux (100 Mo max).")
+    digest = hashlib.sha256(data).hexdigest()
+    AURORA_IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    existing = None
+    for manifest_path in AURORA_IMPORTS_DIR.glob("*/manifest.json"):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if manifest.get("sha256") == digest:
+            existing = manifest
+            break
+    if existing and (AURORA_IMPORTS_DIR / existing["snapshot_id"] / "SectorFiles").exists():
+        public = _aurora_public(existing)
+        public["duplicate"] = True
+        return {"ok": True, "snapshot": public, "duplicate": True}
+
+    import io
+    import zipfile
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Zip illisible.")
+    if len(archive.infolist()) > AURORA_MAX_ENTRIES:
+        raise HTTPException(status_code=400, detail="Trop d'entrées dans le zip.")
+    total_size = sum(info.file_size for info in archive.infolist())
+    if total_size > AURORA_MAX_UNCOMPRESSED_BYTES:
+        raise HTTPException(status_code=400, detail="Volume décompressé trop important.")
+    for info in archive.infolist():
+        if not _aurora_safe_member(info.filename):
+            raise HTTPException(status_code=400, detail="Chemin suspect dans le zip.")
+    prefix, sector_count = _aurora_find_sector_root_in_zip(archive)
+    if not prefix:
+        raise HTTPException(
+            status_code=400,
+            detail="Dossier SectorFiles introuvable dans ce zip.",
+        )
+
+    snapshot_id = f"aurora-{digest[:12]}"
+    root_dir = AURORA_IMPORTS_DIR / snapshot_id
+    sector_dir = root_dir / "SectorFiles"
+    if root_dir.exists():
+        shutil.rmtree(root_dir)
+    sector_dir.mkdir(parents=True, exist_ok=True)
+    skipped = 0
+    for info in archive.infolist():
+        if info.is_dir() or not info.filename.startswith(prefix + "/"):
+            continue
+        rel = info.filename[len(prefix) + 1 :]
+        if not rel:
+            continue
+        target = sector_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.write_bytes(archive.read(info))
+        except Exception:
+            skipped += 1
+
+    counts: dict[str, int] = {}
+    for path in sector_dir.rglob("*"):
+        if path.is_file():
+            ext = path.suffix.lower()
+            counts[ext] = counts.get(ext, 0) + 1
+
+    guessed = _aurora_guessed_cycle(filename)
+    compatible = _aurora_current_cycle_compatible(filename)
+    manifest = {
+        "snapshot_id": snapshot_id,
+        "zip_name": filename,
+        "imported_at": now_iso(),
+        "sha256": digest,
+        "sector_dir": "SectorFiles",
+        "entry_count": len(archive.infolist()),
+        "sector_file_count": sector_count,
+        "skipped": skipped,
+        "counts": counts,
+        "guessed_cycle": guessed,
+        "cycle_compatible": compatible,
+    }
+    (root_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    selection_path = AURORA_IMPORTS_DIR / "selection.json"
+    selection_path.write_text(
+        json.dumps({"selected_id": snapshot_id}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {"ok": True, "snapshot": _aurora_public(manifest), "duplicate": False}
+
+
+@app.post("/api/aurora/select")
+def api_aurora_select(body: AuroraSelectPayload):
+    AURORA_IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    if body.snapshot_id:
+        _aurora_load_manifest(body.snapshot_id)
+    selection_path = AURORA_IMPORTS_DIR / "selection.json"
+    selection_path.write_text(
+        json.dumps({"selected_id": body.snapshot_id}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {"ok": True, "selected_id": body.snapshot_id}
+
+
+@app.post("/api/aurora/delete")
+def api_aurora_delete(body: AuroraDeletePayload):
+    directory = _aurora_snapshot_dir(body.snapshot_id)
+    if not directory.exists():
+        raise HTTPException(status_code=404, detail="Snapshot Aurora introuvable.")
+    shutil.rmtree(directory)
+    selection_path = AURORA_IMPORTS_DIR / "selection.json"
+    try:
+        data = json.loads(selection_path.read_text(encoding="utf-8"))
+        if data.get("selected_id") == body.snapshot_id:
+            selection_path.write_text(
+                json.dumps({"selected_id": None}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+@app.post("/api/aurora/analyze")
+async def api_aurora_analyze(body: AuroraAnalyzePayload):
+    guard_no_running_job("Un traitement est déjà en cours.")
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+    with STATE_LOCK:
+        session = CURRENT_SESSION
+        selected_id = None
+        try:
+            selected_id = json.loads(
+                (AURORA_IMPORTS_DIR / "selection.json").read_text(
+                    encoding="utf-8"
+                )
+            ).get("selected_id")
+        except Exception:
+            pass
+        if not selected_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun snapshot Aurora sélectionné.",
+            )
+        manifest = _aurora_load_manifest(selected_id)
+        sector_dir = AURORA_IMPORTS_DIR / selected_id / "SectorFiles"
+        if not sector_dir.exists():
+            raise HTTPException(status_code=404, detail="Snapshot Aurora incomplet.")
+        items_by_uid = {it["uid"]: it for it in session["items"]}
+        if body.uids:
+            items = [items_by_uid[u] for u in body.uids if u in items_by_uid]
+        else:
+            items = [
+                it
+                for it in session["items"]
+                if it.get("checked") and not it.get("excluded") and not it.get("is_pagination")
+            ]
+
+    tasks = []
+    for loop in asyncio.get_running_loop(),:
+        pass
+    loop = asyncio.get_running_loop()
+    result = await loop.run_in_executor(
+        None, _aurora_analyze_sync, items, sector_dir, body
+    )
+    return {
+        "ok": True,
+        "snapshot": _aurora_public(manifest),
+        "result": result,
+    }
 
 
 @app.post("/api/settings/ai-key/test")

@@ -795,6 +795,7 @@ async function init() {
   setupHomeEvents();
   setupBaseEvents();
   setupMergeEvents();
+  setupAuroraEvents();
   setupSettingsPanel();
 
   await loadSearchLimitPref();
@@ -4607,6 +4608,16 @@ function switchTab(tab) {
       tab === "overview"
     );
 
+  $("auroraPanel")
+    .classList.toggle(
+      "hidden",
+      tab !== "checked"
+    );
+
+  if (tab === "checked") {
+    refreshAuroraPanel();
+  }
+
   if (
     tab === "overview" ||
     !sessionData
@@ -4805,6 +4816,622 @@ function switchTab(tab) {
     mainSplitConfig,
     mainSplitConfig.currentPercent
   );
+}
+
+
+/* ==========================================================================
+   VÉRIFICATION AURORA (onglet Relevées)
+   ========================================================================== */
+
+let auroraSnapshots = [];
+let auroraSelectedId = null;
+let auroraResults = [];
+let auroraTreatedUids = new Set();
+let auroraHideTreated = false;
+let auroraPanelCollapsed =
+  localStorage.getItem("aurora_panel_collapsed") === "1";
+
+const AURORA_VERDICT_LABELS = {
+  ok: "OK",
+  a_corriger: "À corriger",
+  manquant: "Manquant",
+  a_supprimer: "À supprimer",
+  ambigu: "Ambigu",
+  hors_perimetre: "Hors périmètre",
+};
+
+
+function auroraCheckedUids() {
+  if (!sessionData) {
+    return [];
+  }
+  return sessionData.items
+    .filter((item) => item.checked && !item.excluded && !item.is_pagination)
+    .map((item) => item.uid);
+}
+
+
+function auroraFoundText(found) {
+  if (!found || typeof found !== "object") {
+    return "";
+  }
+  if (found.freq) {
+    return `${found.freq} MHz`;
+  }
+  if (found.lat && found.lon) {
+    return `${found.lat} / ${found.lon}`;
+  }
+  if (found.bearings) {
+    return `QFU ${found.bearings.join(" / ")}`;
+  }
+  if (found.elevation_ft !== undefined && found.elevation_ft !== "") {
+    return `${found.elevation_ft} ft`;
+  }
+  return "";
+}
+
+
+function auroraExpectedText(expected) {
+  if (!expected || typeof expected !== "object") {
+    return "";
+  }
+  const parts = [];
+  if (expected.designators && expected.designators.length) {
+    if (Array.isArray(expected.designators[0])) {
+      parts.push(
+        `Pistes ${expected.designators
+          .map((pair) => pair.join("/"))
+          .join(" · ")}`
+      );
+    } else {
+      parts.push(`Piste ${expected.designators.join("/")}`);
+    }
+  }
+  if (expected.freq) {
+    parts.push(`${expected.freq} MHz`);
+  }
+  if (expected.bearings && expected.bearings.length) {
+    parts.push(`QFU ${expected.bearings.join(" / ")}`);
+  }
+  if (expected.coords && expected.coords.length) {
+    parts.push(
+      expected.coords
+        .map((pair) => `${pair[0]} / ${pair[1]}`)
+        .join(" ; ")
+    );
+  }
+  if (expected.elevations_ft && expected.elevations_ft.length) {
+    parts.push(`${expected.elevations_ft.join(" / ")} ft`);
+  }
+  return parts.join(" · ");
+}
+
+
+function renderAuroraPanel() {
+  const panel = $("auroraPanel");
+  if (!panel) {
+    return;
+  }
+
+  const selected = auroraSnapshots.find(
+    (snapshot) => snapshot.snapshot_id === auroraSelectedId
+  );
+
+  const badge = $("auroraStateBadge");
+  if (badge) {
+    badge.textContent = selected
+      ? `Snapshot : ${selected.zip_name || selected.snapshot_id}`
+      : "Aucun snapshot";
+  }
+
+  const line = $("auroraSnapshotLine");
+  if (line) {
+    if (!auroraSnapshots.length) {
+      line.textContent =
+        "Aucun snapshot importé. Importez le zip de la branche Aurora " +
+        "après vos modifications poussées.";
+    } else {
+      line.innerHTML = auroraSnapshots
+        .map((snapshot) => {
+          const isSelected = snapshot.snapshot_id === auroraSelectedId;
+          const counts = snapshot.counts || {};
+          const details = [
+            snapshot.imported_at ? `importé le ${snapshot.imported_at}` : "",
+            `${snapshot.sector_file_count || 0} fichiers SectorFiles`,
+            counts[".fix"] ? `${counts[".fix"]} .fix` : "",
+            counts[".rwy"] ? `${counts[".rwy"]} .rwy` : "",
+            counts[".atc"] ? `${counts[".atc"]} .atc` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            `<div class="aurora-snapshot-row${isSelected ? " selected" : ""}">` +
+            `<span class="aurora-snapshot-main">` +
+            `<strong>${esc(snapshot.zip_name || snapshot.snapshot_id)}</strong>` +
+            `<small>${esc(details)}</small>` +
+            `</span>` +
+            (isSelected
+              ? `<span class="aurora-badge">sélectionné</span>`
+              : `<button type="button" class="btn-restore" data-aurora-select="${esc(snapshot.snapshot_id)}">Sélectionner</button>`) +
+            `<button type="button" class="btn-restore" data-aurora-delete="${esc(snapshot.snapshot_id)}">Supprimer</button>` +
+            `</div>`
+          );
+        })
+        .join("");
+    }
+  }
+
+  const warning = $("auroraCycleWarning");
+  if (warning) {
+    if (selected && !selected.cycle_compatible) {
+      warning.textContent =
+        `Attention : ce snapshot semble d'un autre cycle ` +
+        `(${selected.guessed_cycle || "cycle inconnu"}) que l'analyse ` +
+        `ouverte. Vérifiez avant de vous fier aux écarts.`;
+      warning.classList.remove("hidden");
+    } else {
+      warning.classList.add("hidden");
+      warning.textContent = "";
+    }
+  }
+
+  const analyzeBtn = $("auroraAnalyzeBtn");
+  if (analyzeBtn) {
+    analyzeBtn.disabled = !(selected && auroraCheckedUids().length);
+  }
+
+  const body = $("auroraPanelBody");
+  if (body) {
+    body.classList.toggle("hidden", auroraPanelCollapsed);
+  }
+  const collapseBtn = $("auroraCollapseBtn");
+  if (collapseBtn) {
+    collapseBtn.textContent = auroraPanelCollapsed ? "▸" : "▾";
+  }
+
+  renderAuroraPanelSummary();
+}
+
+
+function auroraCountsText() {
+  const counts = {};
+  for (const result of auroraResults) {
+    counts[result.verdict] = (counts[result.verdict] || 0) + 1;
+  }
+  return (
+    `${auroraResults.length} relevée(s) vérifiée(s) — ` +
+    Object.entries(counts)
+      .map(
+        ([verdict, count]) =>
+          `${AURORA_VERDICT_LABELS[verdict] || verdict} : ${count}`
+      )
+      .join(" · ")
+  );
+}
+
+
+function renderAuroraPanelSummary() {
+  const line = $("auroraSummaryLine");
+  const text = $("auroraSummaryText");
+  if (!line || !text) {
+    return;
+  }
+  if (!auroraResults.length) {
+    line.classList.add("hidden");
+    text.textContent = "";
+    return;
+  }
+  text.textContent = auroraCountsText();
+  line.classList.remove("hidden");
+}
+
+
+function loadAuroraTreated() {
+  auroraTreatedUids = new Set();
+  if (!auroraSelectedId) {
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(
+      `aurora_treated_${auroraSelectedId}`
+    );
+    if (raw) {
+      auroraTreatedUids = new Set(JSON.parse(raw));
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function saveAuroraTreated() {
+  if (!auroraSelectedId) {
+    return;
+  }
+  try {
+    localStorage.setItem(
+      `aurora_treated_${auroraSelectedId}`,
+      JSON.stringify([...auroraTreatedUids])
+    );
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function auroraOccButton(occ) {
+  const found = auroraFoundText(occ.found);
+  const path = `SectorFiles/${occ.file}:${occ.line}`;
+  return (
+    `<button type="button" class="aurora-occ" ` +
+    `data-aurora-path="${esc(path)}" ` +
+    `title="Copier le chemin">` +
+    `${esc(path)}${found ? ` — ${esc(found)}` : ""}` +
+    `${occ.active ? "" : " (commentée)"}` +
+    `</button>`
+  );
+}
+
+
+function renderAuroraResults() {
+  renderAuroraPanelSummary();
+
+  const container = $("auroraModalResults");
+  const summary = $("auroraModalSummary");
+  if (!container) {
+    return;
+  }
+
+  if (summary) {
+    summary.textContent = auroraResults.length
+      ? auroraCountsText()
+      : "";
+  }
+
+  container.innerHTML = auroraResults
+    .map((result) => {
+      const expected = auroraExpectedText(result.expected);
+      const occs = result.occurrences || [];
+      const candidates = occs.filter((occ) => occ.candidate);
+      const regular = occs.filter((occ) => !occ.candidate);
+      let occsHtml = "";
+      if (candidates.length) {
+        occsHtml +=
+          `<div class="aurora-occ-label">Fichier(s) candidat(s) à vérifier :</div>` +
+          candidates.map(auroraOccButton).join("");
+      }
+      if (regular.length) {
+        occsHtml += regular.map(auroraOccButton).join("");
+      }
+      const notes = (result.notes || []).filter(Boolean).join(" ");
+      const treated = auroraTreatedUids.has(result.uid);
+      const hiddenCard = treated && auroraHideTreated;
+      return (
+        `<div class="aurora-result verdict-${esc(result.verdict)}` +
+        `${treated ? " treated" : ""}` +
+        `${hiddenCard ? " aurora-card-hidden" : ""}"` +
+        ` data-aurora-uid="${esc(result.uid || "")}">` +
+        `<div class="aurora-result-head">` +
+        `<span><strong>${esc(AURORA_VERDICT_LABELS[result.verdict] || result.verdict)}</strong> ` +
+        `<span>${esc(result.entity || "")} — ${esc(result.ref_aip || "")}</span></span>` +
+        `<label class="aurora-treated-toggle">` +
+        `<input type="checkbox" data-aurora-treated="${esc(result.uid || "")}"` +
+        `${treated ? " checked" : ""} /> Traitée</label>` +
+        `</div>` +
+        `${result.summary ? `<div class="aurora-result-summary">${esc(result.summary)}</div>` : ""}` +
+        `${expected ? `<div>Attendu : ${esc(expected)}</div>` : ""}` +
+        `${occsHtml ? `<div class="aurora-occs">${occsHtml}</div>` : ""}` +
+        `${notes ? `<div class="aurora-note">${esc(notes)}</div>` : ""}` +
+        `</div>`
+      );
+    })
+    .join("");
+}
+
+
+function auroraModalKeyDown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeAuroraModal();
+  }
+}
+
+
+function openAuroraModal() {
+  const backdrop = $("auroraModalBackdrop");
+  if (!backdrop) {
+    return;
+  }
+  loadAuroraTreated();
+  renderAuroraResults();
+  backdrop.classList.remove("hidden");
+  document.addEventListener("keydown", auroraModalKeyDown);
+  $("auroraModalClose")?.focus();
+}
+
+
+function closeAuroraModal() {
+  const backdrop = $("auroraModalBackdrop");
+  if (!backdrop) {
+    return;
+  }
+  backdrop.classList.add("hidden");
+  document.removeEventListener("keydown", auroraModalKeyDown);
+}
+
+
+async function refreshAuroraPanel() {
+  try {
+    const response = await fetch("/api/aurora/snapshots");
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "Erreur serveur");
+    }
+    auroraSnapshots = data.snapshots || [];
+    auroraSelectedId = data.selected_id || null;
+  } catch (error) {
+    console.error(error);
+    auroraSnapshots = [];
+    auroraSelectedId = null;
+  }
+  renderAuroraPanel();
+}
+
+
+async function auroraImportFile(file) {
+  if (!file) {
+    return;
+  }
+  const analyzeBtn = $("auroraAnalyzeBtn");
+  if (analyzeBtn) {
+    analyzeBtn.disabled = true;
+  }
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/aurora/import", {
+      method: "POST",
+      body: form,
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "Import impossible");
+    }
+    auroraResults = [];
+    closeAuroraModal();
+    renderAuroraResults();
+    await refreshAuroraPanel();
+    showDialog({
+      title: "Snapshot Aurora importé",
+      message: data.duplicate
+        ? "Ce zip a déjà été importé : aucun doublon créé."
+        : "Le dossier SectorFiles a été extrait localement.",
+      detail: `${data.snapshot.zip_name}\n${data.snapshot.sector_file_count} fichiers SectorFiles`,
+    });
+  } catch (error) {
+    showDialog({
+      title: "Import Aurora impossible",
+      message: error.message || "Import impossible",
+    });
+    await refreshAuroraPanel();
+  }
+}
+
+
+async function auroraAnalyze() {
+  const uids = auroraCheckedUids();
+  if (!auroraSelectedId || !uids.length) {
+    return;
+  }
+  const analyzeBtn = $("auroraAnalyzeBtn");
+  if (analyzeBtn) {
+    analyzeBtn.disabled = true;
+  }
+  try {
+    const response = await fetch("/api/aurora/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uids,
+        use_ai: Boolean($("auroraUseAiCheck")?.checked),
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "Analyse impossible");
+    }
+    auroraResults = data.result?.results || [];
+    loadAuroraTreated();
+    renderAuroraResults();
+    openAuroraModal();
+  } catch (error) {
+    showDialog({
+      title: "Analyse Aurora impossible",
+      message: error.message || "Analyse impossible",
+    });
+  } finally {
+    renderAuroraPanel();
+  }
+}
+
+
+function setupAuroraEvents() {
+  const panel = $("auroraPanel");
+  if (!panel) {
+    return;
+  }
+
+  addListener("auroraImportBtn", "click", () => {
+    $("auroraFileInput")?.click();
+  });
+
+  addListener("auroraFileInput", "change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    await auroraImportFile(file);
+  });
+
+  addListener("auroraAnalyzeBtn", "click", auroraAnalyze);
+
+  panel.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    panel.classList.add("aurora-drag");
+  });
+
+  panel.addEventListener("dragleave", () => {
+    panel.classList.remove("aurora-drag");
+  });
+
+  panel.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    panel.classList.remove("aurora-drag");
+    const file = event.dataTransfer?.files?.[0];
+    await auroraImportFile(file);
+  });
+
+  panel.addEventListener("click", async (event) => {
+    const selectBtn = event.target.closest("[data-aurora-select]");
+    const deleteBtn = event.target.closest("[data-aurora-delete]");
+    const occBtn = event.target.closest("[data-aurora-path]");
+
+    if (occBtn) {
+      const path = occBtn.dataset.auroraPath;
+      try {
+        await navigator.clipboard.writeText(path);
+      } catch (error) {
+        console.error(error);
+      }
+      return;
+    }
+
+    if (selectBtn) {
+      const response = await fetch("/api/aurora/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot_id: selectBtn.dataset.auroraSelect }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        showDialog({
+          title: "Sélection impossible",
+          message: data.detail || "Sélection impossible",
+        });
+        return;
+      }
+      auroraResults = [];
+      renderAuroraResults();
+      auroraSelectedId = selectBtn.dataset.auroraSelect;
+      renderAuroraPanel();
+      return;
+    }
+
+    if (deleteBtn) {
+      const snapshotId = deleteBtn.dataset.auroraDelete;
+      const answer = await showDialog({
+        title: "Supprimer ce snapshot ?",
+        message:
+          "Le snapshot Aurora importé sera supprimé définitivement " +
+          "de cet ordinateur.",
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+            kind: "ghost-soft",
+          },
+          {
+            id: "ok",
+            label: "Supprimer",
+            kind: "danger",
+          },
+        ],
+      });
+      if (answer.button !== "ok") {
+        return;
+      }
+      const response = await fetch("/api/aurora/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot_id: snapshotId }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        showDialog({
+          title: "Suppression impossible",
+          message: data.detail || "Suppression impossible",
+        });
+        return;
+      }
+      auroraResults = [];
+      closeAuroraModal();
+      renderAuroraResults();
+      await refreshAuroraPanel();
+    }
+  });
+
+  addListener("auroraCollapseBtn", "click", () => {
+    auroraPanelCollapsed = !auroraPanelCollapsed;
+    try {
+      localStorage.setItem(
+        "aurora_panel_collapsed",
+        auroraPanelCollapsed ? "1" : "0"
+      );
+    } catch (error) {
+      console.error(error);
+    }
+    renderAuroraPanel();
+  });
+
+  addListener("auroraViewResultsBtn", "click", () => {
+    if (auroraResults.length) {
+      openAuroraModal();
+    }
+  });
+
+  addListener("auroraModalClose", "click", closeAuroraModal);
+
+  const backdrop = $("auroraModalBackdrop");
+  if (backdrop) {
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) {
+        closeAuroraModal();
+      }
+    });
+  }
+
+  addListener("auroraHideTreatedCheck", "change", (event) => {
+    auroraHideTreated = Boolean(event.target.checked);
+    renderAuroraResults();
+  });
+
+  const modalResults = $("auroraModalResults");
+  if (modalResults) {
+    modalResults.addEventListener("change", (event) => {
+      const toggle = event.target.closest("[data-aurora-treated]");
+      if (!toggle) {
+        return;
+      }
+      const uid = toggle.dataset.auroraTreated;
+      if (toggle.checked) {
+        auroraTreatedUids.add(uid);
+      } else {
+        auroraTreatedUids.delete(uid);
+      }
+      saveAuroraTreated();
+      renderAuroraResults();
+    });
+
+    modalResults.addEventListener("click", async (event) => {
+      const occBtn = event.target.closest("[data-aurora-path]");
+      if (!occBtn) {
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(occBtn.dataset.auroraPath);
+      } catch (error) {
+        console.error(error);
+      }
+    });
+  }
 }
 
 
@@ -6404,6 +7031,9 @@ function matchesMainFilters(
 
 
 function renderMainTable() {
+  if (typeof renderAuroraPanel === "function") {
+    renderAuroraPanel();
+  }
   if (
     !sessionData ||
     activeTab === "overview"
