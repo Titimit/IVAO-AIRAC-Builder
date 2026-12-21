@@ -5332,9 +5332,20 @@ function setupAuroraEvents() {
         message:
           "Le snapshot Aurora importé sera supprimé définitivement " +
           "de cet ordinateur.",
-        buttons: ["Annuler", "Supprimer"],
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+            kind: "ghost-soft",
+          },
+          {
+            id: "ok",
+            label: "Supprimer",
+            kind: "danger",
+          },
+        ],
       });
-      if (answer !== "Supprimer") {
+      if (answer.button !== "ok") {
         return;
       }
       const response = await fetch("/api/aurora/delete", {
