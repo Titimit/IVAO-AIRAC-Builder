@@ -66,9 +66,9 @@ body {
   color: #ffffff;
   display: grid;
   grid-template-columns:
-    minmax(220px, auto)
-    minmax(320px, 620px)
-    minmax(190px, auto);
+    minmax(0, auto)
+    minmax(300px, 620px)
+    minmax(0, auto);
   align-items: center;
   justify-content: space-between;
   gap: 20px;
@@ -85,6 +85,7 @@ body {
 
 .brand {
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -115,13 +116,15 @@ body {
 }
 
 .brand strong,
-.brand-sep,
-.cycle-badge,
-.volume-badge {
+.brand-sep {
   flex-shrink: 0;
 }
 
 .cycle-badge {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: 8px;
   padding: 3px 10px;
   border-radius: 999px;
@@ -133,6 +136,10 @@ body {
 }
 
 .volume-badge {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: 8px;
   padding: 3px 10px;
   border-radius: 999px;
@@ -1735,12 +1742,30 @@ body.split-resizing img {
    RESPONSIVE
    ========================================================================== */
 
+@media (max-width: 1500px) {
+  /* Marque + cycle + volume : le nom du produit s'efface en premier
+     pour que les badges ne débordent jamais sur la recherche. */
+  .brand-name,
+  .brand-sep {
+    display: none;
+  }
+
+  .topbar {
+    grid-template-columns:
+      minmax(0, auto)
+      minmax(280px, 620px)
+      minmax(0, auto);
+    padding: 0 14px;
+    gap: 14px;
+  }
+}
+
 @media (max-width: 1150px) {
   .topbar {
     grid-template-columns:
-      minmax(170px, auto)
-      minmax(250px, 1fr)
-      minmax(150px, auto);
+      minmax(0, auto)
+      minmax(230px, 1fr)
+      minmax(0, auto);
     padding: 0 14px;
     gap: 12px;
   }

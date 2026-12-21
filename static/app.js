@@ -2314,7 +2314,7 @@ function updateVolumeLabels() {
   }
 
   if (badge) {
-    badge.textContent = volume.label;
+    badge.textContent = volume.short_label || volume.label;
     if (sessionData) {
       badge.classList.remove("hidden");
     }
