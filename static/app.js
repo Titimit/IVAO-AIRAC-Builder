@@ -4826,6 +4826,10 @@ function switchTab(tab) {
 let auroraSnapshots = [];
 let auroraSelectedId = null;
 let auroraResults = [];
+let auroraTreatedUids = new Set();
+let auroraHideTreated = false;
+let auroraPanelCollapsed =
+  localStorage.getItem("aurora_panel_collapsed") === "1";
 
 const AURORA_VERDICT_LABELS = {
   ok: "OK",
@@ -4872,6 +4876,9 @@ function auroraExpectedText(expected) {
     return "";
   }
   const parts = [];
+  if (expected.designators && expected.designators.length) {
+    parts.push(`Piste ${expected.designators.join("/")}`);
+  }
   if (expected.freq) {
     parts.push(`${expected.freq} MHz`);
   }
@@ -4964,70 +4971,184 @@ function renderAuroraPanel() {
   if (analyzeBtn) {
     analyzeBtn.disabled = !(selected && auroraCheckedUids().length);
   }
+
+  const body = $("auroraPanelBody");
+  if (body) {
+    body.classList.toggle("hidden", auroraPanelCollapsed);
+  }
+  const collapseBtn = $("auroraCollapseBtn");
+  if (collapseBtn) {
+    collapseBtn.textContent = auroraPanelCollapsed ? "▸" : "▾";
+  }
+
+  renderAuroraPanelSummary();
 }
 
 
-function renderAuroraResults() {
-  const container = $("auroraResults");
-  const summaryLine = $("auroraSummaryLine");
-  if (!container) {
-    return;
-  }
-
-  if (!auroraResults.length) {
-    container.innerHTML = "";
-    if (summaryLine) {
-      summaryLine.classList.add("hidden");
-    }
-    return;
-  }
-
+function auroraCountsText() {
   const counts = {};
   for (const result of auroraResults) {
     counts[result.verdict] = (counts[result.verdict] || 0) + 1;
   }
-  if (summaryLine) {
-    summaryLine.textContent =
-      `${auroraResults.length} relevée(s) vérifiée(s) — ` +
-      Object.entries(counts)
-        .map(
-          ([verdict, count]) =>
-            `${AURORA_VERDICT_LABELS[verdict] || verdict} : ${count}`
-        )
-        .join(" · ");
-    summaryLine.classList.remove("hidden");
+  return (
+    `${auroraResults.length} relevée(s) vérifiée(s) — ` +
+    Object.entries(counts)
+      .map(
+        ([verdict, count]) =>
+          `${AURORA_VERDICT_LABELS[verdict] || verdict} : ${count}`
+      )
+      .join(" · ")
+  );
+}
+
+
+function renderAuroraPanelSummary() {
+  const line = $("auroraSummaryLine");
+  const text = $("auroraSummaryText");
+  if (!line || !text) {
+    return;
+  }
+  if (!auroraResults.length) {
+    line.classList.add("hidden");
+    text.textContent = "";
+    return;
+  }
+  text.textContent = auroraCountsText();
+  line.classList.remove("hidden");
+}
+
+
+function loadAuroraTreated() {
+  auroraTreatedUids = new Set();
+  if (!auroraSelectedId) {
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(
+      `aurora_treated_${auroraSelectedId}`
+    );
+    if (raw) {
+      auroraTreatedUids = new Set(JSON.parse(raw));
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function saveAuroraTreated() {
+  if (!auroraSelectedId) {
+    return;
+  }
+  try {
+    localStorage.setItem(
+      `aurora_treated_${auroraSelectedId}`,
+      JSON.stringify([...auroraTreatedUids])
+    );
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+function auroraOccButton(occ) {
+  const found = auroraFoundText(occ.found);
+  const path = `SectorFiles/${occ.file}:${occ.line}`;
+  return (
+    `<button type="button" class="aurora-occ" ` +
+    `data-aurora-path="${esc(path)}" ` +
+    `title="Copier le chemin">` +
+    `${esc(path)}${found ? ` — ${esc(found)}` : ""}` +
+    `${occ.active ? "" : " (commentée)"}` +
+    `</button>`
+  );
+}
+
+
+function renderAuroraResults() {
+  renderAuroraPanelSummary();
+
+  const container = $("auroraModalResults");
+  const summary = $("auroraModalSummary");
+  if (!container) {
+    return;
+  }
+
+  if (summary) {
+    summary.textContent = auroraResults.length
+      ? auroraCountsText()
+      : "";
   }
 
   container.innerHTML = auroraResults
     .map((result) => {
       const expected = auroraExpectedText(result.expected);
-      const occs = (result.occurrences || [])
-        .map((occ) => {
-          const found = auroraFoundText(occ.found);
-          const path = `SectorFiles/${occ.file}:${occ.line}`;
-          return (
-            `<button type="button" class="aurora-occ" ` +
-            `data-aurora-path="${esc(path)}" ` +
-            `title="Copier le chemin">` +
-            `${esc(path)}${found ? ` — ${esc(found)}` : ""}` +
-            `${occ.active ? "" : " (commentée)"}` +
-            `</button>`
-          );
-        })
-        .join("");
+      const occs = result.occurrences || [];
+      const candidates = occs.filter((occ) => occ.candidate);
+      const regular = occs.filter((occ) => !occ.candidate);
+      let occsHtml = "";
+      if (candidates.length) {
+        occsHtml +=
+          `<div class="aurora-occ-label">Fichier(s) candidat(s) à vérifier :</div>` +
+          candidates.map(auroraOccButton).join("");
+      }
+      if (regular.length) {
+        occsHtml += regular.map(auroraOccButton).join("");
+      }
       const notes = (result.notes || []).filter(Boolean).join(" ");
+      const treated = auroraTreatedUids.has(result.uid);
+      const hiddenCard = treated && auroraHideTreated;
       return (
-        `<div class="aurora-result verdict-${esc(result.verdict)}">` +
-        `<strong>${esc(AURORA_VERDICT_LABELS[result.verdict] || result.verdict)}</strong> ` +
-        `<span>${esc(result.entity || "")} — ${esc(result.ref_aip || "")}</span>` +
+        `<div class="aurora-result verdict-${esc(result.verdict)}` +
+        `${treated ? " treated" : ""}` +
+        `${hiddenCard ? " aurora-card-hidden" : ""}"` +
+        ` data-aurora-uid="${esc(result.uid || "")}">` +
+        `<div class="aurora-result-head">` +
+        `<span><strong>${esc(AURORA_VERDICT_LABELS[result.verdict] || result.verdict)}</strong> ` +
+        `<span>${esc(result.entity || "")} — ${esc(result.ref_aip || "")}</span></span>` +
+        `<label class="aurora-treated-toggle">` +
+        `<input type="checkbox" data-aurora-treated="${esc(result.uid || "")}"` +
+        `${treated ? " checked" : ""} /> Traitée</label>` +
+        `</div>` +
         `${result.summary ? `<div class="aurora-result-summary">${esc(result.summary)}</div>` : ""}` +
         `${expected ? `<div>Attendu : ${esc(expected)}</div>` : ""}` +
-        `${occs ? `<div class="aurora-occs">${occs}</div>` : ""}` +
+        `${occsHtml ? `<div class="aurora-occs">${occsHtml}</div>` : ""}` +
         `${notes ? `<div class="aurora-note">${esc(notes)}</div>` : ""}` +
         `</div>`
       );
     })
     .join("");
+}
+
+
+function auroraModalKeyDown(event) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeAuroraModal();
+  }
+}
+
+
+function openAuroraModal() {
+  const backdrop = $("auroraModalBackdrop");
+  if (!backdrop) {
+    return;
+  }
+  loadAuroraTreated();
+  renderAuroraResults();
+  backdrop.classList.remove("hidden");
+  document.addEventListener("keydown", auroraModalKeyDown);
+  $("auroraModalClose")?.focus();
+}
+
+
+function closeAuroraModal() {
+  const backdrop = $("auroraModalBackdrop");
+  if (!backdrop) {
+    return;
+  }
+  backdrop.classList.add("hidden");
+  document.removeEventListener("keydown", auroraModalKeyDown);
 }
 
 
@@ -5069,6 +5190,7 @@ async function auroraImportFile(file) {
       throw new Error(data.detail || "Import impossible");
     }
     auroraResults = [];
+    closeAuroraModal();
     renderAuroraResults();
     await refreshAuroraPanel();
     showDialog({
@@ -5111,7 +5233,9 @@ async function auroraAnalyze() {
       throw new Error(data.detail || "Analyse impossible");
     }
     auroraResults = data.result?.results || [];
+    loadAuroraTreated();
     renderAuroraResults();
+    openAuroraModal();
   } catch (error) {
     showDialog({
       title: "Analyse Aurora impossible",
@@ -5219,10 +5343,76 @@ function setupAuroraEvents() {
         return;
       }
       auroraResults = [];
+      closeAuroraModal();
       renderAuroraResults();
       await refreshAuroraPanel();
     }
   });
+
+  addListener("auroraCollapseBtn", "click", () => {
+    auroraPanelCollapsed = !auroraPanelCollapsed;
+    try {
+      localStorage.setItem(
+        "aurora_panel_collapsed",
+        auroraPanelCollapsed ? "1" : "0"
+      );
+    } catch (error) {
+      console.error(error);
+    }
+    renderAuroraPanel();
+  });
+
+  addListener("auroraViewResultsBtn", "click", () => {
+    if (auroraResults.length) {
+      openAuroraModal();
+    }
+  });
+
+  addListener("auroraModalClose", "click", closeAuroraModal);
+
+  const backdrop = $("auroraModalBackdrop");
+  if (backdrop) {
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) {
+        closeAuroraModal();
+      }
+    });
+  }
+
+  addListener("auroraHideTreatedCheck", "change", (event) => {
+    auroraHideTreated = Boolean(event.target.checked);
+    renderAuroraResults();
+  });
+
+  const modalResults = $("auroraModalResults");
+  if (modalResults) {
+    modalResults.addEventListener("change", (event) => {
+      const toggle = event.target.closest("[data-aurora-treated]");
+      if (!toggle) {
+        return;
+      }
+      const uid = toggle.dataset.auroraTreated;
+      if (toggle.checked) {
+        auroraTreatedUids.add(uid);
+      } else {
+        auroraTreatedUids.delete(uid);
+      }
+      saveAuroraTreated();
+      renderAuroraResults();
+    });
+
+    modalResults.addEventListener("click", async (event) => {
+      const occBtn = event.target.closest("[data-aurora-path]");
+      if (!occBtn) {
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(occBtn.dataset.auroraPath);
+      } catch (error) {
+        console.error(error);
+      }
+    });
+  }
 }
 
 

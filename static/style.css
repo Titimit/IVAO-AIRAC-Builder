@@ -3056,11 +3056,98 @@ body.split-resizing img {
 
 /* Vérification Aurora (onglet Relevées) */
 .aurora-panel {
-  margin: 12px 16px 0;
-  padding: 14px 16px;
+  margin: 10px 16px 0;
+  padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
+}
+
+.aurora-panel .aurora-hint {
+  font-size: 13px;
+}
+
+.aurora-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aurora-summary.hidden {
+  display: none;
+}
+
+/* Surimpression des résultats (même patron que le dialogue Paramètres) */
+.aurora-modal-card {
+  max-width: 920px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.aurora-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.aurora-modal-head h2 {
+  flex: 1 1 auto;
+  margin-right: 0;
+}
+
+.aurora-hide-treated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.aurora-modal-summary {
+  margin-top: 10px;
+  font-weight: 600;
+}
+
+.aurora-modal-results {
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 4px;
+}
+
+.aurora-result-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aurora-treated-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  flex: none;
+}
+
+.aurora-result.treated {
+  opacity: 0.55;
+}
+
+.aurora-result.aurora-card-hidden {
+  display: none;
+}
+
+.aurora-occ-label {
+  color: var(--muted);
+  font-style: italic;
+  margin-top: 2px;
 }
 
 .aurora-panel.aurora-drag {

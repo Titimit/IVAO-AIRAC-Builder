@@ -147,13 +147,84 @@ def build_sector_index(sector_root):
     return {kind: dict(values) for kind, values in index.items()}
 
 
-def _occ_view(occ, found):
+def _occ_view(occ, found, candidate=False):
     return {
         "file": occ["file"],
         "line": occ["line"],
         "active": occ["active"],
         "found": found,
+        "candidate": bool(candidate),
     }
+
+
+def _find_runway_candidates(index, expected):
+    """OACI dont une ligne de piste active correspond aux valeurs attendues.
+
+    Sert quand le relevé ne nomme pas l'aérodrome (ex. AD 1.3) : les
+    coordonnées des seuils (à défaut, la paire de QFU) désignent le candidat.
+    """
+    coords = expected.get("coords") or []
+    bearings = {int(b) % 360 for b in (expected.get("bearings") or [])}
+    if not coords and not bearings:
+        return {}
+    by_oaci = {}
+    for oaci_key, occs in index.get("runway", {}).items():
+        for occ in occs:
+            if not occ["active"] or len(occ["fields"]) < 11:
+                continue
+            fields = occ["fields"]
+            if coords:
+                points = [
+                    (parse_aurora_coord(fields[7]), parse_aurora_coord(fields[8])),
+                    (parse_aurora_coord(fields[9]), parse_aurora_coord(fields[10])),
+                ]
+                if not any(
+                    _pair_close(pair, lat, lon)
+                    for pair in coords
+                    for lat, lon in points
+                ):
+                    continue
+            elif bearings:
+                row = set()
+                for i in (5, 6):
+                    try:
+                        row.add(int(fields[i]) % 360)
+                    except ValueError:
+                        pass
+                if not bearings.issubset(row):
+                    continue
+            by_oaci.setdefault(oaci_key, []).append(occ)
+    return by_oaci
+
+
+def _find_fix_candidates(index, pair):
+    by_name = {}
+    for name, occs in index.get("fix", {}).items():
+        for occ in occs:
+            if not occ["active"] or len(occ["fields"]) < 3:
+                continue
+            if _pair_close(
+                pair,
+                parse_aurora_coord(occ["fields"][1]),
+                parse_aurora_coord(occ["fields"][2]),
+            ):
+                by_name.setdefault(name, []).append(occ)
+    return by_name
+
+
+def _find_airport_candidates(index, pair):
+    by_oaci = {}
+    for oaci_key, occs in index.get("airport", {}).items():
+        for occ in occs:
+            if not occ["active"] or len(occ["fields"]) < 5:
+                continue
+            if _pair_close(
+                pair,
+                parse_aurora_coord(occ["fields"][3]),
+                parse_aurora_coord(occ["fields"][4]),
+            ):
+                by_oaci.setdefault(oaci_key, []).append(occ)
+    return by_oaci
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +263,31 @@ def _find_fix_name(item, text, index):
     if match and re.fullmatch(r"[A-Za-z]{5}", match.group(1)):
         return match.group(1).upper()
     return None
+
+
+_DESIGNATOR_RE = re.compile(
+    r"(?<!\d)(0?[1-9]|[12]\d|3[0-6])([LRC])?\s*/\s*"
+    r"(0?[1-9]|[12]\d|3[0-6])([LRC])?(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def _designators(text):
+    """Paire de désignateurs (« 18L/36R ») explicite dans un texte."""
+    match = _DESIGNATOR_RE.search(text or "")
+    if not match:
+        return []
+    first = f"{int(match.group(1)):02d}{(match.group(2) or '').upper()}"
+    second = f"{int(match.group(3)):02d}{(match.group(4) or '').upper()}"
+    return [first, second]
+
+
+def _norm_designator(value):
+    text = (value or "").strip().upper()
+    match = re.match(r"^(\d{1,2})([LRC]?)$", text)
+    if not match:
+        return text
+    return f"{int(match.group(1)):02d}{match.group(2)}"
 
 
 def _bearings(text, generic=True):
@@ -266,6 +362,9 @@ def classify_item(item, index):
         bearings = _bearings(summary) or _bearings(extrait, generic=False)
         pairs = summary_pairs or extrait_pairs[:4]
         expected = {}
+        designators = _designators(summary) or _designators(extrait)
+        if designators:
+            expected["designators"] = designators
         if bearings:
             expected["bearings"] = bearings
         if pairs:
@@ -341,6 +440,9 @@ def classify_item(item, index):
         if re.search(r"piste|runway|qfu|seuil|piste", text, re.I):
             bearings = _bearings(summary) or _bearings(extrait, generic=False)
             expected = {}
+            designators = _designators(summary) or _designators(extrait)
+            if designators:
+                expected["designators"] = designators
             if bearings:
                 expected["bearings"] = bearings
             pairs = summary_pairs or extrait_pairs[:4]
@@ -392,13 +494,50 @@ def _check_fix(item, cls, index):
     if cls["intent"] == "suppression":
         verdict = "a_supprimer" if active else "ok"
         return verdict, views, [] if active else ["Aucune occurrence active."]
+    extra_notes = []
     if not name:
-        return "ambigu", views, ["Nom du point de report introuvable dans le relevé."]
+        candidates = (
+            _find_fix_candidates(index, expected_coords) if expected_coords else {}
+        )
+        if len(candidates) == 1:
+            name = next(iter(candidates)).upper()
+            cls["key"]["name"] = name
+            cls["confidence"] = "medium"
+            occs = index.get("fix", {}).get(name, [])
+            active, commented = _split_occs(occs)
+            views = [
+                _occ_view(o, {"lat": o["fields"][1] if len(o["fields"]) > 1 else "",
+                              "lon": o["fields"][2] if len(o["fields"]) > 2 else ""})
+                for o in occs
+            ]
+            extra_notes.append(f"Point identifié par ses coordonnées : {name}.")
+        elif len(candidates) > 1:
+            cand_views = []
+            for cand_name in sorted(candidates)[:10]:
+                occ = candidates[cand_name][0]
+                cand_views.append(
+                    _occ_view(
+                        occ,
+                        {"lat": occ["fields"][1] if len(occ["fields"]) > 1 else "",
+                         "lon": occ["fields"][2] if len(occ["fields"]) > 2 else ""},
+                        candidate=True,
+                    )
+                )
+            names = ", ".join(sorted(candidates)[:10])
+            return "ambigu", cand_views, [
+                f"Plusieurs points aux mêmes coordonnées : {names}. "
+                "Vérifiez lequel est concerné."
+            ]
+        else:
+            return "ambigu", [], [
+                "Nom du point introuvable dans le relevé et aucune "
+                "occurrence aux coordonnées attendues."
+            ]
     if not active:
         notes = ["Occurrence(s) commentée(s) seulement."] if commented else ["Aucune occurrence dans les fichiers."]
-        return "manquant", views, notes
+        return "manquant", views, extra_notes + notes
     if not expected_coords:
-        return "ambigu", views, ["Coordonnées attendues introuvables dans le relevé."]
+        return "ambigu", views, extra_notes + ["Coordonnées attendues introuvables dans le relevé."]
     bad = []
     for occ in active:
         lat = parse_aurora_coord(occ["fields"][1]) if len(occ["fields"]) > 1 else None
@@ -417,8 +556,8 @@ def _check_fix(item, cls, index):
             for o in bad
         ]
         return "a_corriger", bad_views, \
-            [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
-    return "ok", views, []
+            extra_notes + [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
+    return "ok", views, extra_notes
 
 
 def _runway_found(fields):
@@ -439,11 +578,57 @@ def _runway_found(fields):
     }
 
 
+def _runway_concerned(occ, expected):
+    """La ligne de piste est-elle visée par ce relevé ?
+
+    Un aérodrome peut avoir plusieurs pistes : seules celles que le relevé
+    désigne (désignateurs, à défaut coordonnées de seuil concordantes, à
+    défaut paire de QFU) entrent dans la vérification.
+    """
+    fields = occ["fields"]
+    if len(fields) < 11:
+        return False
+    designators = expected.get("designators") or []
+    if designators:
+        row_des = {_norm_designator(fields[1]), _norm_designator(fields[2])}
+        if row_des == {_norm_designator(d) for d in designators}:
+            return True
+    coords = expected.get("coords") or []
+    if coords:
+        points = [
+            (parse_aurora_coord(fields[7]), parse_aurora_coord(fields[8])),
+            (parse_aurora_coord(fields[9]), parse_aurora_coord(fields[10])),
+        ]
+        if any(
+            _pair_close(pair, lat, lon) for pair in coords for lat, lon in points
+        ):
+            return True
+    bearings = expected.get("bearings") or []
+    if bearings:
+        row = set()
+        for i in (5, 6):
+            try:
+                row.add(int(fields[i]) % 360)
+            except ValueError:
+                pass
+        if {int(b) % 360 for b in bearings}.issubset(row):
+            return True
+    return False
+
+
 def _row_matches_runway(occ, expected):
     fields = occ["fields"]
     if len(fields) < 11:
         return False
     bearings = expected.get("bearings") or []
+    designators = expected.get("designators") or []
+    # Désignateurs durs seulement sans QFU attendu : cités depuis les QFU,
+    # ils sont arrondis (ex. piste 01 aux QFU 016/196) et ne doivent pas
+    # faire échouer une ligne dont les QFU concordent.
+    if designators and not bearings:
+        row_des = {_norm_designator(fields[1]), _norm_designator(fields[2])}
+        if row_des != {_norm_designator(d) for d in designators}:
+            return False
     if bearings:
         row = []
         for i in (5, 6):
@@ -480,22 +665,52 @@ def _check_runway(item, cls, index):
     if cls["intent"] == "suppression":
         verdict = "a_supprimer" if active else "ok"
         return verdict, [_occ_view(o, _runway_found(o["fields"])) for o in occs], []
+    extra_notes = []
     if not oaci:
-        return "ambigu", [], ["OACI de l'aérodrome introuvable dans le relevé."]
+        # Le relevé ne nomme pas l'aérodrome : recoupement par les
+        # coordonnées des seuils (à défaut la paire de QFU).
+        candidates = _find_runway_candidates(index, cls["expected"])
+        if len(candidates) == 1:
+            oaci = next(iter(candidates)).upper()
+            cls["key"]["oaci"] = oaci
+            cls["confidence"] = "medium"
+            occs = index.get("runway", {}).get(oaci, [])
+            active, commented = _split_occs(occs)
+            extra_notes.append(
+                f"OACI identifié par recoupement (coordonnées/QFU) : {oaci}."
+            )
+        elif len(candidates) > 1:
+            views = []
+            for cand_oaci in sorted(candidates)[:10]:
+                occ = candidates[cand_oaci][0]
+                views.append(
+                    _occ_view(occ, _runway_found(occ["fields"]), candidate=True)
+                )
+            names = ", ".join(sorted(candidates)[:10])
+            return "ambigu", views, list(cls["notes"]) + [
+                f"Plusieurs aérodromes correspondent : {names}. "
+                "Vérifiez lequel est concerné."
+            ]
+        else:
+            return "ambigu", [], list(cls["notes"]) + [
+                "OACI introuvable dans le relevé et aucune piste ne "
+                "correspond aux coordonnées/QFU attendus."
+            ]
     if not active:
         return "manquant", [_occ_view(o, _runway_found(o["fields"])) for o in occs], \
-            ["Aucune piste active pour cet aérodrome."]
+            extra_notes + ["Aucune piste active pour cet aérodrome."]
     if not cls["expected"]:
-        notes = list(cls["notes"])
+        notes = extra_notes + list(cls["notes"])
         if re.search(r"dimension|longueur|largeur|surface|revêtue", (item.get("summary") or "") + (item.get("extrait_brut") or ""), re.I):
             return "hors_perimetre", [_occ_view(o, _runway_found(o["fields"])) for o in active], notes
         return "ambigu", [_occ_view(o, _runway_found(o["fields"])) for o in active], \
-            ["Aucune valeur attendue extractible (QFU/coordonnées)."]
-    bad = [o for o in active if not _row_matches_runway(o, cls["expected"])]
+            notes + ["Aucune valeur attendue extractible (QFU/coordonnées)."]
+    pool = [o for o in active if _runway_concerned(o, cls["expected"])] or active
+    bad = [o for o in pool if not _row_matches_runway(o, cls["expected"])]
     if bad:
         return "a_corriger", [_occ_view(o, _runway_found(o["fields"])) for o in bad], \
-            [f"{len(active) - len(bad)}/{len(active)} ligne(s) de piste conforme(s)."]
-    return "ok", [_occ_view(o, _runway_found(o["fields"])) for o in active], list(cls["notes"])
+            extra_notes + [f"{len(pool) - len(bad)}/{len(pool)} ligne(s) de piste conforme(s)."]
+    return "ok", [_occ_view(o, _runway_found(o["fields"])) for o in pool], extra_notes + list(cls["notes"])
 
 
 def _check_airport(item, cls, index):
@@ -512,15 +727,41 @@ def _check_airport(item, cls, index):
 
     if cls["intent"] == "suppression":
         return ("a_supprimer" if active else "ok"), [_occ_view(o, found(o["fields"])) for o in occs], []
+    extra_notes = []
     if not oaci:
-        return "ambigu", [], ["OACI introuvable dans le relevé."]
+        pair = (cls["expected"].get("coords") or [None])[0]
+        candidates = _find_airport_candidates(index, pair) if pair else {}
+        if len(candidates) == 1:
+            oaci = next(iter(candidates)).upper()
+            cls["key"]["oaci"] = oaci
+            cls["confidence"] = "medium"
+            occs = index.get("airport", {}).get(oaci, [])
+            active, commented = _split_occs(occs)
+            extra_notes.append(
+                f"OACI identifié par ses coordonnées : {oaci}."
+            )
+        elif len(candidates) > 1:
+            views = []
+            for cand_oaci in sorted(candidates)[:10]:
+                occ = candidates[cand_oaci][0]
+                views.append(_occ_view(occ, found(occ["fields"]), candidate=True))
+            names = ", ".join(sorted(candidates)[:10])
+            return "ambigu", views, [
+                f"Plusieurs aérodromes aux mêmes coordonnées : {names}. "
+                "Vérifiez lequel est concerné."
+            ]
+        else:
+            return "ambigu", [], [
+                "OACI introuvable dans le relevé et aucune occurrence "
+                "aux coordonnées attendues."
+            ]
     if not active:
-        return "manquant", [_occ_view(o, found(o["fields"])) for o in occs], ["Aérodrome absent des fichiers."]
+        return "manquant", [_occ_view(o, found(o["fields"])) for o in occs], extra_notes + ["Aérodrome absent des fichiers."]
     coords = (cls["expected"].get("coords") or [None])[0]
     elevs = cls["expected"].get("elevations_ft") or []
     if not coords and not elevs:
         return "ambigu", [_occ_view(o, found(o["fields"])) for o in active], \
-            ["Coordonnées/altitude attendues introuvables dans le relevé."]
+            extra_notes + ["Coordonnées/altitude attendues introuvables dans le relevé."]
     bad = []
     for occ in active:
         f = occ["fields"]
@@ -536,8 +777,8 @@ def _check_airport(item, cls, index):
             bad.append(occ)
     if bad:
         return "a_corriger", [_occ_view(o, found(o["fields"])) for o in bad], \
-            [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
-    return "ok", [_occ_view(o, found(o["fields"])) for o in occs], []
+            extra_notes + [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
+    return "ok", [_occ_view(o, found(o["fields"])) for o in occs], extra_notes
 
 
 def _check_atc(item, cls, index):
