@@ -4942,16 +4942,25 @@ function isCompareEligible(row) {
 }
 
 
+/* Comparaisons en cours (par ligne) : un nouveau rendu de la table
+   pendant l'attente ne doit pas réactiver le bouton d'une ligne
+   dont la comparaison tourne déjà. */
+const compareInFlightUids = new Set();
+
+
 function compareButtonHtml(row) {
   if (!isCompareEligible(row)) {
     return "";
   }
 
+  const inFlight = compareInFlightUids.has(row.uid);
+
   return `
     <button
-      class="btn-cmp"
+      class="btn-cmp${inFlight ? " is-loading" : ""}"
       data-compare="${row.uid}"
       title="Comparer au cycle de base (ancien → nouveau)"
+      ${inFlight ? "disabled" : ""}
     >⇄</button>
   `;
 }
@@ -5266,6 +5275,12 @@ function swapFsVersion() {
 
 
 async function compareItem(uid) {
+  if (compareInFlightUids.has(uid)) {
+    return;
+  }
+
+  compareInFlightUids.add(uid);
+
   const buttons = Array.from(
     document.querySelectorAll(
       `[data-compare="${uid}"]`
@@ -5319,6 +5334,9 @@ async function compareItem(uid) {
       sessionData.enroute_summary =
         result.enroute_summary;
 
+      /* Libérée avant le rendu pour que le nouveau bouton soit actif. */
+      compareInFlightUids.delete(uid);
+
       refreshCounters();
       renderOverview();
       renderMainTable();
@@ -5363,27 +5381,52 @@ async function compareItem(uid) {
       );
     }
   } catch (error) {
-    buttons.forEach((button) => {
-      button.disabled = false;
-      button.classList.remove("is-loading");
-    });
+    compareInFlightUids.delete(uid);
 
-    await showDialog({
-      title: "Comparaison impossible",
-      message:
-        (error && error.message) ||
-        "Erreur inattendue lors de la comparaison.",
-      detail:
-        "La synthèse de cette ligne n'a pas été modifiée.",
-    });
+    /* Les boutons ont pu être recréés par un rendu pendant l'attente :
+       on réactive ceux qui existent dans le DOM actuel. */
+    document
+      .querySelectorAll(`[data-compare="${uid}"]`)
+      .forEach((button) => {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+      });
+
+    if (
+      ((error && error.message) || "").includes("déjà en cours")
+    ) {
+      await showDialog({
+        title: "Comparaison déjà en cours",
+        message:
+          "Une comparaison tourne déjà pour cette ligne : " +
+          "laisse-la se terminer, la synthèse sera mise à jour " +
+          "automatiquement.",
+        detail:
+          "Si tu viens de recharger la page, rouvre l'analyse " +
+          "pour voir le résultat.",
+      });
+    } else {
+      await showDialog({
+        title: "Comparaison impossible",
+        message:
+          (error && error.message) ||
+          "Erreur inattendue lors de la comparaison.",
+        detail:
+          "La synthèse de cette ligne n'a pas été modifiée.",
+      });
+    }
 
     return;
   }
 
-  buttons.forEach((button) => {
-    button.disabled = false;
-    button.classList.remove("is-loading");
-  });
+  compareInFlightUids.delete(uid);
+
+  document
+    .querySelectorAll(`[data-compare="${uid}"]`)
+    .forEach((button) => {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+    });
 }
 
 

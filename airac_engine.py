@@ -6022,7 +6022,16 @@ def compare_item_to_base(
     if not api_key:
         raise RuntimeError("Clé API Gemini absente (.env).")
 
-    client = genai.Client(api_key=api_key)
+    # Délai maximal par appel HTTP (180 s) : sans borne, une réponse
+    # bloquée laisserait la comparaison « tourner en rond » indéfiniment
+    # côté interface (et la ligne verrouillée côté serveur).
+    client_kwargs = {"api_key": api_key}
+    if hasattr(types, "HttpOptions"):
+        client_kwargs["http_options"] = types.HttpOptions(
+            timeout=180_000
+        )
+
+    client = genai.Client(**client_kwargs)
 
     models = list_candidate_models(client)
 

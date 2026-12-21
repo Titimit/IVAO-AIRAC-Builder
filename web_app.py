@@ -5,6 +5,7 @@ import pymupdf
 import re
 import shutil
 import threading
+import time
 import uuid
 import webbrowser
 from collections import OrderedDict
@@ -1702,7 +1703,12 @@ def api_base_image(
     )
 
 
-COMPARE_IN_FLIGHT: set[str] = set()
+# Comparaisons en cours par ligne : uid → instant de départ (monotonic).
+# Une entrée plus vieille que COMPARE_IN_FLIGHT_TIMEOUT_S est périmée :
+# l'appel IA est borné, mais si un fil restait bloqué, la ligne ne doit
+# pas rester verrouillée indéfiniment (« déjà en cours » à vie).
+COMPARE_IN_FLIGHT: dict[str, float] = {}
+COMPARE_IN_FLIGHT_TIMEOUT_S = 900.0
 
 
 @app.post("/api/item/{uid}/compare")
@@ -1739,16 +1745,21 @@ def compare_item(uid: str):
                 status_code=400,
                 detail="Les lignes de pagination ne se comparent pas.",
             )
-        if uid in COMPARE_IN_FLIGHT:
+        started_at = COMPARE_IN_FLIGHT.get(uid)
+        if (
+            started_at is not None
+            and time.monotonic() - started_at
+            < COMPARE_IN_FLIGHT_TIMEOUT_S
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="Une comparaison est déjà en cours pour cette ligne.",
             )
-        COMPARE_IN_FLIGHT.add(uid)
+        COMPARE_IN_FLIGHT[uid] = time.monotonic()
 
     def finish(payload: dict) -> dict:
         with STATE_LOCK:
-            COMPARE_IN_FLIGHT.discard(uid)
+            COMPARE_IN_FLIGHT.pop(uid, None)
         return payload
 
     try:
@@ -1875,12 +1886,12 @@ def compare_item(uid: str):
             )
         except Exception as err:
             with STATE_LOCK:
-                COMPARE_IN_FLIGHT.discard(uid)
+                COMPARE_IN_FLIGHT.pop(uid, None)
             print(f"[compare:{uid}] erreur brute : {err}", flush=True)
             raise HTTPException(status_code=502, detail=friendly_ai_error(err))
 
         with STATE_LOCK:
-            COMPARE_IN_FLIGHT.discard(uid)
+            COMPARE_IN_FLIGHT.pop(uid, None)
             target["summary"] = new_summary
             target["ai_status"] = "done"
             target["compare"] = {
@@ -1910,11 +1921,11 @@ def compare_item(uid: str):
             }
     except HTTPException:
         with STATE_LOCK:
-            COMPARE_IN_FLIGHT.discard(uid)
+            COMPARE_IN_FLIGHT.pop(uid, None)
         raise
     except Exception as err:
         with STATE_LOCK:
-            COMPARE_IN_FLIGHT.discard(uid)
+            COMPARE_IN_FLIGHT.pop(uid, None)
         raise HTTPException(status_code=500, detail=str(err))
 
 
