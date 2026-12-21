@@ -21,6 +21,13 @@ from bulletin_parser import (
     build_bulletin_pages,
     parse_bulletin as parse_bulletin_structured,
 )
+from volumes import (
+    all_oaci_prefixes,
+    get_volume,
+    load_volumes,
+    oaci_prefix_pattern,
+    resolve_volume,
+)
 
 
 # =============================================================================
@@ -125,13 +132,54 @@ def norm_ref(reference: str) -> str:
     )
 
 
+def _registry_and_volume(
+    project_dir: Path,
+    volume_id: str | None = None,
+    volumes: list[dict] | None = None,
+) -> tuple[list[dict], dict]:
+    """Registre des volumes + volume effectif pour les fichiers de config.
+
+    Un identifiant inconnu (registre modifié depuis la création de
+    l'analyse) retombe sur le volume par défaut plutôt que de planter.
+    """
+    project_dir = Path(project_dir)
+    registry = volumes if volumes is not None else load_volumes(project_dir)
+    try:
+        volume = resolve_volume(project_dir, volume_id, registry)
+    except ValueError:
+        volume = resolve_volume(project_dir, None, registry)
+    return registry, volume
+
+
+def _override_config_path(
+    project_dir: Path,
+    volume: dict,
+    field: str,
+) -> Path | None:
+    """Fichier de surcharge propre au volume, s'il existe sur le disque."""
+    relative = volume.get(field) if isinstance(volume, dict) else None
+    if not relative:
+        return None
+    path = Path(project_dir) / str(relative)
+    return path if path.exists() else None
+
+
 def load_military_oaci(
     project_dir: Path,
+    volume_id: str | None = None,
+    volumes: list[dict] | None = None,
 ) -> set[str]:
-    config_path = (
-        project_dir
-        / "aerodromes_militaires.txt"
+    """Codes militaires : fichier global + surcharge du volume, si présente.
+
+    Les codes sont reconnus d'après les préfixes OACI du registre des
+    volumes (LF…, TF…, NW…, FM…) : un même fichier global peut donc couvrir
+    la métropole et l'outre-mer.
+    """
+    project_dir = Path(project_dir)
+    registry, volume = _registry_and_volume(
+        project_dir, volume_id, volumes
     )
+    config_path = project_dir / "aerodromes_militaires.txt"
 
     if not config_path.exists():
         config_path.write_text(
@@ -139,34 +187,39 @@ def load_military_oaci(
             encoding="utf-8",
         )
 
+    paths = [config_path]
+    override = _override_config_path(
+        project_dir, volume, "military_file"
+    )
+    if override is not None:
+        paths.append(override)
+
+    code_pattern = (
+        r"\b(" + oaci_prefix_pattern(all_oaci_prefixes(registry))
+        + r"[A-Z]{2})\b"
+    )
     codes = set()
-
-    for line in config_path.read_text(
-        encoding="utf-8"
-    ).splitlines():
-        clean_line = (
-            line.split("#", 1)[0]
-            .strip()
-            .upper()
-        )
-
-        codes.update(
-            re.findall(
-                r"\bLF[A-Z]{2}\b",
-                clean_line,
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            clean_line = (
+                line.split("#", 1)[0]
+                .strip()
+                .upper()
             )
-        )
+            codes.update(re.findall(code_pattern, clean_line))
 
     return codes
 
 
 def load_excluded_chapters(
     project_dir: Path,
+    volume_id: str | None = None,
+    volumes: list[dict] | None = None,
 ) -> list[tuple[str, str]]:
-    config_path = (
-        project_dir
-        / "chapitres_exclus.txt"
-    )
+    """Chapitres exclus : fichier global + surcharge du volume, si présente."""
+    project_dir = Path(project_dir)
+    _, volume = _registry_and_volume(project_dir, volume_id, volumes)
+    config_path = project_dir / "chapitres_exclus.txt"
 
     if not config_path.exists():
         config_path.write_text(
@@ -174,64 +227,63 @@ def load_excluded_chapters(
             encoding="utf-8",
         )
 
-    rules = []
+    paths = [config_path]
+    override = _override_config_path(
+        project_dir, volume, "chapters_file"
+    )
+    if override is not None:
+        paths.append(override)
 
-    for line in config_path.read_text(
-        encoding="utf-8"
-    ).splitlines():
-        clean_line = (
-            line.split("#", 1)[0].strip()
-        )
+    rules: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
 
-        if not clean_line:
-            continue
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            clean_line = line.split("#", 1)[0].strip()
 
-        if "|" in clean_line:
-            prefix, reason = [
-                part.strip()
-                for part in clean_line.split(
-                    "|",
-                    1,
-                )
-            ]
-        else:
-            prefix = clean_line
-            reason = (
-                f"Chapitre exclu "
-                f"({prefix.upper()})"
-            )
+            if not clean_line:
+                continue
 
-        normalized_prefix = norm_ref(prefix)
+            if "|" in clean_line:
+                prefix, reason = [
+                    part.strip()
+                    for part in clean_line.split("|", 1)
+                ]
+            else:
+                prefix = clean_line
+                reason = f"Chapitre exclu ({prefix.upper()})"
 
-        if normalized_prefix:
-            rules.append(
-                (
+            normalized_prefix = norm_ref(prefix)
+
+            if normalized_prefix:
+                rule = (
                     normalized_prefix,
                     reason
-                    or (
-                        "Chapitre exclu "
-                        f"({normalized_prefix})"
-                    ),
+                    or f"Chapitre exclu ({normalized_prefix})",
                 )
-            )
+                if rule not in seen:
+                    seen.add(rule)
+                    rules.append(rule)
 
     return rules
 
 
 def load_excluded_data_rules(
     project_dir: Path,
+    volume_id: str | None = None,
+    volumes: list[dict] | None = None,
 ) -> list[tuple[str, str]]:
     """
     Lit donnees_exclues.txt et le crée avec les règles par défaut
     s'il n'existe pas.
 
     Chaque règle correspond à un champ technique précis présent
-    dans l'extrait d'une modification.
+    dans l'extrait d'une modification. Le fichier de surcharge propre
+    au volume (s'il existe) complète les règles globales.
     """
-    config_path = (
-        project_dir
-        / "donnees_exclues.txt"
-    )
+    project_dir = Path(project_dir)
+    _, volume = _registry_and_volume(project_dir, volume_id, volumes)
+    config_path = project_dir / "donnees_exclues.txt"
 
     if not config_path.exists():
         config_path.write_text(
@@ -239,37 +291,35 @@ def load_excluded_data_rules(
             encoding="utf-8",
         )
 
-    rules = []
+    paths = [config_path]
+    override = _override_config_path(project_dir, volume, "data_file")
+    if override is not None:
+        paths.append(override)
 
-    for line in config_path.read_text(
-        encoding="utf-8"
-    ).splitlines():
-        clean_line = (
-            line.split("#", 1)[0].strip()
-        )
+    rules: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
 
-        if not clean_line:
-            continue
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            clean_line = line.split("#", 1)[0].strip()
 
-        if "|" in clean_line:
-            pattern, reason = [
-                part.strip()
-                for part in clean_line.split(
-                    "|",
-                    1,
-                )
-            ]
-        else:
-            pattern = clean_line
-            reason = clean_line
+            if not clean_line:
+                continue
 
-        if pattern:
-            rules.append(
-                (
-                    pattern,
-                    reason or pattern,
-                )
-            )
+            if "|" in clean_line:
+                pattern, reason = [
+                    part.strip()
+                    for part in clean_line.split("|", 1)
+                ]
+            else:
+                pattern = clean_line
+                reason = clean_line
+
+            if pattern:
+                rule = (pattern, reason or pattern)
+                if rule not in seen:
+                    seen.add(rule)
+                    rules.append(rule)
 
     return rules
 
@@ -767,7 +817,7 @@ def get_chapter(
     normalized = norm_ref(reference)
 
     ad2_match = re.match(
-        r"^(AD\s+2\s+LF[A-Z]{2})\b",
+        r"^(AD\s+2\s+[A-Z]{4})\b",
         normalized,
     )
 
@@ -808,7 +858,7 @@ def is_ad2_chart_ref(
     normalized = norm_ref(reference)
 
     match = re.match(
-        r"^AD\s+2\s+LF[A-Z]{2}\s+(.+)$",
+        r"^AD\s+2\s+[A-Z]{4}\s+(.+)$",
         normalized,
     )
 
@@ -1186,7 +1236,7 @@ def _is_military_item(
         return True
 
     for code in re.findall(
-        r"\bLF[A-Z]{2}\b", text.upper()
+        r"\b[A-Z]{4}\b", text.upper()
     ):
         if code in military_oaci:
             return True
@@ -1514,13 +1564,13 @@ def classify_text_section(
 TEXT_PAGE_REF_RE = re.compile(
     r"\b("
     r"(?:GEN|ENR)\s+\d+\.\d+\s*-\s*\d+"
-    r"|AD\s+2\s+LF[A-Z]{2}\s*-\s*\d+"
+    r"|AD\s+2\s+[A-Z]{4}\s*-\s*\d+"
     r"|AD\s+\d+(?:\.\d+)?\s*-\s*\d+"
     r")\b"
 )
 
 AD2_CHART_REF_RE = re.compile(
-    r"\b(AD\s+2\s+LF[A-Z]{2}\s+[^\n©]+)"
+    r"\b(AD\s+2\s+[A-Z]{4}\s+[^\n©]+)"
 )
 
 
@@ -1528,6 +1578,7 @@ def get_page_info(
     doc,
     page,
     mt_cache: dict,
+    oaci_prefixes: list[str] | None = None,
 ):
     rect = page.rect
 
@@ -1672,7 +1723,7 @@ def get_page_info(
         and bool(
             re.search(
                 r"\bAD\s+2\s+"
-                r"LF[A-Z]{2}\.\d+\b",
+                r"[A-Z]{4}\.\d+\b",
                 full_text,
             )
         )
@@ -1701,7 +1752,7 @@ def get_page_info(
         full_text,
     ):
         oaci_match = re.search(
-            r"\bAD\s+2\s+(LF[A-Z]{2})\b",
+            r"\bAD\s+2\s+([A-Z]{4})\b",
             zone,
         )
 
@@ -1710,8 +1761,9 @@ def get_page_info(
             break
 
     if not oaci:
+        prefixes = oaci_prefixes or all_oaci_prefixes()
         all_oaci = re.findall(
-            r"\bLF[A-Z]{2}\b",
+            r"\b(" + oaci_prefix_pattern(prefixes) + r"[A-Z]{2})\b",
             (
                 f"{top_text} "
                 f"{bottom_text} "
@@ -2635,6 +2687,7 @@ def extract_airac_pdf(
         None,
     ] | None = None,
     project_dir: Path | None = None,
+    volume_id: str | None = None,
 ) -> dict:
     def report(
         percentage: int,
@@ -2646,25 +2699,30 @@ def extract_airac_pdf(
                 message,
             )
 
-    base_directory = (
+    base_directory = Path(
         project_dir
         or Path(__file__).parent
     )
 
+    # Volume de l'analyse (France par défaut) : configurations effectives,
+    # préfixes OACI reconnus et cloisonnement découlent de ce choix.
+    registry = load_volumes(base_directory)
+    volume = resolve_volume(base_directory, volume_id, registry)
+    volume_id = volume["id"]
+    oaci_prefixes = list(
+        volume.get("oaci_prefixes") or all_oaci_prefixes(registry)
+    )
+
     military_oaci = load_military_oaci(
-        base_directory
+        base_directory, volume_id, registry
     )
 
-    excluded_chapters = (
-        load_excluded_chapters(
-            base_directory
-        )
+    excluded_chapters = load_excluded_chapters(
+        base_directory, volume_id, registry
     )
 
-    excluded_data_rules = (
-        load_excluded_data_rules(
-            base_directory
-        )
+    excluded_data_rules = load_excluded_data_rules(
+        base_directory, volume_id, registry
     )
 
     doc = pymupdf.open(pdf_path)
@@ -2679,11 +2737,38 @@ def extract_airac_pdf(
         ),
     )
 
-    metadata, bulletin = (
-        parse_bulletin_structured(
-            doc
-        )
+    metadata, bulletin = parse_bulletin_structured(
+        doc,
+        oaci_prefixes=oaci_prefixes,
+        volumes=registry,
     )
+
+    # Garde-fou de cloisonnement : le libellé du PDF (« AIP PAC N », …)
+    # doit correspondre au volume choisi dans le menu de démarrage.
+    detected_id = str(metadata.get("volume_id_detected") or "")
+    if detected_id and detected_id != volume_id:
+        detected_volume = get_volume(registry, detected_id)
+        detected_label = (
+            detected_volume["label"] if detected_volume else detected_id
+        )
+        doc.close()
+        raise ValueError(
+            f"Ce PDF est un bulletin « {detected_label} » "
+            f"(cycle {metadata.get('full_cycle') or '?'}) alors que le "
+            f"volume sélectionné est « {volume['label']} ». "
+            "Choisis le bon volume dans le menu de démarrage, puis relance "
+            "l'analyse."
+        )
+
+    metadata["volume_id"] = volume_id
+    metadata["volume_label"] = volume["label"]
+    metadata["volume_short_label"] = volume.get("short_label") or volume["label"]
+    if metadata.get("empty_bulletin") and not bulletin:
+        metadata["empty_message"] = (
+            f"Aucune modification dans le BMJ "
+            f"{metadata.get('full_cycle') or '?'} — "
+            f"{volume['label']}. Il n'y a rien à relever pour ce cycle."
+        )
 
     bulletin_events = (
         build_bulletin_events(
@@ -2718,6 +2803,8 @@ def extract_airac_pdf(
         item["uid"] = (
             f"i{uid_sequence}"
         )
+
+        item.setdefault("volume_id", volume_id)
 
         item.setdefault(
             "checked",
@@ -2948,6 +3035,7 @@ def extract_airac_pdf(
             doc,
             page,
             mt_cache,
+            oaci_prefixes,
         )
 
         full_text = info[
@@ -3892,6 +3980,11 @@ def extract_airac_pdf(
         "filename": pdf_path.name,
         "pdf_path": str(pdf_path),
         "total_pages": total_pages,
+        "volume_id": volume_id,
+        "volume_label": volume["label"],
+        "volume_short_label": (
+            volume.get("short_label") or volume["label"]
+        ),
         "meta": metadata,
         "items": items,
 
@@ -4084,15 +4177,58 @@ def compact_extract(
     )
 
 
+def _session_volume_id(session: dict | None) -> str:
+    """Volume d'une session (ancien format sans volume = France)."""
+    if not isinstance(session, dict):
+        return "france"
+    meta = session.get("meta") or {}
+    raw = session.get("volume_id") or meta.get("volume_id") or "france"
+    return str(raw).strip().lower() or "france"
+
+
+def _system_prompt_for_volume(
+    project_dir: Path | None,
+    volume_id: str | None,
+) -> str:
+    """Consigne IA adaptée au document (« AIP PAC N » plutôt que France)."""
+    project_path = (
+        Path(project_dir) if project_dir else Path(__file__).parent
+    )
+    _, volume = _registry_and_volume(project_path, volume_id)
+    document_label = volume.get("document_label") or volume["label"]
+    return SYSTEM_PROMPT.replace(
+        "AIP France", f"AIP {document_label}"
+    )
+
+
 def row_cache_key(
     row: dict,
+    volume_id: str | None = None,
 ) -> str:
-    raw = (
-        f"v2|"
-        f"{row['ref_aip']}|"
-        f"{row['action']}|"
-        f"{row['extrait_brut']}"
-    )
+    """Clé de cache IA, cloisonnée par volume.
+
+    La France conserve l'ancienne clé (aucune synthèse en cache n'est
+    invalidée) ; les autres volumes préfixent la leur, car les références
+    (« ENR 2.1-5 »…) existent dans chaque eAIP.
+    """
+    effective_volume = str(
+        volume_id or row.get("volume_id") or "france"
+    ).strip().lower() or "france"
+
+    if effective_volume == "france":
+        raw = (
+            f"v2|"
+            f"{row['ref_aip']}|"
+            f"{row['action']}|"
+            f"{row['extrait_brut']}"
+        )
+    else:
+        raw = (
+            f"v2|{effective_volume}|"
+            f"{row['ref_aip']}|"
+            f"{row['action']}|"
+            f"{row['extrait_brut']}"
+        )
 
     return hashlib.sha256(
         raw.encode("utf-8")
@@ -4108,8 +4244,12 @@ def run_ai_enrichment(
     ] | None = None,
     start_pct: int = 45,
 ) -> dict:
+    volume_id = _session_volume_id(session)
+    project_path = Path(str(project_dir))
+    system_prompt = _system_prompt_for_volume(project_path, volume_id)
+
     # Liste militaire (contexte prioritaire pour le classement des tags).
-    military_oaci = load_military_oaci(Path(str(project_dir)))
+    military_oaci = load_military_oaci(project_path, volume_id)
 
     def report(
         percentage: int,
@@ -4195,7 +4335,8 @@ def run_ai_enrichment(
 
     for item in targets:
         key = row_cache_key(
-            item
+            item,
+            volume_id,
         )
 
         if key in cache:
@@ -4345,7 +4486,7 @@ def run_ai_enrichment(
                             types
                             .GenerateContentConfig(
                                 system_instruction=(
-                                    SYSTEM_PROMPT
+                                    system_prompt
                                 ),
                                 temperature=0.1,
                                 response_mime_type=(
@@ -4486,6 +4627,7 @@ def run_ai_enrichment(
 def regenerate_item_summary(
     item: dict,
     project_dir: Path,
+    volume_id: str | None = None,
 ) -> str:
     """Relance Gemini sur une seule ligne et renvoie une synthèse plus précise.
 
@@ -4496,6 +4638,11 @@ def regenerate_item_summary(
     Ne touche ni au cache IA ni aux champs nature/tag de la ligne : seul
     le nouveau résumé est renvoyé, la persistance incombe à l'appelant.
     """
+    effective_volume = volume_id or item.get("volume_id")
+    system_prompt = _system_prompt_for_volume(
+        project_dir, effective_volume
+    )
+
     api_key = read_gemini_api_key(project_dir)
 
     if not api_key:
@@ -4537,7 +4684,7 @@ def regenerate_item_summary(
                 model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
+                    system_instruction=system_prompt,
                     temperature=0.1,
                     response_mime_type="application/json",
                     response_schema=list[BlockAISummary],
@@ -4726,8 +4873,8 @@ BASE_PAGE_REF_RE = re.compile(
     r"\b("
     r"(?:GEN|ENR|AIR|MET)\s+\d+\.\d+"
     r"(?:\s*[-.]?\s*\d+(?!\s+[A-Z]{3}))?"
-    r"|AD\s*-\s*2\s*\.?\s*LF[A-Z]{2}\s*[-.]\s*\d+"
-    r"|AD\s+2\s+LF[A-Z]{2}\s*[-.]\s*\d+"
+    r"|AD\s*-\s*2\s*\.?\s*[A-Z]{4}\s*[-.]\s*\d+"
+    r"|AD\s+2\s+[A-Z]{4}\s*[-.]\s*\d+"
     r"|AD\s+\d+(?:\.\d+)?\s*[-.]?\s*\d+(?!\s+[A-Z]{3})"
     r")"
 )
@@ -5852,6 +5999,7 @@ def compare_item_to_base(
     new_image: bytes | None = None,
     base_date: str = "",
     new_date: str = "",
+    volume_id: str | None = None,
 ) -> str:
     """Compare la version de base et la nouvelle version pour UNE modification.
 
@@ -5864,12 +6012,26 @@ def compare_item_to_base(
     la persistance incombe à l'appelant. Réutilise SYSTEM_PROMPT et la bascule
     de modèles de run_ai_enrichment.
     """
+    system_prompt = _system_prompt_for_volume(
+        project_dir,
+        volume_id or item.get("volume_id"),
+    )
+
     api_key = read_gemini_api_key(project_dir)
 
     if not api_key:
         raise RuntimeError("Clé API Gemini absente (.env).")
 
-    client = genai.Client(api_key=api_key)
+    # Délai maximal par appel HTTP (180 s) : sans borne, une réponse
+    # bloquée laisserait la comparaison « tourner en rond » indéfiniment
+    # côté interface (et la ligne verrouillée côté serveur).
+    client_kwargs = {"api_key": api_key}
+    if hasattr(types, "HttpOptions"):
+        client_kwargs["http_options"] = types.HttpOptions(
+            timeout=180_000
+        )
+
+    client = genai.Client(**client_kwargs)
 
     models = list_candidate_models(client)
 
@@ -5952,7 +6114,7 @@ def compare_item_to_base(
                 model=model,
                 contents=contents,
                 config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
+                    system_instruction=system_prompt,
                     temperature=0.1,
                     response_mime_type="application/json",
                     response_schema=list[BlockAISummary],

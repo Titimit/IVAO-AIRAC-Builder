@@ -37,8 +37,7 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 
 // - Rajouter le systeme : quand on est dans une analyse d'amendement, on doit avoir un bouton/un espace/zone dans la catégorie "vue d'ensemble" pour pouvoir faire le transfert et la maj de la base avec les nouvelles pages du nouveau cycle : Dans cette option, on le script doit prendre l'ensemble des pages de l'amendement, meme celle qui n'ont pas été prise en compte ou meme mise dans la catégorie "écarté", et faire un remplacement dans la base actuelle de toutes ces pages. Il faut que tu vois ca un peu comme un merge de branche sur un projet github, cette option doit permettre de pouvoir merge sur la base, toutes les nouvelles pages et maj de page en écrasant celle qui était deja la et en rajoutant les nouvelles. Aussi, au moment de faire le merge, on doit pouvoir préciser a l'app quelle cycle on est en train de merge pour que l'app sache qu'on est en train de rajouter les données de tel cycle.(Je propose qu'on ait une liste avec un petit historique des merges de cycle qui ont été fait sur la base depuis ca création).
 
-
-- Un Onglet : Paramètres dans le menu de démarage. un accès aux paramètres est pertinent, surtout parce que plusieurs réglages deviennent importants. Je voudrais que dans le bandeau bleu, en haut, il y ait un bouton/icon de paramètre. Quand on clique dessus, un menu apparait par la droite. Lorsque le menu apparait par la droite, le reste de page du menu de démarage, s'assombri un peu pour mettre en évidence le menu de paramètre. Dans ce menu, ca doit etre un menu de paramètre qui permet de règler plusieurs valeurs et accèder a plusieurs variables, ces différentes variables doivent etre présentés en ligne selon le format d'onglet de paramètre, c'est a dire, un onglet vertical sur la droite de l'écran :
+// - Un Onglet : Paramètres dans le menu de démarage. un accès aux paramètres est pertinent, surtout parce que plusieurs réglages deviennent importants. Je voudrais que dans le bandeau bleu, en haut, il y ait un bouton/icon de paramètre. Quand on clique dessus, un menu apparait par la droite. Lorsque le menu apparait par la droite, le reste de page du menu de démarage, s'assombri un peu pour mettre en évidence le menu de paramètre. Dans ce menu, ca doit etre un menu de paramètre qui permet de règler plusieurs valeurs et accèder a plusieurs variables, ces différentes variables doivent etre présentés en ligne selon le format d'onglet de paramètre, c'est a dire, un onglet vertical sur la droite de l'écran :
     * liste des terrains militaires : Pour cette variable, on doit pouvoir cliquer dans un champs et cela doit nous ouvrir une fenetre avec l'editeur du fichier "aerodrome_militaire.txt" pour qu'on puisse le modifier et valider ensuite les modifs.
     * chapitres exclus : exactement la meme chose que pour la liste des terrains militaires.
     * motifs de données à exclure : exactement la meme chose que pour la liste des terrains militaires.
@@ -46,7 +45,7 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
     * La limite de résultats de recherche : Pour modifier la limite de résultat dans la barre de recherche. Mettre une zone avec un valeur qu'on peux venir modifier (ne pas oublier de préciser a quoi correspond le nombre qu'on renseigne).
     * Déplacer dans ce menu de paramètre toute la partie liée à la gestion la Base de référence : La partie pour l'import et la gestion du pdf. Il faut aussi rajouter l'indicatif de progression d'importation à cet endroit mais l'afficher uniquement quand on fait un import depuis cet onglet paramètre. On peut par contre, enlever le bouton pour transfèrer vers la base parce que ce bouton et le systeme qui va avec devra etre placer à l'intérieur de l'editeur d'analyse d'amendement pour pouvoir, une fois l'analyse terminer, faire le transfert des pages de cet amendement directement dans la base depuis l'analyse de cet amendement.
 
-
+// - Refaire la gestion de l'importance des modifs pour meilleur pertinence des critères.
 
 
 
@@ -55,8 +54,5 @@ de meme, un certain nombre de carte n'ont pas été selectionnée alors qu'elles
 - Ajouter une option pour prendre en compte aussi les terrains d'outre mer qui sont géré par la division france et donc pour lesquels je dois faire le relever des maj pour mettre a jour les systemes.
 
 - Ajouter un onglet a part qui permet de faire la meme chose mais avec cet fois le pdf de l'amdt mais des cartes vac des terrains non répertorié dans l'eaip france
-
-- Les éléments de marque — logo, nom définitif du projet et mention d’auteur — peuvent rester pour une étape ultérieure.
-
 
 - mettre un id sur chaque modif pour pouvoir le lié au github pour que quand je fais un commit avec les modifs sur le github dans la branche de l'airac, ca soit pris en compte dans la web app. Concretement, l'objectif serait de permettre au script de vérifier les modif que j'ai faite en comparant avec la branche sans les modifs et avec l'analyse du pdf en tete. Comme ca, si j'ai oublié de faire une modif, la web app peut me l'indiquer et surtout, si j'ai fait une erreur lors du changement dans les fichiers, elle peut aussi me signaler. 

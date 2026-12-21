@@ -1,0 +1,98 @@
+{
+  "volumes": [
+    {
+      "id": "france",
+      "label": "France métropolitaine",
+      "short_label": "France",
+      "document_label": "FRANCE",
+      "header_labels": [
+        "AIP FRANCE",
+        "AIRAC FRANCE"
+      ],
+      "oaci_prefixes": [
+        "LF"
+      ],
+      "base_dir": "base",
+      "default": true
+    },
+    {
+      "id": "car-sam-nam",
+      "label": "CAR / SAM / NAM",
+      "short_label": "CAR/SAM/NAM",
+      "document_label": "CAR SAM NAM",
+      "header_labels": [
+        "AIP CAR SAM NAM",
+        "AIRAC CAR SAM NAM",
+        "AIP CAR/SAM/NAM"
+      ],
+      "oaci_prefixes": [
+        "TF",
+        "TB",
+        "SO",
+        "LF"
+      ],
+      "base_dir": "base/car-sam-nam",
+      "military_file": "aerodromes_militaires.car-sam-nam.txt",
+      "chapters_file": "chapitres_exclus.car-sam-nam.txt",
+      "data_file": "donnees_exclues.car-sam-nam.txt"
+    },
+    {
+      "id": "pac-n",
+      "label": "PAC N",
+      "short_label": "PAC N",
+      "document_label": "PAC-N",
+      "header_labels": [
+        "AIP PAC N",
+        "AIRAC PAC-N",
+        "AIRAC PAC N"
+      ],
+      "oaci_prefixes": [
+        "NW",
+        "NL",
+        "NV",
+        "NF"
+      ],
+      "base_dir": "base/pac-n",
+      "military_file": "aerodromes_militaires.pac-n.txt",
+      "chapters_file": "chapitres_exclus.pac-n.txt",
+      "data_file": "donnees_exclues.pac-n.txt"
+    },
+    {
+      "id": "pac-p",
+      "label": "PAC P",
+      "short_label": "PAC P",
+      "document_label": "PAC-P",
+      "header_labels": [
+        "AIP PAC P",
+        "AIRAC PAC-P",
+        "AIRAC PAC P"
+      ],
+      "oaci_prefixes": [
+        "NT",
+        "NZ",
+        "AA"
+      ],
+      "base_dir": "base/pac-p",
+      "military_file": "aerodromes_militaires.pac-p.txt",
+      "chapters_file": "chapitres_exclus.pac-p.txt",
+      "data_file": "donnees_exclues.pac-p.txt"
+    },
+    {
+      "id": "run",
+      "label": "RUN",
+      "short_label": "RUN",
+      "document_label": "RUN",
+      "header_labels": [
+        "AIP RUN",
+        "AIRAC RUN"
+      ],
+      "oaci_prefixes": [
+        "FM"
+      ],
+      "base_dir": "base/run",
+      "military_file": "aerodromes_militaires.run.txt",
+      "chapters_file": "chapitres_exclus.run.txt",
+      "data_file": "donnees_exclues.run.txt"
+    }
+  ]
+}
