@@ -265,6 +265,13 @@ def config_snapshot() -> dict:
 
 def annotate_item_states(session: dict) -> None:
     """Complète les champs de suivi manuel/auto des éléments extrait."""
+    try:
+        military_oaci = load_military_oaci(
+            Path(str(session.get("project_dir") or BASE_DIR))
+        )
+    except Exception:
+        military_oaci = set()
+
     for item in session.get("items", []):
         item.setdefault("checked", False)
         if item.get("exclude_source") == "auto":
@@ -278,18 +285,14 @@ def annotate_item_states(session: dict) -> None:
         item.setdefault("auto_exclusion_overridden", False)
         item.setdefault("manual_previous_state", None)
 
-        # Migration « importance » → tag. Le classement par règles est
-        # idempotent : reclasser un tag automatique ne change rien, et un
-        # tag manuel est conservé tel quel.
-        if item.pop("importance", None) is not None or not item.get("tag"):
-            if not item.get("tag_manuel"):
-                military_oaci = load_military_oaci(
-                    Path(str(session.get("project_dir") or BASE_DIR))
-                )
-                item["tag_auto"] = classify_tag(
-                    item, military_oaci
-                )
-                item["tag"] = item["tag_auto"]
+        # Migration « importance » → tag + reclassement par les règles
+        # courantes. Le classement est déterministe : reclasser un tag
+        # automatique ne change rien tant que les règles ne bougent pas,
+        # et un tag manuel est conservé tel quel.
+        item.pop("importance", None)
+        item["tag_auto"] = classify_tag(item, military_oaci)
+        if not item.get("tag_manuel"):
+            item["tag"] = item["tag_auto"]
         item.setdefault("tag_manuel", False)
 
 

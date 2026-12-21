@@ -1152,10 +1152,11 @@ def is_actionable_tag(tag: str) -> bool:
 
 
 def _tag_text(item: dict) -> str:
+    # La nature est volontairement absente : ses libellés (« Donnée carte »,
+    # « Procédure »…) se matchaient eux-mêmes via les règles de texte.
     parts = [
         item.get("ref_aip", ""),
         item.get("action", ""),
-        item.get("nature", ""),
         item.get("summary", ""),
         item.get("extrait_brut", ""),
         item.get("ad_name", ""),
@@ -1241,7 +1242,7 @@ TAG_TEXT_RULES = [
     ),
     (
         r"\bsid\b|\bstar\b|\biac\b|"
-        r"\bproc[ée]dures?\b|\bcartes?\b|"
+        r"\bproc[ée]dures?\b|"
         r"\bapproche|\binna\b|\bfna\b|\bsdf\b|"
         r"\battente\b|\bhldg\b|\bmsa\b|\bmnm\b|"
         r"\boch\b",
@@ -1263,7 +1264,7 @@ TAG_NATURE_RULES = [
     (r"espace", TAG_ESPACE),
     (r"route\s*ats|airway", TAG_ROUTE),
     (r"fix|repère", TAG_ROUTE),
-    (r"carte|procédure|attente|msa|minima", TAG_PROCEDURE),
+    (r"proc[ée]dures?|attente|msa|minima", TAG_PROCEDURE),
     (r"administratif|éditorial|pagination|en regard", TAG_ADMIN),
 ]
 
