@@ -8,11 +8,11 @@
     content="width=device-width, initial-scale=1.0"
   />
 
-  <title>IVAO France — AIRAC Analyzer</title>
+  <title>IVAO — AIRAC Builder</title>
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=home-menu-3"
+    href="/static/style.css?v=vol1-9"
   />
 </head>
 
@@ -37,11 +37,16 @@
 
       <span class="brand-sep">•</span>
 
-      <span class="brand-name">AIRAC Analyzer (Aurora)</span>
+      <span class="brand-name">AIRAC Builder (Aurora)</span>
 
       <span
         id="cycleBadge"
         class="cycle-badge hidden"
+      ></span>
+
+      <span
+        id="volumeBadge"
+        class="volume-badge hidden"
       ></span>
     </div>
 
@@ -97,21 +102,415 @@
 
     <div class="topbar-actions">
       <button
+        id="settingsBtn"
+        class="btn btn-ghost"
+        type="button"
+        title="Paramètres"
+      >
+        <span aria-hidden="true">⚙</span>
+
+        <span class="topbar-btn-label settings-label">
+          Paramètres
+        </span>
+      </button>
+
+      <button
         id="retryAiBtn"
         class="btn btn-warn hidden"
+        type="button"
+        title="Relancer les synthèses IA en échec"
       >
-        ↻ Relancer l'IA
-        (<span id="failedCount">0</span>)
+        <span aria-hidden="true">↻</span>
+
+        <span class="topbar-btn-label retry-label">
+          Relancer l'IA
+        </span>
+
+        <span class="retry-count">
+          (<span id="failedCount">0</span>)
+        </span>
       </button>
 
       <button
         id="homeBtn"
         class="btn btn-ghost hidden"
+        type="button"
+        title="Menu d'accueil"
       >
-        ⌂ Menu d'accueil
+        <span aria-hidden="true">⌂</span>
+
+        <span class="topbar-btn-label home-label">
+          Menu d'accueil
+        </span>
       </button>
     </div>
   </header>
+
+  <!-- ===============================================================
+       PANNEAU PARAMÈTRES (menu de démarrage)
+       =============================================================== -->
+  <div
+    id="settingsBackdrop"
+    class="settings-backdrop hidden"
+    aria-hidden="true"
+  ></div>
+
+  <aside
+    id="settingsPanel"
+    class="settings-panel hidden"
+    aria-label="Paramètres"
+  >
+    <div class="settings-panel-header">
+      <h2>
+        ⚙ Paramètres
+      </h2>
+
+      <button
+        id="settingsCloseBtn"
+        class="settings-close"
+        type="button"
+        title="Fermer les paramètres"
+        aria-label="Fermer les paramètres"
+      >
+        ✕
+      </button>
+    </div>
+
+    <div class="settings-panel-body">
+      <!-- ANALYSE -->
+      <h3 class="settings-section-title">
+        Analyse
+      </h3>
+
+      <div class="settings-card">
+        <button
+          id="editMilitairesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              Terrains militaires
+            </div>
+
+            <div
+              id="militairesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+
+        <button
+          id="editChapitresBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              Chapitres exclus
+            </div>
+
+            <div
+              id="chapitresSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+
+        <button
+          id="editDonneesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              Motifs de données à exclure
+            </div>
+
+            <div
+              id="donneesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+
+        <button
+          id="editVolumesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              Volumes eAIP
+            </div>
+
+            <div
+              id="volumesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
+      </div>
+
+      <!-- IA -->
+      <h3 class="settings-section-title">
+        IA (Gemini)
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row settings-row-stacked">
+          <div>
+            <div class="settings-row-label">
+              Clé API
+            </div>
+
+            <div class="settings-key-line">
+              <input
+                id="aiKeyInput"
+                class="settings-key-input is-masked"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Clique pour saisir une clé (AIza…)"
+              />
+
+              <span
+                id="aiKeyStatus"
+                class="settings-pill"
+              >
+                …
+              </span>
+            </div>
+
+            <div class="settings-row-help">
+              Clique sur la ligne pour modifier la clé.
+            </div>
+          </div>
+        </div>
+
+        <div
+          id="aiKeyEditor"
+          class="settings-ai-editor hidden"
+        >
+          <div class="settings-ai-actions">
+            <button
+              id="aiKeyTestBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+            >
+              Tester
+            </button>
+
+            <button
+              id="aiKeySaveBtn"
+              class="btn btn-primary"
+              type="button"
+            >
+              Enregistrer
+            </button>
+
+            <button
+              id="aiKeyCancelBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+            >
+              Annuler
+            </button>
+          </div>
+
+          <div
+            id="aiKeyTestResult"
+            class="settings-ai-result hidden"
+          ></div>
+              </div>
+
+      <!-- RECHERCHE -->
+      <h3 class="settings-section-title">
+        Recherche
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row">
+          <div>
+            <div class="settings-row-label">
+              Limite de résultats
+            </div>
+
+            <div class="settings-row-help">
+              Nombre maximal de résultats affichés
+              dans la barre de recherche globale de
+              l'analyse (par défaut 24).
+            </div>
+          </div>
+
+          <input
+            id="searchLimitInput"
+            class="settings-number"
+            type="number"
+            min="5"
+            max="200"
+            step="1"
+            value="24"
+          />
+        </div>
+      </div>
+
+      <!-- COULEURS DES TAGS -->
+      <h3 class="settings-section-title">
+        Couleurs des tags
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row-help">
+          Une couleur par tag, affichée sur les
+          étiquettes. Cliquez sur une pastille pour
+          personnaliser ; la palette par défaut est
+          restaurée par le bouton ci-dessous.
+        </div>
+
+        <div
+          id="tagColorsList"
+          class="tag-colors-list"
+        ></div>
+
+        <button
+          id="tagColorsResetBtn"
+          class="btn"
+          type="button"
+        >
+          ↺ Réinitialiser les couleurs
+        </button>
+      </div>
+
+      <!-- BASE DE RÉFÉRENCE -->
+      <h3 class="settings-section-title">
+        Base de référence
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-base-volume">
+          <label
+            class="settings-row-label"
+            for="baseVolumeSelect"
+          >
+            Volume de la Base
+          </label>
+
+          <select
+            id="baseVolumeSelect"
+            class="settings-select"
+          ></select>
+        </div>
+
+        <div
+          id="baseStatusLine"
+          class="base-status-line"
+        >
+          Aucune base de référence chargée.
+        </div>
+
+        <input
+          id="baseFileInput"
+          type="file"
+          accept=".pdf"
+          hidden
+        />
+
+        <div class="home-actions">
+          <button
+            id="baseImportBtn"
+            class="btn btn-primary"
+            type="button"
+          >
+            Importer le PDF de Base
+          </button>
+
+          <button
+            id="deleteBaseBtn"
+            class="btn btn-danger-soft hidden"
+            type="button"
+          >
+            Supprimer la Base
+          </button>
+        </div>
+
+        <div
+          id="settingsImportProgress"
+          class="settings-import-box hidden"
+        >
+          <div class="settings-import-head">
+            <span
+              id="settingsImportIcon"
+              class="settings-import-icon"
+            >
+              ⏳
+            </span>
+
+            <span
+              id="settingsImportTitle"
+              class="settings-import-title"
+            >
+              Préparation de l'import…
+            </span>
+
+            <span
+              id="settingsImportPct"
+              class="settings-import-pct"
+            >
+              0 %
+            </span>
+          </div>
+
+          <div class="settings-import-track">
+            <div
+              id="settingsImportFill"
+              class="settings-import-fill"
+            ></div>
+          </div>
+
+          <div
+            id="settingsImportMsg"
+            class="settings-import-msg"
+          ></div>
+        </div>
+
+        <div
+          id="baseHint"
+          class="base-hint"
+        >
+          L'import découpe le gros PDF page par page
+          (image + texte). À chaque analyse d'amendement,
+          la carte « Merge vers la base de référence »
+          (onglet Vue d'ensemble) met à jour la base avec
+          les pages du dernier cycle.
+        </div>
+      </div>
+    </div>
+  </aside>
 
   <!-- ===============================================================
        PANNEAU FLOTTANT DES RÉSULTATS DE LA RECHERCHE GLOBALE
@@ -176,13 +575,18 @@
       </div>
 
       <h1>
-        Analyseur AIRAC
+        Décodeur AIRAC
       </h1>
 
       <p class="subtitle">
-        Reprends une analyse existante ou commence
-        un nouvel amendement AIRAC.
+        Reprendre une analyse existante ou commencer
+        l'analyse d'un nouvel amendement AIRAC.
       </p>
+
+      <div
+        id="baseStaleBanner"
+        class="base-stale-banner hidden"
+      ></div>
     </div>
 
     <div class="home-grid">
@@ -213,6 +617,17 @@
 
         <div class="analysis-list-label">
           Analyses sauvegardées
+        </div>
+
+        <div class="catalog-filter-row">
+          <label for="catalogVolumeFilter">
+            Volume
+          </label>
+
+          <select
+            id="catalogVolumeFilter"
+            class="settings-select catalog-volume-filter"
+          ></select>
         </div>
 
         <div
@@ -288,6 +703,21 @@
           </div>
         </div>
 
+        <div class="volume-field">
+          <div class="volume-field-label">
+            Volume eAIP
+          </div>
+
+          <div
+            id="volumeSwitcher"
+            class="volume-switcher"
+            role="radiogroup"
+            aria-label="Volume eAIP à analyser"
+          ></div>
+
+          <p id="volumeSwitcherHint" class="volume-hint"></p>
+        </div>
+
         <div
           id="dropZone"
           class="drop-zone"
@@ -307,12 +737,12 @@
             id="dropLabel"
             class="drop-label"
           >
-            Glisse-dépose ton PDF ici
+            Dépose ton PDF ici
 
             <br />
 
             <span>
-              ou clique pour parcourir ton Mac
+              ou clique pour parcourir tes fichiers
             </span>
           </div>
         </div>
@@ -334,8 +764,7 @@
             checked
           />
 
-          Activer la synthèse IA Gemini sur les tableaux
-          DATA et les textes civils
+          Activer la synthèse IA Gemini
         </label>
 
         <div class="upload-actions">
@@ -372,6 +801,7 @@
           class="error-banner hidden"
         ></div>
       </section>
+
     </div>
   </main>
 
@@ -397,7 +827,8 @@
         class="tab"
         data-tab="enroute"
       >
-        2. En-Route &amp; National (FRAO)
+        2. En-Route &amp; National
+        <span id="enrouteTabLabel">(FRAO)</span>
 
         <span
           id="tabEnrouteCount"
@@ -475,6 +906,146 @@
       </div>
     </nav>
 
+    <!-- Zone de vérification Aurora (onglet Relevées uniquement) -->
+    <div
+      id="auroraPanel"
+      class="aurora-panel hidden"
+    >
+      <div class="aurora-head">
+        <h3>
+          <button
+            id="auroraCollapseBtn"
+            type="button"
+            class="btn-icon"
+            title="Replier / déplier la zone"
+          >
+            ▾
+          </button>
+
+          Vérification Aurora
+          <span
+            id="auroraStateBadge"
+            class="merge-state-badge"
+          ></span>
+        </h3>
+
+        <div class="aurora-actions">
+          <input
+            type="file"
+            id="auroraFileInput"
+            accept=".zip"
+            class="hidden"
+          />
+
+          <button
+            id="auroraImportBtn"
+            type="button"
+            class="btn-restore"
+          >
+            Importer le zip Aurora
+          </button>
+
+          <button
+            id="auroraAnalyzeBtn"
+            type="button"
+            class="btn-restore"
+            disabled
+          >
+            Analyser les relevées
+          </button>
+
+          <label class="aurora-ai-toggle">
+            <input
+              type="checkbox"
+              id="auroraUseAiCheck"
+            />
+            IA sur les ambigus
+          </label>
+        </div>
+      </div>
+
+      <div id="auroraPanelBody">
+        <div
+          id="auroraDropHint"
+          class="aurora-hint"
+        >
+          Glissez-déposez le zip Aurora (branche complète ou SectorFiles) :
+          extraction locale, aucun commit.
+        </div>
+
+        <div
+          id="auroraSnapshotLine"
+          class="aurora-hint"
+        ></div>
+
+        <div
+          id="auroraCycleWarning"
+          class="aurora-warning hidden"
+        ></div>
+
+        <div
+          id="auroraSummaryLine"
+          class="aurora-summary hidden"
+        >
+          <span id="auroraSummaryText"></span>
+
+          <button
+            id="auroraViewResultsBtn"
+            type="button"
+            class="btn-restore"
+          >
+            Voir les résultats
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Résultats de la vérification Aurora (surimpression) -->
+    <div
+      id="auroraModalBackdrop"
+      class="dialog-backdrop hidden"
+    >
+      <div
+        class="dialog-card aurora-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auroraModalTitle"
+      >
+        <div class="aurora-modal-head">
+          <h2 id="auroraModalTitle">
+            Résultats de la vérification Aurora
+          </h2>
+
+          <label class="aurora-hide-treated">
+            <input
+              type="checkbox"
+              id="auroraHideTreatedCheck"
+            />
+            Masquer les traitées
+          </label>
+
+          <button
+            id="auroraModalClose"
+            type="button"
+            class="btn-icon"
+            title="Fermer (Échap)"
+          >
+            ✕
+          </button>
+        </div>
+
+        <p
+          id="auroraModalSummary"
+          class="aurora-modal-summary"
+        ></p>
+
+        <div
+          id="auroraModalResults"
+          class="aurora-results aurora-modal-results"
+        ></div>
+      </div>
+    </div>
+
     <!-- =============================================================
          ONGLET 1 — VUE D'ENSEMBLE
          ============================================================= -->
@@ -487,6 +1058,110 @@
         id="kpiGrid"
         class="kpi-grid"
       ></div>
+
+
+      <!-- Merge vers la base de référence -->
+      <div
+        id="mergeCard"
+        class="card merge-card"
+      >
+        <h3>
+          Merge vers la Base de référence
+
+          <span
+            id="mergeStateBadge"
+            class="merge-state-badge"
+          ></span>
+
+          <small>
+            — fusionne toutes les pages de cette analyse (y compris les
+            modifs écartées) dans la Base.
+          </small>
+        </h3>
+
+        <div class="merge-controls">
+          <label for="mergeCycleInput">
+            Cycle AIRAC à merger
+          </label>
+
+          <input
+            id="mergeCycleInput"
+            class="merge-cycle-input"
+            placeholder="ex. 13/2026"
+            maxlength="12"
+          />
+
+          <button
+            id="mergePreviewBtn"
+            class="btn-restore"
+          >
+            Préanalyser le merge
+          </button>
+        </div>
+
+        <div
+          id="mergeProgressBox"
+          class="merge-progress hidden"
+        >
+          <div class="merge-progress-track">
+            <div
+              id="mergeProgressFill"
+              class="merge-progress-fill"
+            ></div>
+          </div>
+
+          <div class="merge-progress-row">
+            <span class="spinner"></span>
+
+            <span id="mergeProgressMsg">
+              Merge en cours…
+            </span>
+
+            <span id="mergeProgressPct">
+              0 %
+            </span>
+          </div>
+        </div>
+
+        <div
+          id="mergeSummaryLine"
+          class="merge-summary hidden"
+        ></div>
+
+        <details
+          id="mergeHistoryBox"
+          class="merge-history"
+        >
+          <summary>
+            Historique des merges
+          </summary>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th>Date</th>
+                <th>Opération</th>
+                <th>Source</th>
+                <th>Ajoutées</th>
+                <th>Mises à jour</th>
+                <th>Ignorées</th>
+              </tr>
+            </thead>
+
+            <tbody id="mergeHistoryBody">
+              <tr>
+                <td
+                  colspan="7"
+                  class="empty-table-message"
+                >
+                  Aucune opération pour l’instant.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      </div>
 
       <!-- Résumés -->
       <div class="overview-tables">
@@ -522,7 +1197,9 @@
 
         <div class="card">
           <h3>
-            En-Route &amp; National (FRAO)
+            <span id="enrouteCardLabel">
+              En-Route &amp; National (FRAO)
+            </span>
 
             <small>
               — clique sur une catégorie
@@ -687,7 +1364,7 @@
                 id="bulletinPreviewPlaceholder"
                 class="preview-placeholder"
               >
-                Clique sur une page du bulletin pour
+                Cliquez sur une page du bulletin pour
                 l'afficher et centrer l'aperçu.
               </div>
 
@@ -732,25 +1409,9 @@
             </option>
           </select>
 
-          <select id="impFilter">
+          <select id="tagFilter">
             <option value="">
-              Toutes importances
-            </option>
-
-            <option value="Important">
-              Important
-            </option>
-
-            <option value="À vérifier">
-              À vérifier
-            </option>
-
-            <option value="Routine">
-              Routine
-            </option>
-
-            <option value="Pagination">
-              Pagination
+              Tous les tags
             </option>
           </select>
 
@@ -838,6 +1499,21 @@
         ></div>
 
         <div
+          id="basePreview"
+          class="base-preview hidden"
+        >
+          <div
+            id="basePreviewTitle"
+            class="base-preview-title"
+          ></div>
+
+          <div
+            id="basePreviewText"
+            class="base-preview-text"
+          ></div>
+        </div>
+
+        <div
           id="previewCanvas"
           class="preview-canvas"
         >
@@ -845,7 +1521,7 @@
             id="previewPlaceholder"
             class="preview-placeholder"
           >
-            Clique sur une modification pour afficher
+            Cliquez sur une modification pour afficher
             et centrer automatiquement la zone concernée.
           </div>
 
@@ -854,6 +1530,58 @@
             class="hidden"
             alt="Aperçu de la page PDF"
           />
+        </div>
+
+        <div
+          id="compareView"
+          class="compare-view hidden"
+        >
+          <div class="compare-toolbar">
+            <span
+              id="compareLabelBase"
+              class="compare-label"
+            >
+              Base
+            </span>
+
+            <button
+              id="compareFsBtn"
+              class="btn btn-ghost-soft"
+              type="button"
+              title="Afficher les deux pages en plein écran"
+            >
+              ⛶ Plein écran
+            </button>
+
+            <span
+              id="compareLabelNew"
+              class="compare-label"
+            >
+              Amendement
+            </span>
+          </div>
+
+          <div class="compare-cols">
+            <div
+              id="compareColBase"
+              class="compare-col"
+            >
+              <img
+                id="compareImgBase"
+                alt="Version de base de la page"
+              />
+            </div>
+
+            <div
+              id="compareColNew"
+              class="compare-col"
+            >
+              <img
+                id="compareImgNew"
+                alt="Version amendement de la page"
+              />
+            </div>
+          </div>
         </div>
       </aside>
     </section>
@@ -888,6 +1616,102 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=home-menu-3"></script>
+  <!-- ===============================================================
+       COMPARAISON AVANT / APRÈS — PLEIN ÉCRAN
+       =============================================================== -->
+  <div
+    id="compareFs"
+    class="compare-fs hidden"
+  >
+    <div class="compare-fs-bar">
+      <strong id="compareFsTitle"></strong>
+
+      <div class="compare-fs-tools">
+        <button
+          id="fsZoomOutBtn"
+          class="btn-icon"
+          title="Dézoomer"
+        >
+          −
+        </button>
+
+        <button
+          id="fsZoomFitBtn"
+          class="btn-icon"
+          title="Ajuster à la largeur"
+        >
+          Ajuster
+        </button>
+
+        <button
+          id="fsZoomInBtn"
+          class="btn-icon"
+          title="Zoomer"
+        >
+          +
+        </button>
+
+        <button
+          id="fsBlinkBtn"
+          class="btn btn-ghost-soft"
+          type="button"
+          title="Alterner avant/après dans le même cadre (Espace)"
+        >
+          ◉ Avant/après
+        </button>
+
+        <button
+          id="fsCloseBtn"
+          class="btn btn-primary"
+          type="button"
+        >
+          Fermer (Échap)
+        </button>
+      </div>
+    </div>
+
+    <div
+      id="compareFsCols"
+      class="compare-fs-cols"
+    >
+      <div class="compare-fs-col">
+        <div
+          id="fsHeadBase"
+          class="compare-fs-head"
+        ></div>
+
+        <div
+          id="fsScrollBase"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgBase"
+            alt="Version de base de la page"
+          />
+        </div>
+      </div>
+
+      <div
+        id="fsColNew"
+        class="compare-fs-col"
+      >
+        <div class="compare-fs-head">
+          Amendement
+        </div>
+
+        <div
+          id="fsScrollNew"
+          class="compare-fs-scroll"
+        >
+          <img
+            id="fsImgNew"
+            alt="Version amendement de la page"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=vol1-9"></script>
 </body>
 </html>
