@@ -4877,7 +4877,15 @@ function auroraExpectedText(expected) {
   }
   const parts = [];
   if (expected.designators && expected.designators.length) {
-    parts.push(`Piste ${expected.designators.join("/")}`);
+    if (Array.isArray(expected.designators[0])) {
+      parts.push(
+        `Pistes ${expected.designators
+          .map((pair) => pair.join("/"))
+          .join(" · ")}`
+      );
+    } else {
+      parts.push(`Piste ${expected.designators.join("/")}`);
+    }
   }
   if (expected.freq) {
     parts.push(`${expected.freq} MHz`);

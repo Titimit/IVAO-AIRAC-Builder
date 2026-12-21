@@ -281,14 +281,39 @@ _DESIGNATOR_RE = re.compile(
 )
 
 
+def _designator_pairs(text):
+    """Toutes les paires de désignateurs explicites (« 18L/36R », …)."""
+    pairs = []
+    seen = set()
+    for match in _DESIGNATOR_RE.finditer(text or ""):
+        first = f"{int(match.group(1)):02d}{(match.group(2) or '').upper()}"
+        second = f"{int(match.group(3)):02d}{(match.group(4) or '').upper()}"
+        key = frozenset((first, second))
+        if key not in seen:
+            seen.add(key)
+            pairs.append([first, second])
+    return pairs
+
+
 def _designators(text):
-    """Paire de désignateurs (« 18L/36R ») explicite dans un texte."""
-    match = _DESIGNATOR_RE.search(text or "")
-    if not match:
-        return []
-    first = f"{int(match.group(1)):02d}{(match.group(2) or '').upper()}"
-    second = f"{int(match.group(3)):02d}{(match.group(4) or '').upper()}"
-    return [first, second]
+    """Première paire de désignateurs d'un texte ([] si aucune)."""
+    pairs = _designator_pairs(text)
+    return pairs[0] if pairs else []
+
+
+def _expected_designator_pairs(expected):
+    """Paires attendues normalisées (ancien format plat ou nouveau)."""
+    raw = expected.get("designators") or []
+    pairs = set()
+    if raw and isinstance(raw[0], (list, tuple)):
+        for pair in raw:
+            if len(pair) == 2:
+                pairs.add(
+                    frozenset(_norm_designator(d) for d in pair)
+                )
+    elif len(raw) == 2:
+        pairs.add(frozenset(_norm_designator(d) for d in raw))
+    return pairs
 
 
 def _norm_designator(value):
@@ -382,7 +407,7 @@ def classify_item(item, index):
         bearings = _bearings(summary) or _bearings(extrait, generic=False)
         pairs = summary_pairs or extrait_pairs[:8]
         expected = {}
-        designators = _designators(summary) or _designators(extrait)
+        designators = _designator_pairs(summary) or _designator_pairs(extrait)
         if designators:
             expected["designators"] = designators
         if bearings:
@@ -460,7 +485,7 @@ def classify_item(item, index):
         if re.search(r"piste|runway|qfu|seuil|piste", text, re.I):
             bearings = _bearings(summary) or _bearings(extrait, generic=False)
             expected = {}
-            designators = _designators(summary) or _designators(extrait)
+            designators = _designator_pairs(summary) or _designator_pairs(extrait)
             if designators:
                 expected["designators"] = designators
             if bearings:
@@ -625,10 +650,12 @@ def _runway_concerned(occ, expected):
     fields = occ["fields"]
     if len(fields) < 11:
         return False
-    designators = expected.get("designators") or []
-    if designators:
-        row_des = {_norm_designator(fields[1]), _norm_designator(fields[2])}
-        if row_des == {_norm_designator(d) for d in designators}:
+    des_pairs = _expected_designator_pairs(expected)
+    if des_pairs:
+        row_des = frozenset(
+            {_norm_designator(fields[1]), _norm_designator(fields[2])}
+        )
+        if row_des in des_pairs:
             return True
     coords = expected.get("coords") or []
     if coords:
@@ -658,13 +685,17 @@ def _row_matches_runway(occ, expected):
     if len(fields) < 11:
         return False
     bearings = expected.get("bearings") or []
-    designators = expected.get("designators") or []
+    des_pairs = _expected_designator_pairs(expected)
     # Désignateurs durs seulement sans QFU attendu : cités depuis les QFU,
     # ils sont arrondis (ex. piste 01 aux QFU 016/196) et ne doivent pas
-    # faire échouer une ligne dont les QFU concordent.
-    if designators and not bearings:
-        row_des = {_norm_designator(fields[1]), _norm_designator(fields[2])}
-        if row_des != {_norm_designator(d) for d in designators}:
+    # faire échouer une ligne dont les QFU concordent. Un relevé peut
+    # viser plusieurs pistes : la ligne passe si ses désignateurs sont
+    # l'une des paires attendues.
+    if des_pairs and not bearings:
+        row_des = frozenset(
+            {_norm_designator(fields[1]), _norm_designator(fields[2])}
+        )
+        if row_des not in des_pairs:
             return False
     if bearings:
         row = []
