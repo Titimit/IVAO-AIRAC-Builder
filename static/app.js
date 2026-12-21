@@ -7111,10 +7111,21 @@ function openTagMenu(anchor, uid) {
 
   document.body.appendChild(menu);
   const rect = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.min(rect.left, window.innerWidth - 260)}px`;
-  menu.style.top = `${Math.min(
-    rect.bottom + 6,
-    window.innerHeight - menu.offsetHeight - 8
+
+  /* Borné dans la fenêtre : la largeur réelle du menu (250–340 px)
+     est mesurée, jamais dépassée à droite ni en bas. */
+  const menuWidth = menu.offsetWidth || 260;
+  const menuHeight = menu.offsetHeight || 0;
+  menu.style.left = `${Math.max(
+    8,
+    Math.min(rect.left, window.innerWidth - menuWidth - 8)
+  )}px`;
+  menu.style.top = `${Math.max(
+    8,
+    Math.min(
+      rect.bottom + 6,
+      window.innerHeight - menuHeight - 8
+    )
   )}px`;
   tagMenuEl = menu;
 

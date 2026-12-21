@@ -80,7 +80,7 @@ body {
 /* Menu d'accueil : la recherche globale est masquée,
    la barre supérieure garde marque et actions aux extrémités. */
 .topbar.no-search {
-  grid-template-columns: minmax(220px, auto) 1fr minmax(190px, auto);
+  grid-template-columns: minmax(0, auto) 1fr minmax(0, auto);
 }
 
 .brand {
@@ -156,6 +156,16 @@ body {
   gap: 10px;
   align-items: center;
   min-width: 0;
+}
+
+/* Une seule ligne, jamais plus haut que la barre (54 px) : sans cela,
+   un libellé qui ne tient pas se replie sur plusieurs lignes et le
+   bouton déborde sur la recherche et les onglets. */
+.topbar-actions .btn {
+  position: relative;
+  white-space: nowrap;
+  max-height: 36px;
+  flex-shrink: 0;
 }
 
 
@@ -1131,11 +1141,12 @@ body {
 
 .overview-tables {
   display: grid;
-  grid-template-columns: 1.45fr 0.9fr;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.9fr);
   gap: 18px;
 }
 
 .card {
+  min-width: 0;
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1232,6 +1243,7 @@ body {
   background: #f8fafc;
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
@@ -1249,7 +1261,11 @@ body {
 
 .bulletin-toolbar input[type="search"] {
   flex: 1;
-  min-width: 180px;
+  min-width: 120px;
+}
+
+.bulletin-toolbar select {
+  min-width: 0;
 }
 
 .bulletin-visible-count {
@@ -1758,16 +1774,50 @@ body.split-resizing img {
     padding: 0 14px;
     gap: 14px;
   }
+
+  /* Bouton IA : il ne reste que l'icône et le compteur (le libellé
+     reste lu par les lecteurs d'écran, juste masqué visuellement). */
+  .retry-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 @media (max-width: 1150px) {
   .topbar {
     grid-template-columns:
       minmax(0, auto)
-      minmax(230px, 1fr)
+      minmax(200px, 1fr)
       minmax(0, auto);
     padding: 0 14px;
     gap: 12px;
+  }
+
+  /* Même traitement pour « Menu d'accueil » (icône seule)… */
+  .home-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* …et l'aide de la recherche s'efface : en absolu à droite, elle
+     débordait à gauche par-dessus la marque quand la zone de
+     recherche rétrécit. */
+  .global-search-hint {
+    display: none;
   }
 
   .tabs-bar {
@@ -1791,8 +1841,21 @@ body.split-resizing img {
     --bulletin-left-pane-width: 55%;
   }
 
+  /* Écrans étroits (fenêtre partagée) : « Paramètres » en icône seule. */
+  .settings-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .overview-tables {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .bulletin-split {
@@ -1804,6 +1867,49 @@ body.split-resizing img {
   }
 
   .global-search-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  /* Fenêtre très étroite : la marque « IVAO France » s'efface à son
+     tour, les badges cycle/volume et la recherche gardent la place. */
+  .brand strong {
+    display: none;
+  }
+
+  .topbar {
+    grid-template-columns:
+      minmax(0, auto)
+      minmax(110px, 1fr)
+      minmax(0, auto);
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  /* Comparaison plein écran : les outils passent sous le titre et
+     se replient sur plusieurs lignes si la fenêtre est étroite —
+     jamais plus larges que la fenêtre. */
+  .compare-fs-bar {
+    flex-wrap: wrap;
+  }
+
+  /* Spécificité renforcée : la règle de base définie plus loin
+     impose flex-shrink: 0 aux outils. */
+  .compare-fs-bar .compare-fs-tools {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .compare-fs-tools .btn,
+  .compare-fs-tools .btn-icon {
+    white-space: nowrap;
+  }
+
+  /* Accueil : la date d’ouverture s’efface, le titre reste lisible. */
+  .analysis-item-date {
     display: none;
   }
 }
@@ -1828,6 +1934,8 @@ body.split-resizing img {
 .dialog-card {
   width: 100%;
   max-width: 480px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
   background: var(--card);
   border-radius: 14px;
   padding: 24px;
@@ -2228,6 +2336,11 @@ body.split-resizing img {
   gap: 12px;
   padding: 12px 14px;
   border-bottom: 1px solid #f1f5f9;
+}
+
+.settings-base-volume .settings-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .settings-number {
@@ -2708,7 +2821,7 @@ body.split-resizing img {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   padding: 8px;
 }
@@ -2747,6 +2860,7 @@ body.split-resizing img {
 }
 
 .compare-fs-bar strong {
+  min-width: 0;
   font-size: 13.5px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2782,13 +2896,13 @@ body.split-resizing img {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
 }
 
 .compare-fs-cols.blink {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .compare-fs-cols.blink .compare-fs-col:nth-child(2) {
@@ -2880,8 +2994,8 @@ body.split-resizing img {
 .tag-menu {
   position: fixed;
   z-index: 95;
-  min-width: 250px;
-  max-width: 340px;
+  min-width: min(250px, calc(100vw - 16px));
+  max-width: min(340px, calc(100vw - 16px));
   max-height: 60vh;
   overflow-y: auto;
   padding: 8px;

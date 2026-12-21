@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=vol1-2"
+    href="/static/style.css?v=vol1-3"
   />
 </head>
 
@@ -107,22 +107,41 @@
         type="button"
         title="Paramètres"
       >
-        ⚙ Paramètres
+        <span aria-hidden="true">⚙</span>
+
+        <span class="topbar-btn-label settings-label">
+          Paramètres
+        </span>
       </button>
 
       <button
         id="retryAiBtn"
         class="btn btn-warn hidden"
+        type="button"
+        title="Relancer les synthèses IA en échec"
       >
-        ↻ Relancer l'IA
-        (<span id="failedCount">0</span>)
+        <span aria-hidden="true">↻</span>
+
+        <span class="topbar-btn-label retry-label">
+          Relancer l'IA
+        </span>
+
+        <span class="retry-count">
+          (<span id="failedCount">0</span>)
+        </span>
       </button>
 
       <button
         id="homeBtn"
         class="btn btn-ghost hidden"
+        type="button"
+        title="Menu d'accueil"
       >
-        ⌂ Menu d'accueil
+        <span aria-hidden="true">⌂</span>
+
+        <span class="topbar-btn-label home-label">
+          Menu d'accueil
+        </span>
       </button>
     </div>
   </header>
@@ -1553,6 +1572,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-2"></script>
+  <script src="/static/app.js?v=vol1-3"></script>
 </body>
 </html>
