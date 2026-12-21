@@ -14,6 +14,7 @@ oubli. L'IA n'intervient qu'en repli, sur demande explicite, pour les
 correspondances ambiguës (voir ``aurora_ai_suggest``).
 """
 
+import math
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -179,7 +180,9 @@ def _find_runway_candidates(index, expected):
                     (parse_aurora_coord(fields[9]), parse_aurora_coord(fields[10])),
                 ]
                 if not any(
-                    _pair_close(pair, lat, lon)
+                    lat is not None
+                    and lon is not None
+                    and _box_dist_as(pair, (lat, lon)) <= 5.0
                     for pair in coords
                     for lat, lon in points
                 ):
@@ -248,7 +251,13 @@ def _find_oaci(item, text, index):
     for candidate in re.findall(r"\b[A-Z]{4}\b", text or ""):
         if candidate in index.get("runway", {}) or candidate in index.get("airport", {}):
             return candidate
-    return own or None
+    if own:
+        return own
+    # OACI cité dans le résumé mais absent des index (ex. aérodrome non
+    # encore codé) : le retenir plutôt qu'un recoupement hasardeux.
+    for candidate in re.findall(r"\b[A-Z]{4}\b", item.get("summary") or ""):
+        return candidate
+    return None
 
 
 def _find_fix_name(item, text, index):
@@ -345,6 +354,17 @@ def classify_item(item, index):
             "notes": notes or [],
         }
 
+    # Hydrobase : plan d'eau, non codé dans les fichiers secteurs.
+    if re.search(r"hydrobase|hydravion", text, re.I):
+        return done(
+            "autre",
+            {},
+            {},
+            "low",
+            ["Hydrobase : plan d'eau non codé dans les fichiers secteurs "
+             "(.rwy/.apt) — hors périmètre v1."],
+        )
+
     # FIX (ENR 4.4 : points de report)
     if ref.startswith("ENR 4.4") or category == "fixs":
         name = _find_fix_name(item, text, index)
@@ -360,7 +380,7 @@ def classify_item(item, index):
     if "piste" in tag:
         oaci = _find_oaci(item, text, index)
         bearings = _bearings(summary) or _bearings(extrait, generic=False)
-        pairs = summary_pairs or extrait_pairs[:4]
+        pairs = summary_pairs or extrait_pairs[:8]
         expected = {}
         designators = _designators(summary) or _designators(extrait)
         if designators:
@@ -368,7 +388,7 @@ def classify_item(item, index):
         if bearings:
             expected["bearings"] = bearings
         if pairs:
-            expected["coords"] = [list(p) for p in pairs[:4]]
+            expected["coords"] = [list(p) for p in pairs[:8]]
         notes = []
         if re.search(r"dimension|longueur|largeur|surface|revêtue", text, re.I):
             notes.append(
@@ -445,9 +465,9 @@ def classify_item(item, index):
                 expected["designators"] = designators
             if bearings:
                 expected["bearings"] = bearings
-            pairs = summary_pairs or extrait_pairs[:4]
+            pairs = summary_pairs or extrait_pairs[:8]
             if pairs:
-                expected["coords"] = [list(p) for p in pairs[:4]]
+                expected["coords"] = [list(p) for p in pairs[:8]]
             return done(
                 "runway",
                 {"oaci": oaci},
@@ -555,8 +575,25 @@ def _check_fix(item, cls, index):
             )
             for o in bad
         ]
+        ecarts = []
+        for occ in bad:
+            lat = parse_aurora_coord(occ["fields"][1]) if len(occ["fields"]) > 1 else None
+            lon = parse_aurora_coord(occ["fields"][2]) if len(occ["fields"]) > 2 else None
+            if lat is not None and lon is not None and expected_coords:
+                ecarts.append(
+                    max(
+                        abs(expected_coords[0] - lat),
+                        abs(expected_coords[1] - lon),
+                    )
+                    * 3600
+                )
+        ecart_notes = (
+            [f"Écart max : {max(ecarts):.1f}″."]
+            if ecarts and max(ecarts) > 1.0
+            else []
+        )
         return "a_corriger", bad_views, \
-            extra_notes + [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
+            extra_notes + ecart_notes + [f"{len(active) - len(bad)}/{len(active)} occurrence(s) conforme(s)."]
     return "ok", views, extra_notes
 
 
@@ -644,18 +681,68 @@ def _row_matches_runway(occ, expected):
             return False
     coords = expected.get("coords") or []
     if coords:
-        points = [
-            (parse_aurora_coord(fields[7]), parse_aurora_coord(fields[8])),
-            (parse_aurora_coord(fields[9]), parse_aurora_coord(fields[10])),
-        ]
-        matched = sum(
-            1 for pair in coords
-            if any(_pair_close(pair, lat, lon) for lat, lon in points)
-        )
-        required = min(2, len(coords))
-        if matched < required:
+        conforme, _ecart = _runway_row_coords_status(occ, expected)
+        if not conforme:
             return False
     return True
+
+
+def _box_dist_as(a, b):
+    """Distance 'boîte' en secondes d'arc entre deux (lat, lon)."""
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1])) * 3600
+
+
+def _along_axis_twin(flat, flon, elat, elon, qfu_deg):
+    """L'écart relevé/fichier est-il longitudinal (seuil vs extrémité) ?"""
+    dy = (elat - flat) * 111320.0
+    dx = (elon - flon) * 111320.0 * math.cos(math.radians(flat))
+    q = math.radians(qfu_deg)
+    along = abs(dx * math.sin(q) + dy * math.cos(q))
+    lateral = abs(dx * math.cos(q) - dy * math.sin(q))
+    return along <= 160 and lateral <= 45
+
+
+def _runway_row_coords_status(occ, expected):
+    """(conforme, écart_max_en_secondes) pour les coordonnées d'une ligne.
+
+    L'AIP (AD 2.12) publie pour chaque direction le seuil **et**
+    l'extrémité de piste, séparés de quelques dizaines de mètres le long
+    de l'axe ; les fichiers ``.rwy`` codent les seuils. Un seuil fichier
+    est donc conforme si la coordonnée attendue la plus proche est son
+    seuil (≤1″) ou son extrémité jumelle (≤160 m le long de l'axe).
+    Un seuil sans coordonnée attendue proche (>30″) n'est pas évalué
+    (le relevé peut ne couvrir qu'une partie de la piste).
+    """
+    fields = occ["fields"]
+    coords = expected.get("coords") or []
+    if not coords or len(fields) < 11:
+        return True, 0.0
+    points = [
+        (parse_aurora_coord(fields[7]), parse_aurora_coord(fields[8])),
+        (parse_aurora_coord(fields[9]), parse_aurora_coord(fields[10])),
+    ]
+    try:
+        qfu = int(fields[5]) % 360
+    except Exception:
+        qfu = int((expected.get("bearings") or [0])[0]) % 360
+    evaluated = False
+    max_ecart = 0.0
+    for flat, flon in points:
+        if flat is None or flon is None:
+            continue
+        best = min(coords, key=lambda e: _box_dist_as(e, (flat, flon)))
+        dist = _box_dist_as(best, (flat, flon))
+        if dist > 30.0:
+            continue
+        evaluated = True
+        max_ecart = max(max_ecart, dist)
+        if dist <= 1.0:
+            continue
+        if not _along_axis_twin(flat, flon, best[0], best[1], qfu):
+            return False, max_ecart
+    if not evaluated:
+        return False, max_ecart
+    return True, max_ecart
 
 
 def _check_runway(item, cls, index):
@@ -706,11 +793,22 @@ def _check_runway(item, cls, index):
         return "ambigu", [_occ_view(o, _runway_found(o["fields"])) for o in active], \
             notes + ["Aucune valeur attendue extractible (QFU/coordonnées)."]
     pool = [o for o in active if _runway_concerned(o, cls["expected"])] or active
+    max_ecart = 0.0
+    if cls["expected"].get("coords"):
+        for o in pool:
+            _conf, ec = _runway_row_coords_status(o, cls["expected"])
+            max_ecart = max(max_ecart, ec)
+    ecart_notes = (
+        [f"Écart seuil relevé/fichier max : {max_ecart:.1f}″ "
+         "(extrémité/seuil le long de l'axe)."]
+        if max_ecart > 1.0
+        else []
+    )
     bad = [o for o in pool if not _row_matches_runway(o, cls["expected"])]
     if bad:
         return "a_corriger", [_occ_view(o, _runway_found(o["fields"])) for o in bad], \
-            extra_notes + [f"{len(pool) - len(bad)}/{len(pool)} ligne(s) de piste conforme(s)."]
-    return "ok", [_occ_view(o, _runway_found(o["fields"])) for o in pool], extra_notes + list(cls["notes"])
+            extra_notes + ecart_notes + [f"{len(pool) - len(bad)}/{len(pool)} ligne(s) de piste conforme(s)."]
+    return "ok", [_occ_view(o, _runway_found(o["fields"])) for o in pool], extra_notes + ecart_notes + list(cls["notes"])
 
 
 def _check_airport(item, cls, index):
