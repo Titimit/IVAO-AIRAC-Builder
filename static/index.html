@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-7"
+    href="/static/style.css?v=cmp2-9"
   />
 </head>
 
@@ -166,7 +166,7 @@
         >
           <div>
             <div class="settings-row-label">
-              🛩 Terrains militaires
+              Terrains militaires
             </div>
 
             <div
@@ -189,7 +189,7 @@
         >
           <div>
             <div class="settings-row-label">
-              📕 Chapitres exclus
+              Chapitres exclus
             </div>
 
             <div
@@ -212,7 +212,7 @@
         >
           <div>
             <div class="settings-row-label">
-              🚫 Motifs de données à exclure
+              Motifs de données à exclure
             </div>
 
             <div
@@ -238,7 +238,7 @@
         <div class="settings-row settings-row-stacked">
           <div>
             <div class="settings-row-label">
-              🔑 Clé API
+              Clé API
             </div>
 
             <div class="settings-key-line">
@@ -332,6 +332,33 @@
         </div>
       </div>
 
+      <!-- COULEURS DES TAGS -->
+      <h3 class="settings-section-title">
+        Couleurs des tags
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row-help">
+          Une couleur par tag, affichée sur les
+          étiquettes. Cliquez sur une pastille pour
+          personnaliser ; la palette par défaut est
+          restaurée par le bouton ci-dessous.
+        </div>
+
+        <div
+          id="tagColorsList"
+          class="tag-colors-list"
+        ></div>
+
+        <button
+          id="tagColorsResetBtn"
+          class="btn"
+          type="button"
+        >
+          ↺ Réinitialiser les couleurs
+        </button>
+      </div>
+
       <!-- BASE DE RÉFÉRENCE -->
       <h3 class="settings-section-title">
         Base de référence
@@ -366,7 +393,7 @@
             class="btn btn-danger-soft hidden"
             type="button"
           >
-            Supprimer la base
+            Supprimer la Base
           </button>
         </div>
 
@@ -1152,25 +1179,9 @@
             </option>
           </select>
 
-          <select id="impFilter">
+          <select id="tagFilter">
             <option value="">
-              Toutes importances
-            </option>
-
-            <option value="Important">
-              Important
-            </option>
-
-            <option value="À vérifier">
-              À vérifier
-            </option>
-
-            <option value="Routine">
-              Routine
-            </option>
-
-            <option value="Pagination">
-              Pagination
+              Tous les tags
             </option>
           </select>
 
@@ -1471,6 +1482,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-7"></script>
+  <script src="/static/app.js?v=cmp2-9"></script>
 </body>
 </html>

@@ -121,6 +121,14 @@ function scrollRowIntoView(
    NORMALISATION DE LA RECHERCHE
    ========================================================================== */
 
+function isActionableTag(tag) {
+  return (
+    !!tag &&
+    tag !== "Administratif / Éditorial" &&
+    tag !== "À vérifier"
+  );
+}
+
 function normalizeSearchText(value) {
   return String(value ?? "")
     .normalize("NFD")
@@ -786,6 +794,7 @@ async function init() {
   setupWorkspaceEvents();
   setupBulletinEvents();
   setupGlobalSearch();
+  setupTagEvents();
 
   setupResizableSplit(
     mainSplitConfig
@@ -2880,8 +2889,8 @@ function renderOverview() {
       "En-Route",
       kpis.enroute_total || 0,
       `${
-        kpis.enroute_important || 0
-      } important(s)`,
+        kpis.enroute_actionable || 0
+      } modif(s) à traiter`,
     ],
     [
       "Aéroports civils",
@@ -2999,7 +3008,7 @@ function renderOverview() {
                 </td>
 
                 <td>
-                  ${category.important}
+                  ${category.actionable}
                 </td>
               </tr>
             `
@@ -3489,7 +3498,7 @@ function buildItemSearchableText(item) {
     item.page_label,
     item.action,
     item.nature,
-    item.importance,
+    item.tag,
     item.summary,
     item.extrait_brut,
     item.exclude_reason,
@@ -3628,7 +3637,7 @@ function getItemPriority(
   }
 
   if (
-    item.importance === "Important" &&
+    isActionableTag(item.tag) &&
     !item.excluded
   ) {
     priority += 5;
@@ -3707,7 +3716,7 @@ function buildGlobalResults(query) {
           "",
         scopeLabel: getScopeLabel(item),
         category: item.category,
-        importance: item.importance,
+        tag: item.tag,
         checked: item.checked,
         excluded: item.excluded,
         pageLabel: item.page_label,
@@ -3956,10 +3965,8 @@ function renderGlobalSearch() {
 
       const badges = [];
 
-      if (result.importance) {
-        badges.push(
-          badgeHtml(result.importance)
-        );
+      if (result.tag) {
+        badges.push(tagBadgeHtml(result.tag));
       }
 
       if (result.checked) {
@@ -4172,7 +4179,7 @@ function openGlobalResult(index) {
 
   $("groupFilter").value = "";
   $("subFilter").value = "";
-  $("impFilter").value = "";
+  $("tagFilter").value = "";
   $("searchInput").value = "";
 
   if (
@@ -4222,7 +4229,7 @@ function setupWorkspaceEvents() {
     "searchInput",
     "groupFilter",
     "subFilter",
-    "impFilter",
+    "tagFilter",
     "hideCheckedCheck",
   ].forEach((id) => {
     addListener(
@@ -4325,7 +4332,7 @@ function switchTab(tab) {
 
   $("searchInput").value = "";
   $("subFilter").value = "";
-  $("impFilter").value = "";
+  $("tagFilter").value = "";
 
   $("hideCheckedCheck")
     .checked = false;
@@ -4380,7 +4387,7 @@ function switchTab(tab) {
     $("subFilter")
       .classList.add("hidden");
 
-    $("impFilter")
+    $("tagFilter")
       .classList.remove("hidden");
 
   } else if (
@@ -4446,7 +4453,7 @@ function switchTab(tab) {
     $("subFilter")
       .classList.remove("hidden");
 
-    $("impFilter")
+    $("tagFilter")
       .classList.remove("hidden");
 
   } else if (
@@ -4473,7 +4480,7 @@ function switchTab(tab) {
     $("subFilter")
       .classList.add("hidden");
 
-    $("impFilter")
+    $("tagFilter")
       .classList.remove("hidden");
 
   } else {
@@ -4494,7 +4501,7 @@ function switchTab(tab) {
     $("subFilter")
       .classList.add("hidden");
 
-    $("impFilter")
+    $("tagFilter")
       .classList.add("hidden");
   }
 
@@ -5949,7 +5956,7 @@ function matchesMainFilters(
   query,
   group,
   subtype,
-  importance,
+  tagFilter,
   hideChecked
 ) {
   if (
@@ -5960,8 +5967,8 @@ function matchesMainFilters(
   }
 
   if (
-    importance &&
-    row.importance !== importance
+    tagFilter &&
+    row.tag !== tagFilter
   ) {
     return false;
   }
@@ -6016,7 +6023,7 @@ function matchesMainFilters(
     ${row.category}
     ${row.ref_aip}
     ${row.action}
-    ${row.importance}
+    ${row.tag}
     ${row.summary}
     ${row.extrait_brut}
     ${row.exclude_reason}
@@ -6046,8 +6053,8 @@ function renderMainTable() {
   const subtype =
     $("subFilter").value;
 
-  const importance =
-    $("impFilter").value;
+  const tagFilter =
+    $("tagFilter").value;
 
   const hideChecked =
     $("hideCheckedCheck")
@@ -6057,7 +6064,7 @@ function renderMainTable() {
     renderEnrouteTable(
       query,
       group,
-      importance,
+      tagFilter,
       hideChecked
     );
 
@@ -6071,7 +6078,7 @@ function renderMainTable() {
       query,
       group,
       subtype,
-      importance,
+      tagFilter,
       hideChecked
     );
 
@@ -6081,7 +6088,7 @@ function renderMainTable() {
     renderCheckedTable(
       query,
       group,
-      importance
+      tagFilter
     );
 
   } else {
@@ -6101,7 +6108,7 @@ function renderMainTable() {
 function renderEnrouteTable(
   query,
   group,
-  importance,
+  tagFilter,
   hideChecked
 ) {
   visibleRows =
@@ -6114,7 +6121,7 @@ function renderEnrouteTable(
           query,
           group,
           "",
-          importance,
+          tagFilter,
           hideChecked
         )
     );
@@ -6125,7 +6132,7 @@ function renderEnrouteTable(
       <th>Référence</th>
       <th>Page</th>
       <th>Action</th>
-      <th>Importance</th>
+      <th>Tag</th>
       <th>Synthèse</th>
       <th></th>
     </tr>
@@ -6158,9 +6165,7 @@ function renderEnrouteTable(
             </td>
 
             <td>
-              ${badgeHtml(
-                row.importance
-              )}
+              ${tagPillHtml(row)}
             </td>
 
             <td>
@@ -6185,7 +6190,7 @@ function renderAirportTable(
   query,
   group,
   subtype,
-  importance,
+  tagFilter,
   hideChecked
 ) {
   const scope =
@@ -6203,7 +6208,7 @@ function renderAirportTable(
           query,
           group,
           subtype,
-          importance,
+          tagFilter,
           hideChecked
         )
     );
@@ -6215,7 +6220,7 @@ function renderAirportTable(
       <th>Carte / Page</th>
       <th>Page</th>
       <th>Action</th>
-      <th>Importance</th>
+      <th>Tag</th>
       <th>Détail</th>
       <th></th>
     </tr>
@@ -6260,9 +6265,7 @@ function renderAirportTable(
             </td>
 
             <td>
-              ${badgeHtml(
-                row.importance
-              )}
+              ${tagPillHtml(row)}
             </td>
 
             <td>
@@ -6286,7 +6289,7 @@ function renderAirportTable(
 function renderCheckedTable(
   query,
   group,
-  importance
+  tagFilter
 ) {
   visibleRows =
     sessionData.items.filter(
@@ -6298,7 +6301,7 @@ function renderCheckedTable(
           query,
           group,
           "",
-          importance,
+          tagFilter,
           false
         )
     );
@@ -6309,7 +6312,7 @@ function renderCheckedTable(
       <th>Référence</th>
       <th>Page</th>
       <th>Action</th>
-      <th>Importance</th>
+      <th>Tag</th>
       <th>Détail</th>
       <th></th>
     </tr>
@@ -6348,9 +6351,7 @@ function renderCheckedTable(
                 </td>
 
                 <td>
-                  ${badgeHtml(
-                    row.importance
-                  )}
+                  ${tagPillHtml(row)}
                 </td>
 
                 <td>
@@ -6634,6 +6635,321 @@ function attachMainTableEvents() {
 /* ==========================================================================
    COCHER / ÉCARTER
    ========================================================================== */
+
+let AVAILABLE_TAGS = [];
+let TAG_COLORS = {};
+let TAG_DEFAULT_COLORS = {};
+let tagMenuEl = null;
+
+
+function parseHexColor(hex) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!match) {
+    return null;
+  }
+  const v = match[1];
+  return [
+    parseInt(v.slice(0, 2), 16),
+    parseInt(v.slice(2, 4), 16),
+    parseInt(v.slice(4, 6), 16),
+  ];
+}
+
+
+function mixHexColor(hex, target, ratio) {
+  const rgb = parseHexColor(hex) || [100, 116, 139];
+  const out = rgb.map((c, i) =>
+    Math.round(c + (target[i] - c) * ratio)
+  );
+  return (
+    "#" +
+    out
+      .map((c) => c.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+
+function tagStyleAttr(tag) {
+  const color = TAG_COLORS[tag] || "#64748b";
+  const background = mixHexColor(color, [255, 255, 255], 0.82);
+  const text = mixHexColor(color, [0, 0, 0], 0.38);
+  return (
+    `background:${background};` +
+    `border-color:${color};` +
+    `color:${text};`
+  );
+}
+
+
+function closeTagMenu() {
+  if (tagMenuEl) {
+    tagMenuEl.remove();
+    tagMenuEl = null;
+  }
+}
+
+
+function tagPillHtml(row) {
+  const manual = !!row.tag_manuel;
+  return `
+    <button
+      type="button"
+      class="tag-pill${manual ? " tag-pill-manual" : ""}"
+      data-tag-edit="${esc(row.uid)}"
+      style="${tagStyleAttr(row.tag)}"
+      title="Changer le tag (nature de la modif)"
+    >
+      ${esc(row.tag || "—")}${manual ? " ✎" : ""}
+    </button>
+  `;
+}
+
+
+function tagBadgeHtml(tag) {
+  if (!tag) {
+    return "";
+  }
+  return `
+    <span
+      class="badge tag-badge"
+      style="${tagStyleAttr(tag)}"
+    >
+      ${esc(tag)}
+    </span>
+  `;
+}
+
+
+async function loadAvailableTags() {
+  try {
+    const response = await fetch("/api/tags");
+    if (response.ok) {
+      const result = await response.json();
+      AVAILABLE_TAGS = result.tags || [];
+      TAG_COLORS = result.colors || {};
+      TAG_DEFAULT_COLORS = result.defaults || TAG_COLORS;
+    }
+  } catch (error) {
+    AVAILABLE_TAGS = [];
+    TAG_COLORS = {};
+    TAG_DEFAULT_COLORS = {};
+  }
+
+  const select = $("tagFilter");
+  if (select && AVAILABLE_TAGS.length) {
+    const current = select.value;
+    select.innerHTML =
+      `<option value="">Tous les tags</option>` +
+      AVAILABLE_TAGS.map(
+        (tag) => `<option value="${esc(tag)}">${esc(tag)}</option>`
+      ).join("");
+    select.value = current;
+  }
+
+  renderTagColorsList();
+}
+
+
+function openTagMenu(anchor, uid) {
+  closeTagMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "tag-menu";
+  menu.innerHTML = `
+    <div class="tag-menu-title">Tag — nature de la modif</div>
+    ${AVAILABLE_TAGS.map(
+      (tag) => `
+        <button
+          type="button"
+          class="tag-menu-item"
+          data-tag-value="${esc(tag)}"
+        >
+          <span
+            class="tag-menu-swatch"
+            style="${tagStyleAttr(tag)}"
+          ></span>
+          ${esc(tag)}
+        </button>
+      `
+    ).join("")}
+    <button
+      type="button"
+      class="tag-menu-item tag-menu-auto"
+      data-tag-value=""
+    >
+      ↺ Tag automatique
+    </button>
+  `;
+
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.min(rect.left, window.innerWidth - 260)}px`;
+  menu.style.top = `${Math.min(
+    rect.bottom + 6,
+    window.innerHeight - menu.offsetHeight - 8
+  )}px`;
+  tagMenuEl = menu;
+
+  menu.addEventListener("click", async (event) => {
+    const button = event.target.closest(
+      "[data-tag-value]"
+    );
+    if (!button) {
+      return;
+    }
+    event.stopPropagation();
+    const tag = button.dataset.tagValue || "";
+    closeTagMenu();
+    await setItemTag(uid, tag);
+  });
+}
+
+
+async function setItemTag(uid, tag) {
+  const response = await fetch(
+    `/api/item/${uid}/tag`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ tag }),
+    }
+  );
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result = await response.json();
+
+  const index = sessionData.items.findIndex(
+    (item) => item.uid === uid
+  );
+
+  if (index >= 0) {
+    sessionData.items[index] = result.item;
+  }
+
+  sessionData.kpis = result.kpis;
+
+  refreshCounters();
+  renderOverview();
+  renderMainTable();
+}
+
+
+function renderTagColorsList() {
+  const host = $("tagColorsList");
+  if (!host || !AVAILABLE_TAGS.length) {
+    return;
+  }
+
+  host.innerHTML = AVAILABLE_TAGS.map(
+    (tag) => `
+      <div class="tag-color-row">
+        <span
+          class="tag-pill tag-pill-static"
+          style="${tagStyleAttr(tag)}"
+        >
+          ${esc(tag)}
+        </span>
+        <input
+          type="color"
+          class="tag-color-input"
+          data-tag-color="${esc(tag)}"
+          value="${esc(TAG_COLORS[tag] || "#64748b")}"
+          title="Couleur de « ${esc(tag)} »"
+        />
+      </div>
+    `
+  ).join("");
+
+  host
+    .querySelectorAll("[data-tag-color]")
+    .forEach((input) => {
+      input.addEventListener("change", async () => {
+        TAG_COLORS[input.dataset.tagColor] = (
+          input.value || ""
+        ).toLowerCase();
+        renderTagColorsList();
+        await saveTagColors();
+        renderMainTable();
+      });
+    });
+}
+
+
+async function saveTagColors() {
+  const overrides = {};
+  for (const tag of AVAILABLE_TAGS) {
+    const color = (TAG_COLORS[tag] || "").toLowerCase();
+    const base = (TAG_DEFAULT_COLORS[tag] || "").toLowerCase();
+    if (color && color !== base) {
+      overrides[tag] = color;
+    }
+  }
+
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        search_limit: searchLimit,
+        tag_colors: overrides,
+      }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+
+function setupTagEvents() {
+  loadAvailableTags();
+
+  const resetButton = $("tagColorsResetBtn");
+  if (resetButton) {
+    resetButton.addEventListener("click", async () => {
+      TAG_COLORS = { ...TAG_DEFAULT_COLORS };
+      renderTagColorsList();
+      await saveTagColors();
+      renderMainTable();
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const pill = event.target.closest(
+      "[data-tag-edit]"
+    );
+
+    if (pill) {
+      event.preventDefault();
+      event.stopPropagation();
+      openTagMenu(pill, pill.dataset.tagEdit);
+      return;
+    }
+
+    if (
+      tagMenuEl &&
+      !event.target.closest(".tag-menu")
+    ) {
+      closeTagMenu();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeTagMenu();
+    }
+  });
+}
+
 
 async function toggleCheck(
   uid,

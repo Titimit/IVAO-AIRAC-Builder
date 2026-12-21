@@ -300,7 +300,6 @@ class BlockAISummary(BaseModel):
     id: int
     synthese: str
     nature: str
-    importance: str
 
 
 SYSTEM_PROMPT = """
@@ -331,11 +330,6 @@ Exemples :
 - Données aérodrome
 - Tableau DATA
 - Administratif / Éditorial
-
-3. importance
-- Important
-- À vérifier
-- Routine
 """
 
 
@@ -1102,15 +1096,247 @@ def get_auto_exclude_reason(
     return None
 
 
+# =============================================================================
+# TAGS — nature des modifications (remplace l'ancienne « importance »)
+# =============================================================================
+
+TAG_PISTE_QFU = "Piste — orientation / QFU"
+TAG_PISTE_AJOUT = "Piste — ajout / suppression"
+TAG_COORDO = "Coordonnées"
+TAG_FREQ = "Fréquence"
+TAG_NAVAID = "Aide radio (NAVAID)"
+TAG_ROUTE = "Route / Airway"
+TAG_ESPACE = "Espace ATS / SIV"
+TAG_ZONE = "Zone P / R / D"
+TAG_PROCEDURE = "Procédure (SID / STAR / IAC)"
+TAG_MILITAIRE = "Militaire"
+TAG_ADMIN = "Administratif / Éditorial"
+TAG_A_VERIFIER = "À vérifier"
+
+TAGS = [
+    TAG_PISTE_QFU,
+    TAG_PISTE_AJOUT,
+    TAG_COORDO,
+    TAG_FREQ,
+    TAG_NAVAID,
+    TAG_ROUTE,
+    TAG_ESPACE,
+    TAG_ZONE,
+    TAG_PROCEDURE,
+    TAG_MILITAIRE,
+    TAG_ADMIN,
+    TAG_A_VERIFIER,
+]
+
+# Couleur de base de chaque tag (étiquette) — personnalisable dans
+# Paramètres, persistée dans parametres.json (clé tag_colors).
+DEFAULT_TAG_COLORS = {
+    TAG_PISTE_QFU: "#ea580c",
+    TAG_PISTE_AJOUT: "#dc2626",
+    TAG_COORDO: "#7c3aed",
+    TAG_FREQ: "#2563eb",
+    TAG_NAVAID: "#0d9488",
+    TAG_ROUTE: "#16a34a",
+    TAG_ESPACE: "#06b6d4",
+    TAG_ZONE: "#db2777",
+    TAG_PROCEDURE: "#c026d3",
+    TAG_MILITAIRE: "#475569",
+    TAG_ADMIN: "#78716c",
+    TAG_A_VERIFIER: "#ca8a04",
+}
+
+
+def is_actionable_tag(tag: str) -> bool:
+    """Un tag « à traiter » pour l'opérateur (hors admin et à vérifier)."""
+    return tag not in (TAG_ADMIN, TAG_A_VERIFIER)
+
+
+def _tag_text(item: dict) -> str:
+    # La nature est volontairement absente : ses libellés (« Donnée carte »,
+    # « Procédure »…) se matchaient eux-mêmes via les règles de texte.
+    parts = [
+        item.get("ref_aip", ""),
+        item.get("action", ""),
+        item.get("summary", ""),
+        item.get("extrait_brut", ""),
+        item.get("ad_name", ""),
+        item.get("chapitre", ""),
+        item.get("category", ""),
+    ]
+
+    return " ".join(
+        str(part) for part in parts if part
+    ).lower()
+
+
+def _is_military_item(
+    item: dict,
+    military_oaci: set,
+) -> bool:
+    if item.get("oaci") and item["oaci"] in military_oaci:
+        return True
+
+    text = _tag_text(item)
+
+    if re.search(
+        r"\btacan\b|\bmilitair",
+        text,
+        re.I,
+    ):
+        return True
+
+    for code in re.findall(
+        r"\bLF[A-Z]{2}\b", text.upper()
+    ):
+        if code in military_oaci:
+            return True
+
+    return False
+
+
+# (motif, tag) — les premiers motifs l'emportent.
+TAG_TEXT_RULES = [
+    (
+        r"\bvor\b|\bdme\b|\bndb\b|"
+        r"\bdvor\b|\bnavaid\b",
+        TAG_NAVAID,
+    ),
+    (
+        r"\bfr[eé]quence|\bfreq\b|\batis\b|"
+        r"\bmhz\b|\bunicom\b|\b\d{3}[.,]\d{3}\b",
+        TAG_FREQ,
+    ),
+    (
+        r"\bcoordonn|\bcoordo|\blatitude\b|"
+        r"\blongitude\b|\bARP\b",
+        TAG_COORDO,
+    ),
+    (
+        r"\bajout\w*\b[^.]{0,40}\bpistes?\b|"
+        r"\bpistes?\b[^.]{0,40}\bajout\w*\b|"
+        r"suppression\s+de\s+piste|"
+        r"cr[ée]ation\s+de\s+piste|"
+        r"nouvelle\s+piste|retrait\s+de\s+piste",
+        TAG_PISTE_AJOUT,
+    ),
+    (
+        r"\bqfu\b|\borientation\b|"
+        r"\bpistes?\b|\btkof\b",
+        TAG_PISTE_QFU,
+    ),
+    (
+        r"\bsiv\b|\bctr\b|\btma\b|\bfir\b|"
+        r"\brmz\b|\batz\b|"
+        r"\bespace\b|\bsecteur\b",
+        TAG_ESPACE,
+    ),
+    (
+        r"\bairways?\b|\bawy\b|"
+        r"\broutes?\b",
+        TAG_ROUTE,
+    ),
+    (
+        r"\bzone\s*[PRD]\b|\binterdite?\b|"
+        r"\brestrict|\bdangereux\b|\bzsm\b|"
+        r"\bparachutage\b|\bvoltige\b",
+        TAG_ZONE,
+    ),
+    (
+        r"\bsid\b|\bstar\b|\biac\b|"
+        r"\bproc[ée]dures?\b|"
+        r"\bapproche|\binna\b|\bfna\b|\bsdf\b|"
+        r"\battente\b|\bhldg\b|\bmsa\b|\bmnm\b|"
+        r"\boch\b",
+        TAG_PROCEDURE,
+    ),
+    (
+        r"\bpagination\b|\badministratif|"
+        r"\b[ée]ditorial|\ben\s+regard\b|"
+        r"\bnormalisation\b",
+        TAG_ADMIN,
+    ),
+]
+
+TAG_NATURE_RULES = [
+    (r"piste|tkof", TAG_PISTE_QFU),
+    (r"fr[eé]quence|freq", TAG_FREQ),
+    (r"vor|ndb|navaid|balise", TAG_NAVAID),
+    (r"zone\s*[PRD]", TAG_ZONE),
+    (r"espace", TAG_ESPACE),
+    (r"route\s*ats|airway", TAG_ROUTE),
+    (r"fix|repère", TAG_ROUTE),
+    (r"proc[ée]dures?|attente|msa|minima", TAG_PROCEDURE),
+    (r"administratif|éditorial|pagination|en regard", TAG_ADMIN),
+]
+
+TAG_REF_RULES = [
+    (("GEN 2.5", "ENR 4.1"), TAG_NAVAID),
+    (("ENR 4.4",), TAG_ROUTE),
+    (("ENR 2.1", "ENR 2.2"), TAG_ESPACE),
+    (("ENR 3.",), TAG_ROUTE),
+    (("ENR 5.1", "ENR 5.2", "ENR 5.3"), TAG_ZONE),
+    (("AD 1.7",), TAG_ESPACE),
+    (("AD 1.3",), TAG_PISTE_QFU),
+    (("GEN 3.",), TAG_ADMIN),
+]
+
+
+def classify_tag(
+    item: dict,
+    military_oaci: set | None = None,
+) -> str:
+    """Attribue le tag (nature de la modif) — règles déterministes.
+
+    Cascade : contexte militaire, mots-clés du texte, nature, référence
+    AIP, puis « À vérifier ». Reproductible : même modif → même tag,
+    que l'IA soit active ou non.
+    """
+    if military_oaci and _is_military_item(
+        item, military_oaci
+    ):
+        return TAG_MILITAIRE
+
+    text = _tag_text(item)
+    ref = norm_ref(str(item.get("ref_aip", "")))
+    action = str(item.get("action", "")).lower()
+
+    # Ajout / suppression de piste (avant le reste de la famille piste).
+    if re.search(
+        r"\bajout|\bsuppression|\bcr[ée]ation|"
+        r"\bnouvelle|\bretrait",
+        action,
+    ) and re.search(
+        r"\bpistes?\b|ad\s*1[.]3",
+        text + " " + ref.lower(),
+    ):
+        return TAG_PISTE_AJOUT
+
+    for pattern, tag in TAG_TEXT_RULES:
+        if re.search(pattern, text, re.I):
+            return tag
+
+    nature = str(item.get("nature", "")).lower()
+
+    for pattern, tag in TAG_NATURE_RULES:
+        if re.search(pattern, nature, re.I):
+            return tag
+
+    for prefixes, tag in TAG_REF_RULES:
+        if ref.startswith(prefixes):
+            return tag
+
+    return TAG_A_VERIFIER
+
+
 def classify_chart_change(
     action: str,
     note: str,
     chart_name: str,
-) -> tuple[str, str]:
+) -> str:
+    """Nature d'une modification de carte (CHG)."""
     if action == "Supprimée (NIL)":
         return (
-            "Suppression de carte / procédure",
-            "Important",
+            "Suppression de carte / procédure"
         )
 
     if (
@@ -1123,32 +1349,26 @@ def classify_chart_change(
         )
     ):
         return (
-            "Nouvelle carte / procédure",
-            "Important",
+            "Nouvelle carte / procédure"
         )
 
     if (
         classify_chg_redundancy(note)
         == "var_norm"
     ):
-        return (
-            "Routine (VAR / normalisation)",
-            "Routine",
-        )
+        return "Routine (VAR / normalisation)"
 
     combined = (
         f"{note} {chart_name}".lower()
     )
 
     natures = []
-    important = False
 
     if re.search(
         r"\bfreq|fréquence",
         combined,
     ):
         natures.append("Fréquence")
-        important = True
 
     if re.search(
         r"\bsid\b|\bstar\b|création|"
@@ -1159,28 +1379,24 @@ def classify_chart_change(
         natures.append(
             "Procédure / Repère"
         )
-        important = True
 
     if re.search(
         r"\bhldg\b|attente",
         combined,
     ):
         natures.append("Attente (HLDG)")
-        important = True
 
     if re.search(
         r"\bmsa\b",
         combined,
     ):
         natures.append("MSA")
-        important = True
 
     if re.search(
         r"\bqfu\b|orientation|\btkof\b",
         note.lower(),
     ):
         natures.append("Piste / TKOF")
-        important = True
 
     if re.search(
         r"\bpostes?\b|\bprkg\b|parking|"
@@ -1190,15 +1406,14 @@ def classify_chart_change(
         natures.append(
             "Sol / Stationnement"
         )
-        important = True
 
     if re.search(
         r"\bzone\b|\bctr\b|\btma\b|"
-        r"\bsiv\b|\brso\b",
+        r"\bsiv\b|\brmz\b|\batz\b|"
+        r"\brso\b",
         note.lower(),
     ):
         natures.append("Espace aérien")
-        important = True
 
     if re.search(
         r"\bmnm\b|\boch\b|\boca\b",
@@ -1213,52 +1428,39 @@ def classify_chart_change(
             "Donnée carte (à préciser)"
         )
 
-    return (
-        " + ".join(natures),
-        (
-            "Important"
-            if important
-            else "À vérifier"
-        ),
-    )
+    return " + ".join(natures)
 
 
 def classify_text_section(
     reference: str,
     has_markers: bool,
     status: str,
-) -> tuple[str, str]:
+) -> str:
+    """Nature d'une section de texte, d'après la référence AIP."""
     normalized = norm_ref(reference)
 
     if (
         status == "MODIFICATION_PAGE"
         and not has_markers
     ):
-        return (
-            "Pagination probable",
-            "Pagination",
-        )
+        return "Pagination probable"
 
     rules = [
         (
             ("GEN 2.5", "ENR 4.1"),
             "VOR / NDB (NAVAID)",
-            "Important",
         ),
         (
             ("ENR 4.4",),
             "FIX / Point de report",
-            "Important",
         ),
         (
             ("ENR 2.1", "ENR 2.2"),
             "Espace ATS / Fréquence",
-            "Important",
         ),
         (
             ("ENR 3.",),
             "Route ATS / Airway",
-            "Important",
         ),
         (
             (
@@ -1267,22 +1469,18 @@ def classify_text_section(
                 "ENR 5.3",
             ),
             "Zone P / R / D",
-            "Important",
         ),
         (
             ("ENR 5.5",),
             "Parachutage / Voltige",
-            "Routine",
         ),
         (
             ("AD 2",),
             "Données aérodrome (AD 2)",
-            "Important",
         ),
         (
             ("GEN 3.",),
             "Services / Administratif",
-            "Routine",
         ),
         (
             (
@@ -1291,28 +1489,22 @@ def classify_text_section(
                 "AD 1.7",
             ),
             "Index / Statut aérodromes",
-            "À vérifier",
         ),
         (
             ("ENR 5.4",),
             "Obstacles",
-            "Routine",
         ),
         (
             ("ENR 5.6",),
             "Faune / Rapaces",
-            "Routine",
         ),
     ]
 
-    for prefixes, nature, importance in rules:
+    for prefixes, nature in rules:
         if normalized.startswith(prefixes):
-            return nature, importance
+            return nature
 
-    return (
-        "Autre section AIP",
-        "À vérifier",
-    )
+    return "Autre section AIP"
 
 
 # =============================================================================
@@ -2289,7 +2481,7 @@ def recompute_summaries(
     enroute_stats = {
         category: {
             "total": 0,
-            "important": 0,
+            "actionable": 0,
         }
         for category
         in ENROUTE_CAT_ORDER
@@ -2308,13 +2500,12 @@ def recompute_summaries(
             category
         ]["total"] += 1
 
-        if (
-            item.get("importance")
-            == "Important"
+        if is_actionable_tag(
+            item.get("tag", "")
         ):
             enroute_stats[
                 category
-            ]["important"] += 1
+            ]["actionable"] += 1
 
     military_oacis = {
         item.get("oaci")
@@ -2346,9 +2537,10 @@ def recompute_summaries(
             active_enroute
         ),
 
-        "enroute_important": sum(
-            item.get("importance")
-            == "Important"
+        "enroute_actionable": sum(
+            is_actionable_tag(
+                item.get("tag", "")
+            )
             for item in active_enroute
         ),
 
@@ -2356,9 +2548,10 @@ def recompute_summaries(
             active_airports
         ),
 
-        "airports_important": sum(
-            item.get("importance")
-            == "Important"
+        "airports_actionable": sum(
+            is_actionable_tag(
+                item.get("tag", "")
+            )
             for item in active_airports
         ),
 
@@ -2530,6 +2723,13 @@ def extract_airac_pdf(
             "checked",
             False,
         )
+
+        # Tag (nature de la modif) — déterministe, priorité militaire.
+        item["tag_auto"] = classify_tag(
+            item, military_oaci
+        )
+        item.setdefault("tag", item["tag_auto"])
+        item.setdefault("tag_manuel", False)
 
         forced_reason = item.pop(
             "forced_exclude_reason",
@@ -2958,9 +3158,6 @@ def extract_airac_pdf(
                             "Page en regard / "
                             "cycle précédent"
                         ),
-                        "importance": (
-                            "Routine"
-                        ),
                         "summary": (
                             detail
                             or (
@@ -3133,12 +3330,10 @@ def extract_airac_pdf(
                     else "Modifiée"
                 )
 
-                nature, importance = (
-                    classify_chart_change(
-                        action,
-                        note,
-                        short_reference,
-                    )
+                nature = classify_chart_change(
+                    action,
+                    note,
+                    short_reference,
                 )
 
                 add_item(
@@ -3175,9 +3370,6 @@ def extract_airac_pdf(
                         ],
                         "action": action,
                         "nature": nature,
-                        "importance": (
-                            importance
-                        ),
                         "summary": note,
                         "extrait_brut": (
                             chg_match
@@ -3302,9 +3494,6 @@ def extract_airac_pdf(
                                 "Tableau DATA / "
                                 "Repères"
                             ),
-                            "importance": (
-                                "Important"
-                            ),
                             "summary": "",
                             "extrait_brut": block[
                                 "texte"
@@ -3399,9 +3588,6 @@ def extract_airac_pdf(
                         "nature": (
                             "Nouvelle carte / "
                             "procédure"
-                        ),
-                        "importance": (
-                            "Important"
                         ),
                         "summary": (
                             "Nouvelle carte "
@@ -3504,12 +3690,10 @@ def extract_airac_pdf(
                     )
                 )
 
-            nature, importance = (
-                classify_text_section(
-                    reference,
-                    True,
-                    page_status,
-                )
+            nature = classify_text_section(
+                reference,
+                True,
+                page_status,
             )
 
             for block_index, block in enumerate(
@@ -3555,9 +3739,6 @@ def extract_airac_pdf(
                             "motif"
                         ],
                         "nature": nature,
-                        "importance": (
-                            importance
-                        ),
                         "summary": "",
                         "extrait_brut": block[
                             "texte"
@@ -3592,12 +3773,10 @@ def extract_airac_pdf(
                 == "NOUVELLE_PAGE"
             )
 
-            nature, importance = (
-                classify_text_section(
-                    reference,
-                    False,
-                    page_status,
-                )
+            nature = classify_text_section(
+                reference,
+                False,
+                page_status,
             )
 
             add_item(
@@ -3639,9 +3818,6 @@ def extract_airac_pdf(
                         )
                     ),
                     "nature": nature,
-                    "importance": (
-                        importance
-                    ),
                     "summary": (
                         ""
                         if new_page
@@ -3932,6 +4108,9 @@ def run_ai_enrichment(
     ] | None = None,
     start_pct: int = 45,
 ) -> dict:
+    # Liste militaire (contexte prioritaire pour le classement des tags).
+    military_oaci = load_military_oaci(Path(str(project_dir)))
+
     def report(
         percentage: int,
         message: str,
@@ -4031,12 +4210,11 @@ def run_ai_enrichment(
                 or item["nature"]
             )
 
-            item["importance"] = (
-                cached.get(
-                    "importance"
+            if not item.get("tag_manuel"):
+                item["tag_auto"] = classify_tag(
+                    item, military_oaci
                 )
-                or item["importance"]
-            )
+                item["tag"] = item["tag_auto"]
 
             item["ai_status"] = (
                 "done"
@@ -4224,11 +4402,17 @@ def run_ai_enrichment(
                         result["nature"]
                     )
 
-                    item["importance"] = (
-                        result[
-                            "importance"
+                    if not item.get(
+                        "tag_manuel"
+                    ):
+                        item["tag_auto"] = (
+                            classify_tag(
+                                item, military_oaci
+                            )
+                        )
+                        item["tag"] = item[
+                            "tag_auto"
                         ]
-                    )
 
                     item["ai_status"] = (
                         "done"
@@ -4240,11 +4424,6 @@ def run_ai_enrichment(
                         ),
                         "nature": (
                             item["nature"]
-                        ),
-                        "importance": (
-                            item[
-                                "importance"
-                            ]
                         ),
                     }
 
@@ -4314,7 +4493,7 @@ def regenerate_item_summary(
     de `run_ai_enrichment`, mais en n'attaquant qu'un seul bloc, avec le résumé
     actuel fourni comme point de comparaison.
 
-    Ne touche ni au cache IA ni aux champs nature/importance de la ligne : seul
+    Ne touche ni au cache IA ni aux champs nature/tag de la ligne : seul
     le nouveau résumé est renvoyé, la persistance incombe à l'appelant.
     """
     api_key = read_gemini_api_key(project_dir)

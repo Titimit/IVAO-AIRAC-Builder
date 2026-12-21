@@ -20,6 +20,7 @@ import uvicorn
 
 from airac_engine import (
     build_base_store,
+    classify_tag,
     compare_item_to_base,
     extract_airac_pdf,
     extract_page_reference,
@@ -40,7 +41,10 @@ from airac_engine import (
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
+    DEFAULT_TAG_COLORS,
     run_ai_enrichment,
+    TAGS,
+    TAG_A_VERIFIER,
     test_gemini_api_key,
     transfer_pages_to_base,
 )
@@ -89,6 +93,10 @@ class ExcludePayload(BaseModel):
 
 class CheckPayload(BaseModel):
     checked: bool
+
+
+class TagPayload(BaseModel):
+    tag: str = ""
 
 
 class ReanalyzePayload(BaseModel):
@@ -257,6 +265,13 @@ def config_snapshot() -> dict:
 
 def annotate_item_states(session: dict) -> None:
     """Complète les champs de suivi manuel/auto des éléments extrait."""
+    try:
+        military_oaci = load_military_oaci(
+            Path(str(session.get("project_dir") or BASE_DIR))
+        )
+    except Exception:
+        military_oaci = set()
+
     for item in session.get("items", []):
         item.setdefault("checked", False)
         if item.get("exclude_source") == "auto":
@@ -269,6 +284,16 @@ def annotate_item_states(session: dict) -> None:
         item.setdefault("manual_excluded", False)
         item.setdefault("auto_exclusion_overridden", False)
         item.setdefault("manual_previous_state", None)
+
+        # Migration « importance » → tag + reclassement par les règles
+        # courantes. Le classement est déterministe : reclasser un tag
+        # automatique ne change rien tant que les règles ne bougent pas,
+        # et un tag manuel est conservé tel quel.
+        item.pop("importance", None)
+        item["tag_auto"] = classify_tag(item, military_oaci)
+        if not item.get("tag_manuel"):
+            item["tag"] = item["tag_auto"]
+        item.setdefault("tag_manuel", False)
 
 
 def persist_session(session: dict) -> None:
@@ -409,6 +434,7 @@ def capture_manual_states(items: list) -> dict:
             item.get("checked")
             or item.get("manual_excluded")
             or item.get("auto_exclusion_overridden")
+            or item.get("tag_manuel")
         ):
             states[item_signature(item)] = {
                 "checked": bool(item.get("checked")),
@@ -416,6 +442,8 @@ def capture_manual_states(items: list) -> dict:
                 "auto_exclusion_overridden": bool(
                     item.get("auto_exclusion_overridden")
                 ),
+                "tag": item.get("tag"),
+                "tag_manuel": bool(item.get("tag_manuel")),
             }
     return states
 
@@ -451,6 +479,10 @@ def apply_manual_states(session: dict, states: dict) -> None:
         if state["checked"] and not item.get("excluded"):
             item["checked"] = True
 
+        if state.get("tag_manuel"):
+            item["tag"] = state.get("tag") or item.get("tag")
+            item["tag_manuel"] = True
+
 
 def evict_cache_keys(keys: list) -> None:
     """Retire du cache IA les synthèses réinitialisées pour permettre
@@ -484,6 +516,10 @@ def apply_reset_tracking(session: dict) -> None:
 
     for item in session.get("items", []):
         item["checked"] = False
+
+        # « Réinitialiser le suivi » remet aussi les tags à zéro.
+        item["tag"] = item.get("tag_auto") or TAG_A_VERIFIER
+        item["tag_manuel"] = False
 
         default_reason = item.get("default_exclude_reason", "")
         manual = item.get("manual_excluded") or item.get("exclude_source") == "manual"
@@ -794,6 +830,52 @@ def set_item_checked(uid: str, body: CheckPayload):
             "item": target,
             "kpis": CURRENT_SESSION["kpis"],
         }
+
+
+@app.post("/api/item/{uid}/tag")
+def set_item_tag(uid: str, body: TagPayload):
+    """Change le tag (nature) d'une modif — ou rétablit le classement
+    automatique avec {"tag": ""}. Conservé dans la sauvegarde d'analyse."""
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        target = next((it for it in CURRENT_SESSION["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+
+        requested = (body.tag or "").strip()
+        if requested:
+            if requested not in TAGS:
+                raise HTTPException(status_code=400, detail="Tag inconnu.")
+            target["tag"] = requested
+            target["tag_manuel"] = True
+        else:
+            target["tag"] = target.get("tag_auto") or TAG_A_VERIFIER
+            target["tag_manuel"] = False
+
+        recompute_summaries(CURRENT_SESSION)
+        save_session(CURRENT_SESSION)
+        return {
+            "ok": True,
+            "item": target,
+            "kpis": CURRENT_SESSION["kpis"],
+        }
+
+
+@app.get("/api/tags")
+def list_available_tags():
+    """Les 12 tags avec leurs couleurs effectives
+    (palette par défaut + personnalisations de parametres.json)."""
+    overrides = _read_prefs().get("tag_colors") or {}
+    return {
+        "tags": list(TAGS),
+        "colors": {
+            tag: overrides.get(tag, DEFAULT_TAG_COLORS.get(tag, "#64748b"))
+            for tag in TAGS
+        },
+        "defaults": dict(DEFAULT_TAG_COLORS),
+    }
 
 
 @app.post("/api/item/{uid}/exclude")
@@ -1592,7 +1674,10 @@ CONFIG_KINDS = {
     },
 }
 
-DEFAULT_SETTINGS_PREFS = {"search_limit": 24}
+DEFAULT_SETTINGS_PREFS = {
+    "search_limit": 24,
+    "tag_colors": {},
+}
 
 
 class ConfigFilePayload(BaseModel):
@@ -1605,6 +1690,8 @@ class AiKeyPayload(BaseModel):
 
 class SettingsPrefsPayload(BaseModel):
     search_limit: int
+    # None = inchangé ; dict = remplace les personnalisations.
+    tag_colors: dict[str, str] | None = None
 
 
 def _config_count(kind: str) -> int:
@@ -1662,8 +1749,27 @@ def api_settings_put(body: SettingsPrefsPayload):
             detail="La limite de résultats doit être comprise entre 5 et 200.",
         )
 
+    if body.tag_colors is not None:
+        for tag, color in body.tag_colors.items():
+            if tag not in TAGS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tag inconnu : {tag}",
+                )
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(color)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Couleur invalide pour {tag} : {color}",
+                )
+
     prefs = _read_prefs()
     prefs["search_limit"] = body.search_limit
+
+    if body.tag_colors is not None:
+        prefs["tag_colors"] = {
+            tag: str(color).lower()
+            for tag, color in body.tag_colors.items()
+        }
 
     SETTINGS_PREFS_FILE.write_text(
         json.dumps(prefs, ensure_ascii=False, indent=2),
