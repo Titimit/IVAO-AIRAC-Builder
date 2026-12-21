@@ -3781,6 +3781,68 @@ def read_gemini_api_key(
     ).strip()
 
 
+def test_gemini_api_key(
+    project_dir: Path,
+    api_key: str | None = None,
+) -> tuple[bool, str]:
+    """Vérifie une clé Gemini en direct (appel léger : liste des modèles).
+
+    Renvoie (ok, message explicite). Ne modifie rien.
+    """
+    key = (
+        api_key
+        or read_gemini_api_key(project_dir)
+    ).strip()
+
+    if not key:
+        return (
+            False,
+            "Aucune clé API configurée (fichier .env : "
+            "GEMINI_API_KEY=AIza…, gratuite sur aistudio.google.com/apikey).",
+        )
+
+    try:
+        client = genai.Client(api_key=key)
+
+        for _ in client.models.list():
+            break
+
+        return (
+            True,
+            "Clé acceptée par Google (test en direct).",
+        )
+    except Exception as err:
+        text = str(err)
+        lowered = text.lower()
+
+        if (
+            "401" in text
+            or "unauthenticated" in lowered
+            or "api key not valid" in lowered
+        ):
+            return (
+                False,
+                "Clé refusée par Google (401) : "
+                "elle est invalide ou révoquée.",
+            )
+
+        if (
+            "429" in lowered
+            or "quota" in lowered
+            or "resource_exhausted" in lowered
+        ):
+            return (
+                True,
+                "Clé authentifiée, mais quota atteint (429) : "
+                "elle sera utilisable plus tard.",
+            )
+
+        return (
+            False,
+            f"Test impossible : {text[:200]}",
+        )
+
+
 def list_candidate_models(
     client,
 ) -> list[str]:

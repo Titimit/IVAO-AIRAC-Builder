@@ -34,6 +34,7 @@ let bulletinZoomPct = 100;
 
 /* Recherche globale */
 let globalResults = [];
+let searchLimit = 24;
 let globalActiveIndex = -1;
 
 
@@ -778,6 +779,9 @@ async function init() {
   setupHomeEvents();
   setupBaseEvents();
   setupMergeEvents();
+  setupSettingsPanel();
+
+  await loadSearchLimitPref();
   setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
@@ -1126,7 +1130,8 @@ async function retryFailedAi() {
 
 function startPolling(
   inWorkspace = false,
-  onDone = null
+  onDone = null,
+  target = null
 ) {
   clearInterval(pollTimer);
 
@@ -1143,6 +1148,11 @@ function startPolling(
         if (inWorkspace) {
           $("liveBannerMsg").textContent =
             `${status.message} (${status.progress}%)`;
+        } else if (target === "settings") {
+          setSettingsImportRunning(
+            status.progress,
+            status.message
+          );
         } else {
           $("progressBox").classList.remove(
             "hidden"
@@ -1157,6 +1167,13 @@ function startPolling(
 
         if (!status.running) {
           clearInterval(pollTimer);
+
+          if (target === "settings") {
+            setSettingsImportDone(
+              !status.error,
+              status.error || status.message
+            );
+          }
 
           $("liveBanner").classList.add(
             "hidden"
@@ -1202,6 +1219,669 @@ function startPolling(
 
 
 /* ==========================================================================
+   PANNEAU PARAMÈTRES (menu de démarrage)
+   ========================================================================== */
+
+const SETTINGS_CLOSE_MS = 320;
+
+const CONFIG_META = {
+  militaires: {
+    title: "Terrains militaires",
+    summary: (count) =>
+      `${count} aérodrome${count > 1 ? "s" : ""}`,
+    count: (value) => {
+      let total = 0;
+
+      String(value || "")
+        .split("\n")
+        .forEach((line) => {
+          const clean = line.split("#")[0].trim();
+
+          if (clean) {
+            total += (
+              clean
+                .toUpperCase()
+                .match(/\bLF[A-Z]{2}\b/g) || []
+            ).length;
+          }
+        });
+
+      return total;
+    },
+  },
+  chapitres: {
+    title: "Chapitres exclus",
+    summary: (count) =>
+      `${count} règle${count > 1 ? "s" : ""}`,
+    count: (value) =>
+      String(value || "")
+        .split("\n")
+        .filter((line) => line.split("#")[0].trim())
+        .length,
+  },
+  donnees: {
+    title: "Motifs de données à exclure",
+    summary: (count) =>
+      `${count} règle${count > 1 ? "s" : ""}`,
+    count: (value) =>
+      String(value || "")
+        .split("\n")
+        .filter((line) => line.split("#")[0].trim())
+        .length,
+  },
+};
+
+let settingsCloseTimer = null;
+let aiKeyState = null;
+
+
+function openSettings() {
+  clearTimeout(settingsCloseTimer);
+
+  const panel = $("settingsPanel");
+  const backdrop = $("settingsBackdrop");
+
+  panel.classList.remove("hidden");
+  backdrop.classList.remove("hidden");
+
+  /* reflow : force la transition d'entrée par la droite */
+  void panel.offsetWidth;
+
+  panel.classList.add("open");
+  backdrop.classList.add("open");
+
+  refreshSettingsPanel();
+}
+
+
+function closeSettings() {
+  const panel = $("settingsPanel");
+  const backdrop = $("settingsBackdrop");
+
+  if (panel.classList.contains("hidden")) {
+    return;
+  }
+
+  /* Fermeture animée : le panneau glisse hors champ par la droite
+     (miroir de l'ouverture), puis seulement il est masqué. */
+  panel.classList.remove("open");
+  backdrop.classList.remove("open");
+
+  clearTimeout(settingsCloseTimer);
+
+  settingsCloseTimer = window.setTimeout(() => {
+    panel.classList.add("hidden");
+    backdrop.classList.add("hidden");
+  }, SETTINGS_CLOSE_MS);
+}
+
+
+function setSettingsImportRunning(
+  progress,
+  message
+) {
+  $("settingsImportProgress").classList.remove(
+    "hidden"
+  );
+
+  const icon = $("settingsImportIcon");
+
+  icon.textContent = "⏳";
+  icon.classList.remove(
+    "is-done",
+    "is-error"
+  );
+  icon.classList.add("is-running");
+
+  $("settingsImportTitle").textContent =
+    "Import de la base en cours…";
+
+  const fill = $("settingsImportFill");
+
+  fill.classList.remove(
+    "is-done",
+    "is-error"
+  );
+  fill.classList.add("is-running");
+  fill.style.width = `${progress}%`;
+
+  $("settingsImportPct").textContent =
+    `${progress} %`;
+
+  $("settingsImportMsg").textContent =
+    message || "";
+}
+
+
+function setSettingsImportPrep() {
+  setSettingsImportRunning(
+    0,
+    "Envoi du PDF en cours…"
+  );
+
+  $("settingsImportTitle").textContent =
+    "Préparation de l'import…";
+}
+
+
+function setSettingsImportDone(ok, message) {
+  const icon = $("settingsImportIcon");
+
+  icon.classList.remove("is-running");
+
+  const fill = $("settingsImportFill");
+
+  fill.classList.remove("is-running");
+
+  if (ok) {
+    icon.textContent = "✓";
+    icon.classList.add("is-done");
+
+    $("settingsImportTitle").textContent =
+      "Import terminé";
+
+    fill.classList.add("is-done");
+    fill.style.width = "100%";
+
+    $("settingsImportPct").textContent =
+      "100 %";
+  } else {
+    icon.textContent = "✕";
+    icon.classList.add("is-error");
+
+    $("settingsImportTitle").textContent =
+      "Import interrompu";
+
+    fill.classList.add("is-error");
+  }
+
+  $("settingsImportMsg").textContent =
+    message || "";
+
+  /* Le bilan reste lisible quelques secondes, puis la zone se referme. */
+  window.setTimeout(() => {
+    $("settingsImportProgress").classList.add(
+      "hidden"
+    );
+
+    fill.classList.remove(
+      "is-done",
+      "is-error"
+    );
+    fill.style.width = "0%";
+
+    icon.classList.remove(
+      "is-done",
+      "is-error"
+    );
+    icon.textContent = "⏳";
+
+    $("settingsImportTitle").textContent =
+      "Préparation de l'import…";
+
+    $("settingsImportPct").textContent = "0 %";
+
+    $("settingsImportMsg").textContent = "";
+  }, 8000);
+}
+
+
+async function refreshSettingsPanel() {
+  for (const kind of Object.keys(CONFIG_META)) {
+    try {
+      const response = await fetch(
+        `/api/settings/config/${kind}`
+      );
+
+      const data = await response
+        .json()
+        .catch(() => ({}));
+
+      if (response.ok) {
+        $(`${kind}Summary`).textContent =
+          CONFIG_META[kind].summary(
+            data.count || 0
+          );
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  await refreshAiKeyRow();
+  await loadSearchLimitPref();
+  refreshBaseStatus();
+}
+
+
+async function loadSearchLimitPref() {
+  try {
+    const response = await fetch("/api/settings");
+
+    const prefs = await response
+      .json()
+      .catch(() => ({}));
+
+    if (response.ok && prefs.search_limit) {
+      searchLimit =
+        Number(prefs.search_limit) || 24;
+
+      $("searchLimitInput").value = searchLimit;
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+async function openConfigEditor(kind) {
+  const meta = CONFIG_META[kind];
+
+  let data;
+
+  try {
+    const response = await fetch(
+      `/api/settings/config/${kind}`
+    );
+
+    data = await response
+      .json()
+      .catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || `Erreur ${response.status}`
+      );
+    }
+  } catch (error) {
+    await showDialog({
+      title: "Édition impossible",
+      message:
+        (error && error.message) ||
+        "Erreur inattendue.",
+    });
+
+    return;
+  }
+
+  const updateDetail = (value) => {
+    const detail = document.querySelector(
+      "#dialogBackdrop .dialog-detail"
+    );
+
+    if (detail) {
+      detail.textContent =
+        `${meta.count(value)} entrée(s) détectée(s).`;
+    }
+  };
+
+  const answer = await showDialog({
+    title: `${meta.title} — ${data.filename}`,
+    message: data.help || meta.title,
+    textarea: {
+      value: data.content || "",
+      rows: 16,
+      onInput: updateDetail,
+    },
+    detail: `${meta.summary(
+      data.count || 0
+    )} actuellement`,
+    buttons: [
+      {
+        id: "ok",
+        label: "Enregistrer",
+        kind: "primary",
+      },
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+    ],
+  });
+
+  if (answer.button !== "ok") {
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `/api/settings/config/${kind}`,
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          content: answer.textarea || "",
+        }),
+      }
+    );
+
+    const result = await response
+      .json()
+      .catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        result.detail || `Erreur ${response.status}`
+      );
+    }
+
+    $(`${kind}Summary`).textContent =
+      CONFIG_META[kind].summary(
+        result.count || 0
+      );
+  } catch (error) {
+    await showDialog({
+      title: "Enregistrement impossible",
+      message:
+        (error && error.message) ||
+        "Erreur inattendue.",
+    });
+  }
+}
+
+
+async function refreshAiKeyRow() {
+  try {
+    const response = await fetch(
+      "/api/settings/ai-key"
+    );
+
+    aiKeyState = await response
+      .json()
+      .catch(() => ({}));
+  } catch (error) {
+    console.error(error);
+    aiKeyState = null;
+  }
+
+  const state = aiKeyState || {};
+
+  const input = $("aiKeyInput");
+
+  input.value = state.key || "";
+
+  if (state.present) {
+    input.classList.add("is-masked");
+
+    $("aiKeyStatus").textContent =
+      "● Clé configurée";
+
+    $("aiKeyStatus").className =
+      "settings-pill settings-pill-ok";
+  } else {
+    input.classList.remove("is-masked");
+
+    $("aiKeyStatus").textContent = "○ absente";
+
+    $("aiKeyStatus").className =
+      "settings-pill settings-pill-warn";
+  }
+
+  $("aiKeyEditor").classList.add("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
+}
+
+
+function enterAiKeyEditMode() {
+  const input = $("aiKeyInput");
+
+  input.classList.remove("is-masked");
+
+  $("aiKeyEditor").classList.remove("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
+}
+
+
+function exitAiKeyEditMode() {
+  $("aiKeyEditor").classList.add("hidden");
+
+  $("aiKeyTestResult").classList.add("hidden");
+
+  const input = $("aiKeyInput");
+
+  input.value =
+    (aiKeyState && aiKeyState.key) || "";
+
+  if (aiKeyState && aiKeyState.present) {
+    input.classList.add("is-masked");
+  }
+}
+
+
+function setupSettingsPanel() {
+  $("settingsBtn").addEventListener(
+    "click",
+    openSettings
+  );
+
+  $("settingsCloseBtn").addEventListener(
+    "click",
+    closeSettings
+  );
+
+  $("settingsBackdrop").addEventListener(
+    "click",
+    closeSettings
+  );
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        event.key === "Escape" &&
+        !$("settingsPanel").classList.contains(
+          "hidden"
+        )
+      ) {
+        closeSettings();
+      }
+    }
+  );
+
+  ["militaires", "chapitres", "donnees"].forEach(
+    (kind) => {
+      const id =
+        `edit${kind.charAt(0).toUpperCase()}` +
+        `${kind.slice(1)}Btn`;
+
+      $(id).addEventListener("click", () =>
+        openConfigEditor(kind)
+      );
+    }
+  );
+
+  /* Une ligne floutée au repos ; un clic rend la clé lisible et
+     modifiable directement (aucune étape « révéler »). */
+  $("aiKeyInput").addEventListener(
+    "focus",
+    enterAiKeyEditMode
+  );
+
+  $("aiKeyInput").addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        exitAiKeyEditMode();
+        $("aiKeyInput").blur();
+      }
+    }
+  );
+
+  $("aiKeyCancelBtn").addEventListener(
+    "click",
+    () => {
+      exitAiKeyEditMode();
+      $("aiKeyInput").blur();
+    }
+  );
+
+  $("aiKeyTestBtn").addEventListener(
+    "click",
+    async () => {
+      const resultBox = $("aiKeyTestResult");
+
+      resultBox.classList.remove("hidden");
+      resultBox.textContent = "Test en cours…";
+      resultBox.className = "settings-ai-result";
+
+      try {
+        const response = await fetch(
+          "/api/settings/ai-key/test",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              key: $("aiKeyInput").value.trim(),
+            }),
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        resultBox.textContent =
+          result.detail ||
+          (result.ok
+            ? "Clé valide."
+            : "Clé refusée.");
+
+        resultBox.classList.add(
+          result.ok
+            ? "settings-ai-ok"
+            : "settings-ai-ko"
+        );
+
+        if (result.ok) {
+          $("aiKeyStatus").textContent =
+            "● Clé vérifiée";
+
+          $("aiKeyStatus").className =
+            "settings-pill settings-pill-ok";
+        } else {
+          $("aiKeyStatus").textContent =
+            "✕ Clé refusée";
+
+          $("aiKeyStatus").className =
+            "settings-pill settings-pill-warn";
+        }
+      } catch (error) {
+        resultBox.textContent =
+          `Test impossible : ${
+            (error && error.message) ||
+            "erreur réseau"
+          }.`;
+
+        resultBox.classList.add(
+          "settings-ai-ko"
+        );
+      }
+    }
+  );
+
+  $("aiKeySaveBtn").addEventListener(
+    "click",
+    async () => {
+      try {
+        const response = await fetch(
+          "/api/settings/ai-key",
+          {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              key: $("aiKeyInput").value,
+            }),
+          }
+        );
+
+        const result = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            result.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        await refreshAiKeyRow();
+
+        $("aiKeyInput").blur();
+      } catch (error) {
+        await showDialog({
+          title: "Enregistrement impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
+
+  $("searchLimitInput").addEventListener(
+    "change",
+    async () => {
+      const value =
+        Number($("searchLimitInput").value) || 24;
+
+      try {
+        const response = await fetch(
+          "/api/settings",
+          {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              search_limit: value,
+            }),
+          }
+        );
+
+        const prefs = await response
+          .json()
+          .catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            prefs.detail ||
+              `Erreur ${response.status}`
+          );
+        }
+
+        searchLimit =
+          Number(prefs.search_limit) || value;
+
+        $("searchLimitInput").value = searchLimit;
+
+        if ($("globalSearchInput").value.trim()) {
+          renderGlobalSearch();
+        }
+      } catch (error) {
+        await showDialog({
+          title: "Réglage impossible",
+          message:
+            (error && error.message) ||
+            "Erreur inattendue.",
+        });
+      }
+    }
+  );
+}
+
+
+/* ==========================================================================
    AFFICHAGE DES VUES
    ========================================================================== */
 
@@ -1237,6 +1917,12 @@ function showHomeView() {
   $("homeBtn").classList.add(
     "hidden"
   );
+
+  $("settingsBtn").classList.remove(
+    "hidden"
+  );
+
+  closeSettings();
 }
 
 
@@ -1258,6 +1944,10 @@ function showWorkspaceView() {
     .classList.remove("no-search");
 
   $("homeBtn").classList.remove(
+    "hidden"
+  );
+
+  $("settingsBtn").classList.add(
     "hidden"
   );
 
@@ -1640,6 +2330,7 @@ function showDialog({
   options,
   buttons,
   input,
+  textarea,
 }) {
   return new Promise((resolve) => {
     const backdrop = $("dialogBackdrop");
@@ -1668,6 +2359,22 @@ function showDialog({
       oldInput.remove();
     }
 
+    const oldTextarea =
+      backdrop.querySelector(
+        ".dialog-textarea"
+      );
+
+    if (oldTextarea) {
+      oldTextarea.remove();
+    }
+
+    backdrop
+      .querySelector(".dialog-card")
+      .classList.toggle(
+        "dialog-card-wide",
+        Boolean(textarea)
+      );
+
     let inputElement = null;
 
     if (input) {
@@ -1694,6 +2401,41 @@ function showDialog({
 
       $("dialogMessage").after(
         inputElement
+      );
+    }
+
+    let textareaElement = null;
+
+    if (textarea) {
+      textareaElement =
+        document.createElement("textarea");
+
+      textareaElement.className =
+        "dialog-textarea";
+
+      textareaElement.value =
+        textarea.value || "";
+
+      textareaElement.rows =
+        textarea.rows || 12;
+
+      textareaElement.placeholder =
+        textarea.placeholder || "";
+
+      textareaElement.spellcheck = false;
+
+      if (textarea.onInput) {
+        textareaElement.addEventListener(
+          "input",
+          () =>
+            textarea.onInput(
+              textareaElement.value
+            )
+        );
+      }
+
+      $("dialogMessage").after(
+        textareaElement
       );
     }
 
@@ -1768,6 +2510,9 @@ function showDialog({
         options: resolvedOptions,
         input: inputElement
           ? inputElement.value
+          : undefined,
+        textarea: textareaElement
+          ? textareaElement.value
           : undefined,
       });
     };
@@ -3151,12 +3896,12 @@ function renderGlobalSearch() {
     results.length ? 0 : -1;
 
   const displayedResults =
-    globalResults.slice(0, 24);
+    globalResults.slice(0, searchLimit);
 
   $("globalSearchCount")
     .textContent =
-      globalResults.length > 24
-        ? `24 affichés sur ${globalResults.length}`
+      globalResults.length > searchLimit
+        ? `${searchLimit} affichés sur ${globalResults.length}`
         : `${globalResults.length} résultat${
             globalResults.length > 1
               ? "s"
@@ -5050,6 +5795,8 @@ function setupBaseEvents() {
         (answer.input || "").trim()
       );
 
+      setSettingsImportPrep();
+
       try {
         const response = await fetch(
           "/api/base/import",
@@ -5070,14 +5817,20 @@ function setupBaseEvents() {
           );
         }
 
-        $("progressBox").classList.remove(
-          "hidden"
+        startPolling(
+          false,
+          async () => {
+            await refreshBaseStatus();
+          },
+          "settings"
+        );
+      } catch (error) {
+        setSettingsImportDone(
+          false,
+          (error && error.message) ||
+            "Erreur inattendue."
         );
 
-        startPolling(false, async () => {
-          await refreshBaseStatus();
-        });
-      } catch (error) {
         await showDialog({
           title: "Import impossible",
           message:
