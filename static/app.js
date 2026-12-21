@@ -3966,9 +3966,7 @@ function renderGlobalSearch() {
       const badges = [];
 
       if (result.tag) {
-        badges.push(
-          badgeHtml(result.tag)
-        );
+        badges.push(tagBadgeHtml(result.tag));
       }
 
       if (result.checked) {
@@ -6639,7 +6637,49 @@ function attachMainTableEvents() {
    ========================================================================== */
 
 let AVAILABLE_TAGS = [];
+let TAG_COLORS = {};
+let TAG_DEFAULT_COLORS = {};
 let tagMenuEl = null;
+
+
+function parseHexColor(hex) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!match) {
+    return null;
+  }
+  const v = match[1];
+  return [
+    parseInt(v.slice(0, 2), 16),
+    parseInt(v.slice(2, 4), 16),
+    parseInt(v.slice(4, 6), 16),
+  ];
+}
+
+
+function mixHexColor(hex, target, ratio) {
+  const rgb = parseHexColor(hex) || [100, 116, 139];
+  const out = rgb.map((c, i) =>
+    Math.round(c + (target[i] - c) * ratio)
+  );
+  return (
+    "#" +
+    out
+      .map((c) => c.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+
+function tagStyleAttr(tag) {
+  const color = TAG_COLORS[tag] || "#64748b";
+  const background = mixHexColor(color, [255, 255, 255], 0.82);
+  const text = mixHexColor(color, [0, 0, 0], 0.38);
+  return (
+    `background:${background};` +
+    `border-color:${color};` +
+    `color:${text};`
+  );
+}
 
 
 function closeTagMenu() {
@@ -6657,10 +6697,26 @@ function tagPillHtml(row) {
       type="button"
       class="tag-pill${manual ? " tag-pill-manual" : ""}"
       data-tag-edit="${esc(row.uid)}"
+      style="${tagStyleAttr(row.tag)}"
       title="Changer le tag (nature de la modif)"
     >
       ${esc(row.tag || "—")}${manual ? " ✎" : ""}
     </button>
+  `;
+}
+
+
+function tagBadgeHtml(tag) {
+  if (!tag) {
+    return "";
+  }
+  return `
+    <span
+      class="badge tag-badge"
+      style="${tagStyleAttr(tag)}"
+    >
+      ${esc(tag)}
+    </span>
   `;
 }
 
@@ -6671,9 +6727,13 @@ async function loadAvailableTags() {
     if (response.ok) {
       const result = await response.json();
       AVAILABLE_TAGS = result.tags || [];
+      TAG_COLORS = result.colors || {};
+      TAG_DEFAULT_COLORS = result.defaults || TAG_COLORS;
     }
   } catch (error) {
     AVAILABLE_TAGS = [];
+    TAG_COLORS = {};
+    TAG_DEFAULT_COLORS = {};
   }
 
   const select = $("tagFilter");
@@ -6686,6 +6746,8 @@ async function loadAvailableTags() {
       ).join("");
     select.value = current;
   }
+
+  renderTagColorsList();
 }
 
 
@@ -6703,6 +6765,10 @@ function openTagMenu(anchor, uid) {
           class="tag-menu-item"
           data-tag-value="${esc(tag)}"
         >
+          <span
+            class="tag-menu-swatch"
+            style="${tagStyleAttr(tag)}"
+          ></span>
           ${esc(tag)}
         </button>
       `
@@ -6774,8 +6840,88 @@ async function setItemTag(uid, tag) {
 }
 
 
+function renderTagColorsList() {
+  const host = $("tagColorsList");
+  if (!host || !AVAILABLE_TAGS.length) {
+    return;
+  }
+
+  host.innerHTML = AVAILABLE_TAGS.map(
+    (tag) => `
+      <div class="tag-color-row">
+        <span
+          class="tag-pill tag-pill-static"
+          style="${tagStyleAttr(tag)}"
+        >
+          ${esc(tag)}
+        </span>
+        <input
+          type="color"
+          class="tag-color-input"
+          data-tag-color="${esc(tag)}"
+          value="${esc(TAG_COLORS[tag] || "#64748b")}"
+          title="Couleur de « ${esc(tag)} »"
+        />
+      </div>
+    `
+  ).join("");
+
+  host
+    .querySelectorAll("[data-tag-color]")
+    .forEach((input) => {
+      input.addEventListener("change", async () => {
+        TAG_COLORS[input.dataset.tagColor] = (
+          input.value || ""
+        ).toLowerCase();
+        renderTagColorsList();
+        await saveTagColors();
+        renderMainTable();
+      });
+    });
+}
+
+
+async function saveTagColors() {
+  const overrides = {};
+  for (const tag of AVAILABLE_TAGS) {
+    const color = (TAG_COLORS[tag] || "").toLowerCase();
+    const base = (TAG_DEFAULT_COLORS[tag] || "").toLowerCase();
+    if (color && color !== base) {
+      overrides[tag] = color;
+    }
+  }
+
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        search_limit: searchLimit,
+        tag_colors: overrides,
+      }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+
 function setupTagEvents() {
   loadAvailableTags();
+
+  const resetButton = $("tagColorsResetBtn");
+  if (resetButton) {
+    resetButton.addEventListener("click", async () => {
+      TAG_COLORS = { ...TAG_DEFAULT_COLORS };
+      renderTagColorsList();
+      await saveTagColors();
+      renderMainTable();
+    });
+  }
 
   document.addEventListener("click", (event) => {
     const pill = event.target.closest(

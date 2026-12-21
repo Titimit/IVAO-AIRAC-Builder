@@ -2702,77 +2702,130 @@ body.split-resizing img {
 }
 
 
-/* ===== Tag (nature de la modif) — pill cliquable + menu ===== */
+/* ===== Tag (nature de la modif) — étiquettes colorées + menu ===== */
 
 .tag-pill {
   display: inline-block;
   max-width: 100%;
-  padding: 3px 10px;
+  padding: 3px 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--bg-panel-2);
+  background: #eef2f7;
   color: var(--text);
   font-size: 11px;
+  font-weight: 600;
   line-height: 1.35;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color 0.15s ease,
-    background 0.15s ease;
+  transition: filter 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .tag-pill:hover {
-  border-color: var(--accent);
-  background: rgba(61, 139, 207, 0.12);
+  filter: brightness(0.96);
+  box-shadow: 0 2px 8px rgba(15, 41, 66, 0.18);
 }
 
 .tag-pill-manual {
   border-style: dashed;
-  border-color: var(--accent);
 }
 
+.tag-pill-static {
+  cursor: default;
+}
+
+.tag-pill-static:hover {
+  filter: none;
+  box-shadow: none;
+}
+
+.tag-badge {
+  border: 1px solid;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+/* Menu de choix du tag — carte claire comme les dialogs */
 .tag-menu {
   position: fixed;
   z-index: 95;
-  min-width: 240px;
-  max-width: 320px;
+  min-width: 250px;
+  max-width: 340px;
   max-height: 60vh;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-panel, #1d2733);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 24px 60px rgba(15, 41, 66, 0.3);
 }
 
 .tag-menu-title {
   padding: 6px 10px 8px;
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--navy);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .tag-menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
 
 .tag-menu-item:hover {
-  background: rgba(61, 139, 207, 0.18);
+  background: rgba(29, 99, 184, 0.1);
+}
+
+.tag-menu-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid;
+  border-radius: 4px;
 }
 
 .tag-menu-auto {
-  margin-top: 4px;
+  margin-top: 6px;
   border-top: 1px solid var(--border);
-  border-radius: 0 0 7px 7px;
-  color: var(--text-2);
+  border-radius: 0 0 8px 8px;
+  padding-top: 9px;
+  color: var(--muted);
+}
+
+/* Réglage des couleurs dans Paramètres */
+.tag-colors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 14px;
+}
+
+.tag-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tag-color-input {
+  flex: none;
+  width: 46px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: pointer;
 }

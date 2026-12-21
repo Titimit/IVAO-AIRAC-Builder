@@ -1128,6 +1128,23 @@ TAGS = [
     TAG_A_VERIFIER,
 ]
 
+# Couleur de base de chaque tag (étiquette) — personnalisable dans
+# Paramètres, persistée dans parametres.json (clé tag_colors).
+DEFAULT_TAG_COLORS = {
+    TAG_PISTE_QFU: "#ea580c",
+    TAG_PISTE_AJOUT: "#dc2626",
+    TAG_COORDO: "#7c3aed",
+    TAG_FREQ: "#2563eb",
+    TAG_NAVAID: "#0d9488",
+    TAG_ROUTE: "#16a34a",
+    TAG_ESPACE: "#06b6d4",
+    TAG_ZONE: "#db2777",
+    TAG_PROCEDURE: "#c026d3",
+    TAG_MILITAIRE: "#475569",
+    TAG_ADMIN: "#78716c",
+    TAG_A_VERIFIER: "#ca8a04",
+}
+
 
 def is_actionable_tag(tag: str) -> bool:
     """Un tag « à traiter » pour l'opérateur (hors admin et à vérifier)."""

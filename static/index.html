@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-8"
+    href="/static/style.css?v=cmp2-9"
   />
 </head>
 
@@ -330,6 +330,33 @@
             value="24"
           />
         </div>
+      </div>
+
+      <!-- COULEURS DES TAGS -->
+      <h3 class="settings-section-title">
+        Couleurs des tags
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row-help">
+          Une couleur par tag, affichée sur les
+          étiquettes. Cliquez sur une pastille pour
+          personnaliser ; la palette par défaut est
+          restaurée par le bouton ci-dessous.
+        </div>
+
+        <div
+          id="tagColorsList"
+          class="tag-colors-list"
+        ></div>
+
+        <button
+          id="tagColorsResetBtn"
+          class="btn"
+          type="button"
+        >
+          ↺ Réinitialiser les couleurs
+        </button>
       </div>
 
       <!-- BASE DE RÉFÉRENCE -->
@@ -1455,6 +1482,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-8"></script>
+  <script src="/static/app.js?v=cmp2-9"></script>
 </body>
 </html>

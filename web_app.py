@@ -41,6 +41,7 @@ from airac_engine import (
     regenerate_item_summary,
     render_page_png,
     row_cache_key,
+    DEFAULT_TAG_COLORS,
     run_ai_enrichment,
     TAGS,
     TAG_A_VERIFIER,
@@ -861,7 +862,17 @@ def set_item_tag(uid: str, body: TagPayload):
 
 @app.get("/api/tags")
 def list_available_tags():
-    return {"tags": list(TAGS)}
+    """Les 12 tags avec leurs couleurs effectives
+    (palette par défaut + personnalisations de parametres.json)."""
+    overrides = _read_prefs().get("tag_colors") or {}
+    return {
+        "tags": list(TAGS),
+        "colors": {
+            tag: overrides.get(tag, DEFAULT_TAG_COLORS.get(tag, "#64748b"))
+            for tag in TAGS
+        },
+        "defaults": dict(DEFAULT_TAG_COLORS),
+    }
 
 
 @app.post("/api/item/{uid}/exclude")
@@ -1660,7 +1671,10 @@ CONFIG_KINDS = {
     },
 }
 
-DEFAULT_SETTINGS_PREFS = {"search_limit": 24}
+DEFAULT_SETTINGS_PREFS = {
+    "search_limit": 24,
+    "tag_colors": {},
+}
 
 
 class ConfigFilePayload(BaseModel):
@@ -1673,6 +1687,8 @@ class AiKeyPayload(BaseModel):
 
 class SettingsPrefsPayload(BaseModel):
     search_limit: int
+    # None = inchangé ; dict = remplace les personnalisations.
+    tag_colors: dict[str, str] | None = None
 
 
 def _config_count(kind: str) -> int:
@@ -1730,8 +1746,27 @@ def api_settings_put(body: SettingsPrefsPayload):
             detail="La limite de résultats doit être comprise entre 5 et 200.",
         )
 
+    if body.tag_colors is not None:
+        for tag, color in body.tag_colors.items():
+            if tag not in TAGS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tag inconnu : {tag}",
+                )
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(color)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Couleur invalide pour {tag} : {color}",
+                )
+
     prefs = _read_prefs()
     prefs["search_limit"] = body.search_limit
+
+    if body.tag_colors is not None:
+        prefs["tag_colors"] = {
+            tag: str(color).lower()
+            for tag, color in body.tag_colors.items()
+        }
 
     SETTINGS_PREFS_FILE.write_text(
         json.dumps(prefs, ensure_ascii=False, indent=2),
