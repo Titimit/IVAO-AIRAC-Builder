@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=cmp2-9"
+    href="/static/style.css?v=vol1-1"
   />
 </head>
 
@@ -42,6 +42,11 @@
       <span
         id="cycleBadge"
         class="cycle-badge hidden"
+      ></span>
+
+      <span
+        id="volumeBadge"
+        class="volume-badge hidden"
       ></span>
     </div>
 
@@ -227,6 +232,29 @@
             ›
           </span>
         </button>
+
+        <button
+          id="editVolumesBtn"
+          class="settings-row settings-row-action"
+          type="button"
+        >
+          <div>
+            <div class="settings-row-label">
+              Volumes eAIP
+            </div>
+
+            <div
+              id="volumesSummary"
+              class="settings-row-value"
+            >
+              …
+            </div>
+          </div>
+
+          <span class="settings-row-chevron">
+            ›
+          </span>
+        </button>
       </div>
 
       <!-- IA -->
@@ -365,6 +393,20 @@
       </h3>
 
       <div class="settings-card">
+        <div class="settings-base-volume">
+          <label
+            class="settings-row-label"
+            for="baseVolumeSelect"
+          >
+            Volume de la base
+          </label>
+
+          <select
+            id="baseVolumeSelect"
+            class="settings-select"
+          ></select>
+        </div>
+
         <div
           id="baseStatusLine"
           class="base-status-line"
@@ -558,6 +600,17 @@
           Analyses sauvegardées
         </div>
 
+        <div class="catalog-filter-row">
+          <label for="catalogVolumeFilter">
+            Volume
+          </label>
+
+          <select
+            id="catalogVolumeFilter"
+            class="settings-select catalog-volume-filter"
+          ></select>
+        </div>
+
         <div
           id="analysisList"
           class="analysis-list"
@@ -629,6 +682,21 @@
               Choisis un PDF d'amendement AIRAC à analyser.
             </p>
           </div>
+        </div>
+
+        <div class="volume-field">
+          <div class="volume-field-label">
+            Volume eAIP
+          </div>
+
+          <div
+            id="volumeSwitcher"
+            class="volume-switcher"
+            role="radiogroup"
+            aria-label="Volume eAIP à analyser"
+          ></div>
+
+          <p id="volumeSwitcherHint" class="volume-hint"></p>
         </div>
 
         <div
@@ -740,7 +808,8 @@
         class="tab"
         data-tab="enroute"
       >
-        2. En-Route &amp; National (FRAO)
+        2. En-Route &amp; National
+        <span id="enrouteTabLabel">(FRAO)</span>
 
         <span
           id="tabEnrouteCount"
@@ -969,7 +1038,9 @@
 
         <div class="card">
           <h3>
-            En-Route &amp; National (FRAO)
+            <span id="enrouteCardLabel">
+              En-Route &amp; National (FRAO)
+            </span>
 
             <small>
               — clique sur une catégorie
@@ -1482,6 +1553,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=cmp2-9"></script>
+  <script src="/static/app.js?v=vol1-1"></script>
 </body>
 </html>

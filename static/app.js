@@ -14,8 +14,16 @@ let pollTimer = null;
 let catalogData = { analyses: [] };
 let selectedAnalysisId = null;
 
+/* Volumes eAIP (France métropolitaine + outre-mer) */
+let volumesData = [];
+let defaultVolumeId = "france";
+let selectedVolumeId = "france";
+let baseVolumeId = "france";
+let catalogVolumeFilter = "all";
+
 /* Base de référence (cycle précédent) */
 let baseStatus = null;
+let baseStatusVolumeId = null;
 
 /* Comparaison avant/après (vue côte à côte + plein écran) */
 let compareState = null;
@@ -826,6 +834,7 @@ async function init() {
   try {
     /* Toujours démarrer sur le menu d'accueil :
        aucun chargement automatique de la dernière session. */
+    await loadVolumes();
     await refreshCatalog();
     await refreshBaseStatus();
     showHomeView();
@@ -941,6 +950,19 @@ function setupHomeEvents() {
     "click",
     refreshCatalog
   );
+
+  const volumeFilter = $("catalogVolumeFilter");
+
+  if (volumeFilter) {
+    volumeFilter.addEventListener(
+      "change",
+      () => {
+        catalogVolumeFilter =
+          volumeFilter.value || "all";
+        renderCatalogList();
+      }
+    );
+  }
 
   addListener(
     "openAnalysisBtn",
@@ -1079,6 +1101,8 @@ async function uploadAndAnalyze() {
       ? "true"
       : "false"
   );
+
+  formData.append("volume_id", selectedVolumeId);
 
   try {
     const response = await fetch(
@@ -1250,7 +1274,7 @@ const CONFIG_META = {
             total += (
               clean
                 .toUpperCase()
-                .match(/\bLF[A-Z]{2}\b/g) || []
+                .match(/\b[A-Z]{4}\b/g) || []
             ).length;
           }
         });
@@ -1277,6 +1301,19 @@ const CONFIG_META = {
         .split("\n")
         .filter((line) => line.split("#")[0].trim())
         .length,
+  },
+  volumes: {
+    title: "Volumes eAIP",
+    summary: (count) =>
+      `${count} volume${count > 1 ? "s" : ""}`,
+    count: (value) => {
+      try {
+        const data = JSON.parse(value || "{}");
+        return (data.volumes || []).length;
+      } catch {
+        return 0;
+      }
+    },
   },
 };
 
@@ -1581,6 +1618,11 @@ async function openConfigEditor(kind) {
       CONFIG_META[kind].summary(
         result.count || 0
       );
+
+    if (kind === "volumes") {
+      await loadVolumes();
+      await refreshBaseStatus(baseVolumeId);
+    }
   } catch (error) {
     await showDialog({
       title: "Enregistrement impossible",
@@ -1692,7 +1734,7 @@ function setupSettingsPanel() {
     }
   );
 
-  ["militaires", "chapitres", "donnees"].forEach(
+  ["militaires", "chapitres", "donnees", "volumes"].forEach(
     (kind) => {
       const id =
         `edit${kind.charAt(0).toUpperCase()}` +
@@ -1919,6 +1961,10 @@ function showHomeView() {
     "hidden"
   );
 
+  $("volumeBadge").classList.add(
+    "hidden"
+  );
+
   $("retryAiBtn").classList.add(
     "hidden"
   );
@@ -1963,6 +2009,8 @@ function showWorkspaceView() {
   $("progressBox").classList.add(
     "hidden"
   );
+
+  updateVolumeLabels();
 
   applySplit(
     mainSplitConfig,
@@ -2032,11 +2080,245 @@ async function loadSession() {
      et le placeholder « ex. 13/2026 » guide le format si on l'efface. */
   $("mergeCycleInput").value = "";
 
+  updateVolumeLabels();
+  refreshBaseStatus(getSessionVolumeId());
+
   refreshCounters();
   renderOverview();
   renderBulletinInventory();
   switchTab(activeTab);
   refreshMergeCard();
+}
+
+
+/* ==========================================================================
+   VOLUMES eAIP — REGISTRE, SÉLECTEUR ET FILTRES
+   ========================================================================== */
+
+function getVolumeById(volumeId) {
+  return (
+    (volumesData || []).find(
+      (volume) => volume.id === volumeId
+    ) || null
+  );
+}
+
+function getSessionVolumeId() {
+  if (!sessionData) {
+    return "france";
+  }
+
+  return (
+    sessionData.volume_id ||
+    (sessionData.meta || {}).volume_id ||
+    "france"
+  );
+}
+
+function getSessionVolume() {
+  return (
+    getVolumeById(getSessionVolumeId()) || {
+      id: getSessionVolumeId(),
+      label:
+        sessionData?.volume_label ||
+        (sessionData?.meta || {}).volume_label ||
+        "France métropolitaine",
+      short_label:
+        sessionData?.volume_short_label ||
+        (sessionData?.meta || {})
+          .volume_short_label ||
+        "France",
+    }
+  );
+}
+
+function getEntryVolumeId(entry) {
+  return (entry && entry.volume_id) || "france";
+}
+
+function getEntryVolumeLabel(entry) {
+  const volume = getVolumeById(getEntryVolumeId(entry));
+
+  return (
+    (entry && entry.volume_short_label) ||
+    (volume && volume.short_label) ||
+    (entry && entry.volume_label) ||
+    (volume && volume.label) ||
+    "France"
+  );
+}
+
+async function loadVolumes() {
+  try {
+    const response = await fetch("/api/volumes");
+
+    if (response.ok) {
+      const data = await response.json();
+
+      volumesData = data.volumes || [];
+      defaultVolumeId =
+        data.default_volume_id || "france";
+    }
+  } catch (error) {
+    console.error(error);
+  }
+
+  if (!volumesData.length) {
+    volumesData = [
+      {
+        id: "france",
+        label: "France métropolitaine",
+        short_label: "France",
+        document_label: "FRANCE",
+      },
+    ];
+  }
+
+  if (!getVolumeById(selectedVolumeId)) {
+    selectedVolumeId = defaultVolumeId;
+  }
+
+  if (!getVolumeById(baseVolumeId)) {
+    baseVolumeId = defaultVolumeId;
+  }
+
+  renderVolumeSwitcher();
+  renderCatalogVolumeFilter();
+  renderBaseVolumeSelect();
+}
+
+function renderVolumeSwitcher() {
+  const switcher = $("volumeSwitcher");
+
+  if (!switcher) {
+    return;
+  }
+
+  switcher.innerHTML = volumesData
+    .map(
+      (volume) => `
+        <button
+          type="button"
+          class="volume-option ${
+            volume.id === selectedVolumeId
+              ? "selected"
+              : ""
+          }"
+          data-volume-id="${esc(volume.id)}"
+          role="radio"
+          aria-checked="${
+            volume.id === selectedVolumeId
+          }"
+        >
+          ${esc(volume.short_label || volume.label)}
+        </button>
+      `
+    )
+    .join("");
+
+  switcher
+    .querySelectorAll(".volume-option")
+    .forEach((button) => {
+      button.addEventListener("click", () => {
+        selectedVolumeId = button.dataset.volumeId;
+        renderVolumeSwitcher();
+      });
+    });
+
+  const selected = getVolumeById(selectedVolumeId);
+
+  $("volumeSwitcherHint").textContent = selected
+    ? `Nouvelle analyse dans le volume « ${selected.label} » : ` +
+      "PDF, analyses sauvegardées, base de référence et cache IA " +
+      "sont cloisonnés par volume."
+    : "";
+}
+
+function renderCatalogVolumeFilter() {
+  const select = $("catalogVolumeFilter");
+
+  if (!select) {
+    return;
+  }
+
+  if (
+    catalogVolumeFilter !== "all" &&
+    !getVolumeById(catalogVolumeFilter)
+  ) {
+    catalogVolumeFilter = "all";
+  }
+
+  select.innerHTML =
+    `<option value="all">Tous les volumes</option>` +
+    volumesData
+      .map(
+        (volume) =>
+          `<option value="${esc(volume.id)}">` +
+          `${esc(volume.label)}</option>`
+      )
+      .join("");
+
+  select.value = catalogVolumeFilter;
+}
+
+function renderBaseVolumeSelect() {
+  const select = $("baseVolumeSelect");
+
+  if (!select) {
+    return;
+  }
+
+  select.innerHTML = volumesData
+    .map(
+      (volume) =>
+        `<option value="${esc(volume.id)}">` +
+        `${esc(volume.label)}</option>`
+    )
+    .join("");
+
+  select.value = baseVolumeId;
+}
+
+function filteredAnalyses() {
+  const analyses = catalogData.analyses || [];
+
+  if (catalogVolumeFilter === "all") {
+    return analyses;
+  }
+
+  return analyses.filter(
+    (entry) =>
+      getEntryVolumeId(entry) ===
+      catalogVolumeFilter
+  );
+}
+
+function updateVolumeLabels() {
+  const volume = getSessionVolume();
+  const isFrance = getSessionVolumeId() === "france";
+  const suffix = isFrance
+    ? "(FRAO)"
+    : `(${volume.short_label || volume.label})`;
+
+  const tabLabel = $("enrouteTabLabel");
+  const cardLabel = $("enrouteCardLabel");
+  const badge = $("volumeBadge");
+
+  if (tabLabel) {
+    tabLabel.textContent = suffix;
+  }
+
+  if (cardLabel) {
+    cardLabel.textContent =
+      `En-Route & National ${suffix}`;
+  }
+
+  if (badge) {
+    badge.textContent = volume.label;
+    if (sessionData) {
+      badge.classList.remove("hidden");
+    }
+  }
 }
 
 
@@ -2106,17 +2388,22 @@ function formatDateTime(isoValue) {
 function renderCatalogList() {
   const list = $("analysisList");
 
-  const analyses =
-    catalogData.analyses || [];
+  const analyses = filteredAnalyses();
 
   if (!analyses.length) {
     selectedAnalysisId = null;
 
+    const emptyMessage =
+      catalogVolumeFilter !== "all" &&
+      (catalogData.analyses || []).length
+        ? "Aucune analyse dans ce volume pour le moment. " +
+          "Choisis un autre volume ci-dessus ou dépose un PDF à droite."
+        : "Aucune analyse sauvegardée pour le moment. " +
+          "Dépose un PDF à droite pour en créer une.";
+
     list.innerHTML = `
       <div class="analysis-empty">
-        Aucune analyse sauvegardée pour
-        le moment. Dépose un PDF à droite
-        pour en créer une.
+        ${esc(emptyMessage)}
       </div>
     `;
 
@@ -2163,6 +2450,10 @@ function renderCatalogList() {
             )} — ${esc(entry.filename)}
           </span>
 
+          <span class="analysis-volume-badge">
+            ${esc(getEntryVolumeLabel(entry))}
+          </span>
+
           <span class="analysis-item-date">
             ouverte le ${esc(
               formatDateTime(
@@ -2203,7 +2494,7 @@ function renderCatalogList() {
   const entry = getSelectedAnalysis();
 
   $("analysisDetail").textContent = entry
-    ? `AIRAC ${entry.full_cycle || "—"} — ${entry.filename} — ${entry.item_count || 0} modification(s), ${entry.checked_count || 0} relevée(s) — analyse et PDF sauvegardés localement.`
+    ? `Volume ${getEntryVolumeLabel(entry)} — AIRAC ${entry.full_cycle || "—"} — ${entry.filename} — ${entry.item_count || 0} modification(s), ${entry.checked_count || 0} relevée(s) — analyse et PDF sauvegardés localement.`
     : "";
 
   updateAnalysisButtons();
@@ -2244,8 +2535,7 @@ function scrollSelectedAnalysisIntoView() {
 
 
 function handleCatalogKeydown(event) {
-  const analyses =
-    catalogData.analyses || [];
+  const analyses = filteredAnalyses();
 
   if (!analyses.length) {
     return;
@@ -4643,6 +4933,10 @@ function isCompareEligible(row) {
   return Boolean(
     baseStatus &&
       baseStatus.loaded &&
+      (!sessionData ||
+        !baseStatusVolumeId ||
+        baseStatusVolumeId ===
+          getSessionVolumeId()) &&
       !row.is_pagination
   );
 }
@@ -5049,6 +5343,8 @@ async function compareItem(uid) {
       showCompareView(
         `/api/base/image?ref=${encodeURIComponent(
           result.base.ref
+        )}&volume_id=${encodeURIComponent(
+          getSessionVolumeId()
         )}`,
         `/api/page/${sessionData.session_id}/${
           result.item.pdf_page_num
@@ -5095,10 +5391,16 @@ async function compareItem(uid) {
    BASE DE RÉFÉRENCE (MENU D'ACCUEIL)
    ========================================================================== */
 
-async function refreshBaseStatus() {
+async function refreshBaseStatus(
+  volumeId = baseVolumeId
+) {
+  baseStatusVolumeId = volumeId;
+
   try {
     const response = await fetch(
-      "/api/base/status"
+      `/api/base/status?volume_id=${encodeURIComponent(
+        volumeId
+      )}`
     );
 
     baseStatus = await response.json();
@@ -5127,14 +5429,19 @@ function renderBasePanel() {
         : "";
 
     line.textContent =
+      `Base ${baseStatus.volume_label || ""} — ` +
       `Cycle ${baseStatus.cycle || "?"} — ` +
       `${baseStatus.page_count} page(s) — ` +
       `${lastLabel}`;
 
     deleteButton.classList.remove("hidden");
   } else {
+    const volume = getVolumeById(baseStatusVolumeId);
+
     line.textContent =
-      "Aucune base de référence chargée.";
+      `Aucune base de référence chargée` +
+      (volume ? ` pour ${volume.label}` : "") +
+      ".";
 
     deleteButton.classList.add("hidden");
   }
@@ -5143,7 +5450,8 @@ function renderBasePanel() {
     banner.classList.remove("hidden");
 
     banner.textContent =
-      `📦 La base est au cycle ${baseStatus.cycle} ` +
+      `📦 La base ${baseStatus.volume_label || ""} ` +
+      `est au cycle ${baseStatus.cycle} ` +
       `(${baseStatus.page_count} pages) : aucun transfert ` +
       `pour le cycle ${
         baseStatus.current_cycle ||
@@ -5394,7 +5702,9 @@ async function refreshMergeCard() {
 
   try {
     const response = await fetch(
-      "/api/base/history"
+      `/api/base/history?volume_id=${encodeURIComponent(
+        getSessionVolumeId()
+      )}`
     );
 
     const history = await response
@@ -5766,6 +6076,19 @@ function setupMergeEvents() {
 
 function setupBaseEvents() {
   const fileInput = $("baseFileInput");
+  const volumeSelect = $("baseVolumeSelect");
+
+  if (volumeSelect) {
+    volumeSelect.addEventListener(
+      "change",
+      () => {
+        baseVolumeId =
+          volumeSelect.value ||
+          defaultVolumeId;
+        refreshBaseStatus(baseVolumeId);
+      }
+    );
+  }
 
   $("baseImportBtn").addEventListener(
     "click",
@@ -5801,6 +6124,7 @@ function setupBaseEvents() {
         "cycle",
         (answer.input || "").trim()
       );
+      body.append("volume_id", baseVolumeId);
 
       setSettingsImportPrep();
 
@@ -5856,6 +6180,7 @@ function setupBaseEvents() {
           "Supprimer la base de référence",
         message:
           "Supprimer définitivement la base " +
+          `du volume ${getVolumeById(baseVolumeId)?.label || baseVolumeId} ` +
           (baseStatus
             ? `(${baseStatus.page_count} pages, ` +
               `cycle ${baseStatus.cycle})`
@@ -5885,7 +6210,9 @@ function setupBaseEvents() {
 
       try {
         const response = await fetch(
-          "/api/base",
+          `/api/base?volume_id=${encodeURIComponent(
+            baseVolumeId
+          )}`,
           {
             method: "DELETE",
           }

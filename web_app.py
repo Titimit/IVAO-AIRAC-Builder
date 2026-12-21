@@ -48,6 +48,18 @@ from airac_engine import (
     test_gemini_api_key,
     transfer_pages_to_base,
 )
+from volumes import (
+    DEFAULT_VOLUME_ID,
+    VOLUMES_FILE_NAME,
+    default_volume,
+    get_volume,
+    load_volumes,
+    public_volume,
+    resolve_volume,
+    save_volumes,
+    validate_volumes,
+    volume_id_from_session,
+)
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -57,19 +69,39 @@ CATALOG_FILE = SESSIONS_DIR / "catalog.json"
 LEGACY_SESSION_FILE = SESSIONS_DIR / "last_session.json"
 CACHE_IA_FILE = BASE_DIR / "cache_ia_airac.json"
 BASE_STORE = BASE_DIR / "base"
+LEGACY_BASE_STORE = BASE_DIR / "base"
+VOLUMES_FILE = BASE_DIR / VOLUMES_FILE_NAME
 
 SESSIONS_DIR.mkdir(exist_ok=True)
 ANALYSES_DIR.mkdir(exist_ok=True)
 
+
+def known_base_stores() -> list[Path]:
+    """Bases connues : France (``base/``) + sous-dossiers des autres volumes."""
+    stores = [BASE_STORE]
+    try:
+        if BASE_STORE.exists():
+            for child in sorted(BASE_STORE.iterdir()):
+                if child.is_dir() and (
+                    (child / "base.json").exists()
+                    or (child / ".merge_stage").exists()
+                ):
+                    stores.append(child)
+    except Exception:
+        pass
+    return stores
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Cycle de vie de l'application (remplace on_event, déprécié)."""
-    # Au démarrage : termine (ou annule) un merge de base interrompu,
-    # pour ne jamais laisser la base dans un état incohérent.
-    try:
-        recover_pending_merge(BASE_STORE)
-    except Exception:
-        pass
+    # Au démarrage : termine (ou annule) un merge de base interrompu (tous
+    # volumes confondus), pour ne jamais laisser une base incohérente.
+    for store in known_base_stores():
+        try:
+            recover_pending_merge(store)
+        except Exception:
+            pass
 
     yield
 
@@ -140,12 +172,87 @@ def public_session(session: dict) -> dict:
     return {k: v for k, v in session.items() if k != "pdf_path"}
 
 
+# =============================================================================
+# VOLUMES eAIP (France métropolitaine + outre-mer)
+# =============================================================================
+
+def load_volume_registry() -> list[dict]:
+    return load_volumes(BASE_DIR)
+
+
+def resolve_volume_strict(volume_id: str | None = None) -> dict:
+    """Volume demandé — 400 explicite si l'identifiant est inconnu."""
+    try:
+        return resolve_volume(BASE_DIR, volume_id, load_volume_registry())
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+
+
+def resolve_session_volume(session: dict) -> dict:
+    """Volume d'une session existante (repli tolérant sur le défaut)."""
+    registry = load_volume_registry()
+    try:
+        return resolve_volume(
+            BASE_DIR, volume_id_from_session(session), registry
+        )
+    except ValueError:
+        return default_volume(registry)
+
+
+def base_store_for_volume(volume: dict) -> Path:
+    """Dossier de base du volume.
+
+    La France garde ``BASE_STORE`` (historique, et les tests qui le
+    redirigent) ; les autres volumes vivent dans ``base/<volume>/`` —
+    ou sous ``BASE_STORE/<volume>/`` quand ``BASE_STORE`` est redirigé.
+    """
+    if volume["id"] == DEFAULT_VOLUME_ID:
+        return BASE_STORE
+    if BASE_STORE != LEGACY_BASE_STORE:
+        return BASE_STORE / volume["id"]
+    return BASE_DIR / str(volume["base_dir"])
+
+
+def base_store_for_id(volume_id: str | None = None) -> Path:
+    return base_store_for_volume(resolve_volume_strict(volume_id))
+
+
+def session_volume_fields(session: dict) -> dict:
+    """Champs volume publics d'une session (catalogue, badges, API)."""
+    volume = resolve_session_volume(session)
+    return {
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
+        "volume_short_label": volume.get("short_label") or volume["label"],
+    }
+
+
+def ensure_session_volume(session: dict) -> dict:
+    """Inscrit le volume dans la session (et ses métadonnées).
+
+    Les anciennes sessions sans volume sont rattachées à la France —
+    aucun déplacement de fichiers n'est nécessaire.
+    """
+    volume = resolve_session_volume(session)
+    fields = {
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
+        "volume_short_label": volume.get("short_label") or volume["label"],
+    }
+    session.update(fields)
+    meta = session.setdefault("meta", {})
+    if isinstance(meta, dict):
+        meta.update(fields)
+    return volume
+
+
 def catalog_entry_from_session(session: dict) -> dict:
     metadata = session.get("meta", {})
     items = session.get("items", [])
     return {
         "analysis_id": session.get("analysis_id")
         or session.get("session_id"),
+        **session_volume_fields(session),
         "filename": session.get("filename", ""),
         "full_cycle": metadata.get("full_cycle", ""),
         "short_cycle": metadata.get("short_cycle", ""),
@@ -242,15 +349,21 @@ def upsert_catalog_entry(session: dict) -> None:
     save_catalog(catalog)
 
 
-def config_snapshot() -> dict:
+def config_snapshot(volume_id: str | None = None) -> dict:
     """Configuration actuellement utilisée, archivée avec l'analyse.
 
     La clé API Gemini reste dans `.env` et n'est jamais copiée ici.
+    ``volume_id`` sélectionne les fichiers de surcharge propres au volume.
     """
-    military_oaci = sorted(load_military_oaci(BASE_DIR))
-    excluded_chapters = load_excluded_chapters(BASE_DIR)
-    excluded_data_rules = load_excluded_data_rules(BASE_DIR)
+    volume = resolve_volume_strict(volume_id)
+    military_oaci = sorted(
+        load_military_oaci(BASE_DIR, volume["id"])
+    )
+    excluded_chapters = load_excluded_chapters(BASE_DIR, volume["id"])
+    excluded_data_rules = load_excluded_data_rules(BASE_DIR, volume["id"])
     return {
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
         "military_oaci": military_oaci,
         "excluded_chapters": [
             {"prefix": prefix, "reason": reason}
@@ -267,7 +380,8 @@ def annotate_item_states(session: dict) -> None:
     """Complète les champs de suivi manuel/auto des éléments extrait."""
     try:
         military_oaci = load_military_oaci(
-            Path(str(session.get("project_dir") or BASE_DIR))
+            Path(str(session.get("project_dir") or BASE_DIR)),
+            volume_id_from_session(session),
         )
     except Exception:
         military_oaci = set()
@@ -304,6 +418,7 @@ def persist_session(session: dict) -> None:
     if not ANALYSIS_ID_RE.fullmatch(str(analysis_id)):
         raise HTTPException(status_code=500, detail="Analyse sans identifiant valide.")
     session["analysis_id"] = analysis_id
+    ensure_session_volume(session)
     session["updated_at"] = now_iso()
     analysis_dir = get_analysis_dir(analysis_id)
     analysis_dir.mkdir(parents=True, exist_ok=True)
@@ -345,6 +460,7 @@ def load_analysis_session(analysis_id: str) -> dict:
             detail="Le PDF source de cette analyse est introuvable.",
         )
 
+    ensure_session_volume(data)
     for item in data["items"]:
         item.setdefault("checked", False)
     annotate_item_states(data)
@@ -412,10 +528,20 @@ migrate_legacy_session()
 # SUIVI MANUEL / RÉINITIALISATION
 # =============================================================================
 
-def item_signature(item: dict) -> str:
+def item_signature(item: dict, volume_id: str | None = None) -> str:
     """Empreinte stable d'un élément, utilisée pour conserver les décisions
-    manuelles lors d'une réanalyse (les uid sont des numéros de séquence)."""
-    raw = "|".join(
+    manuelles lors d'une réanalyse (les uid sont des numéros de séquence).
+
+    Le volume préfixe l'empreinte hors France : les mêmes références
+    existent dans chaque eAIP et ne doivent jamais se télescoper.
+    """
+    effective_volume = str(
+        volume_id or item.get("volume_id") or DEFAULT_VOLUME_ID
+    ).strip().lower()
+    parts = []
+    if effective_volume != DEFAULT_VOLUME_ID:
+        parts.append(effective_volume)
+    parts.extend(
         [
             str(item.get("ref_aip", "")),
             str(item.get("page_label", "")),
@@ -424,10 +550,14 @@ def item_signature(item: dict) -> str:
             str(item.get("extrait_brut", ""))[:400],
         ]
     )
+    raw = "|".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
-def capture_manual_states(items: list) -> dict:
+def capture_manual_states(
+    items: list,
+    volume_id: str | None = None,
+) -> dict:
     states = {}
     for item in items:
         if (
@@ -436,7 +566,7 @@ def capture_manual_states(items: list) -> dict:
             or item.get("auto_exclusion_overridden")
             or item.get("tag_manuel")
         ):
-            states[item_signature(item)] = {
+            states[item_signature(item, volume_id)] = {
                 "checked": bool(item.get("checked")),
                 "manual_excluded": bool(item.get("manual_excluded")),
                 "auto_exclusion_overridden": bool(
@@ -449,8 +579,9 @@ def capture_manual_states(items: list) -> dict:
 
 
 def apply_manual_states(session: dict, states: dict) -> None:
+    volume_id = volume_id_from_session(session)
     for item in session.get("items", []):
-        state = states.get(item_signature(item))
+        state = states.get(item_signature(item, volume_id))
         if not state:
             continue
 
@@ -545,7 +676,9 @@ def apply_reset_tracking(session: dict) -> None:
             item["manual_previous_state"] = None
 
         if item.get("ai_status") in ("done", "failed"):
-            cache_keys.append(row_cache_key(item))
+            cache_keys.append(
+                row_cache_key(item, volume_id_from_session(session))
+            )
             item["summary"] = ""
             item["ai_status"] = (
                 "skipped"
@@ -574,6 +707,18 @@ def guard_no_running_job(detail: str) -> None:
             raise HTTPException(status_code=409, detail=detail)
 
 
+def empty_bulletin_message(session: dict) -> str:
+    """Message « bulletin vide » d'une extraction, sinon chaîne vide.
+
+    Cas fréquent outre-mer : le BMJ annonce explicitement qu'il n'y a
+    aucune modification — on ne crée alors aucune analyse vide.
+    """
+    meta = session.get("meta") or {}
+    if meta.get("empty_bulletin") and meta.get("empty_message"):
+        return str(meta["empty_message"])
+    return ""
+
+
 # =============================================================================
 # ROUTES
 # =============================================================================
@@ -594,16 +739,62 @@ def get_status():
                 if CURRENT_SESSION
                 else None
             ),
+            "active_volume_id": (
+                volume_id_from_session(CURRENT_SESSION)
+                if CURRENT_SESSION
+                else None
+            ),
         }
 
 
-@app.get("/api/catalog")
-def get_catalog():
-    catalog = load_catalog()
+@app.get("/api/volumes")
+def list_volumes():
+    """Registre des volumes eAIP (menu de démarrage + Paramètres)."""
+    registry = load_volume_registry()
     return {
-        "analyses": sorted_catalog_entries(catalog),
+        "volumes": [public_volume(volume) for volume in registry],
+        "default_volume_id": default_volume(registry)["id"],
+    }
+
+
+@app.get("/api/catalog")
+def get_catalog(volume_id: str | None = Query(None)):
+    catalog = load_catalog()
+    entries = sorted_catalog_entries(catalog)
+
+    # Les anciennes entrées du catalogue n'ont pas encore de volume :
+    # on les rattache au volume par défaut sans réécrire le fichier.
+    registry = load_volume_registry()
+    fallback = default_volume(registry)
+    for entry in entries:
+        volume = (
+            get_volume(registry, entry.get("volume_id"))
+            or fallback
+        )
+        entry["volume_id"] = volume["id"]
+        entry.setdefault("volume_label", volume["label"])
+        entry.setdefault(
+            "volume_short_label",
+            volume.get("short_label") or volume["label"],
+        )
+
+    if volume_id and volume_id != "all":
+        wanted = volume_id.strip().lower()
+        entries = [
+            entry
+            for entry in entries
+            if str(entry.get("volume_id") or DEFAULT_VOLUME_ID).lower()
+            == wanted
+        ]
+    return {
+        "analyses": entries,
         "active_analysis_id": (
             CURRENT_SESSION.get("analysis_id")
+            if CURRENT_SESSION
+            else None
+        ),
+        "active_volume_id": (
+            volume_id_from_session(CURRENT_SESSION)
             if CURRENT_SESSION
             else None
         ),
@@ -686,8 +877,11 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
             # Les images en cache ne valent plus rien : la réextraction peut
             # produire d'autres coordonnées d'encadrés.
             _drop_analysis_cache(analysis_id, previous.get("session_id"))
+            volume_id = volume_id_from_session(previous)
             saved_states = (
-                capture_manual_states(previous.get("items", []))
+                capture_manual_states(
+                    previous.get("items", []), volume_id
+                )
                 if body.keep_manual
                 else {}
             )
@@ -698,14 +892,24 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
                 session_id=analysis_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 project_dir=BASE_DIR,
+                volume_id=volume_id,
             )
+            empty_message = empty_bulletin_message(session)
+            if empty_message:
+                set_job(
+                    running=False,
+                    progress=0,
+                    message="Bulletin sans modification",
+                    error=empty_message,
+                )
+                return
             annotate_item_states(session)
             session["filename"] = (
                 previous.get("filename") or session.get("filename", "")
             )
             session["analysis_id"] = analysis_id
             session["use_ai"] = body.use_ai
-            session["config_snapshot"] = config_snapshot()
+            session["config_snapshot"] = config_snapshot(volume_id)
             session["created_at"] = previous_created_at or now_iso()
             session["last_opened_at"] = now_iso()
 
@@ -739,8 +943,13 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
 
 
 @app.post("/api/analyze")
-async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
+async def analyze_pdf(
+    file: UploadFile = File(...),
+    use_ai: bool = Form(True),
+    volume_id: str = Form(DEFAULT_VOLUME_ID),
+):
     guard_no_running_job("Une analyse est déjà en cours.")
+    volume = resolve_volume_strict(volume_id)
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Merci de déposer un fichier .pdf.")
@@ -760,12 +969,23 @@ async def analyze_pdf(file: UploadFile = File(...), use_ai: bool = Form(True)):
                 session_id=analysis_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 project_dir=BASE_DIR,
+                volume_id=volume["id"],
             )
+            empty_message = empty_bulletin_message(session)
+            if empty_message:
+                shutil.rmtree(saved_pdf.parent, ignore_errors=True)
+                set_job(
+                    running=False,
+                    progress=0,
+                    message="Bulletin sans modification",
+                    error=empty_message,
+                )
+                return
             annotate_item_states(session)
             session["filename"] = safe_name
             session["analysis_id"] = analysis_id
             session["use_ai"] = use_ai
-            session["config_snapshot"] = config_snapshot()
+            session["config_snapshot"] = config_snapshot(volume["id"])
             session["created_at"] = now_iso()
             session["last_opened_at"] = now_iso()
             save_session(session)
@@ -992,7 +1212,11 @@ def regenerate_item(uid: str):
         REGEN_IN_FLIGHT.add(uid)
 
     try:
-        new_summary = regenerate_item_summary(target, project_dir=BASE_DIR)
+        new_summary = regenerate_item_summary(
+            target,
+            project_dir=BASE_DIR,
+            volume_id=volume_id_from_session(session),
+        )
     except Exception as err:
         with STATE_LOCK:
             REGEN_IN_FLIGHT.discard(uid)
@@ -1156,9 +1380,11 @@ def _year_hint(*values) -> int | None:
     return None
 
 
-def base_status_payload() -> dict:
-    meta = load_base_meta(BASE_STORE) or {}
-    loaded = bool(meta) and (BASE_STORE / "index.json").exists()
+def base_status_payload(volume_id: str | None = None) -> dict:
+    volume = resolve_volume_strict(volume_id)
+    store = base_store_for_volume(volume)
+    meta = load_base_meta(store) or {}
+    loaded = bool(meta) and (store / "index.json").exists()
     cycle_num = int(meta.get("cycle_num") or 0)
 
     ops = meta.get("ops") or []
@@ -1189,6 +1415,9 @@ def base_status_payload() -> dict:
 
     return {
         "loaded": loaded,
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
+        "volume_short_label": volume.get("short_label") or volume["label"],
         "cycle": cycle_label,
         "cycle_num": cycle_num,
         "page_count": meta.get("page_count", 0),
@@ -1203,14 +1432,20 @@ def base_status_payload() -> dict:
 
 
 @app.get("/api/base/status")
-def api_base_status():
-    return base_status_payload()
+def api_base_status(volume_id: str | None = Query(None)):
+    return base_status_payload(volume_id)
 
 
 @app.post("/api/base/import")
-async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
-    """Import initial : remplace la base par la découpe du PDF fourni."""
+async def api_base_import(
+    file: UploadFile = File(...),
+    cycle: str = Form(...),
+    volume_id: str = Form(DEFAULT_VOLUME_ID),
+):
+    """Import initial : remplace la base du volume par la découpe du PDF."""
     guard_no_running_job("Un traitement est déjà en cours.")
+    volume = resolve_volume_strict(volume_id)
+    base_store = base_store_for_volume(volume)
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Merci de fournir un fichier .pdf.")
@@ -1232,7 +1467,7 @@ async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
         try:
             result = build_base_store(
                 tmp_pdf,
-                BASE_STORE,
+                base_store,
                 cycle,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 source_name=safe_name,
@@ -1241,7 +1476,8 @@ async def api_base_import(file: UploadFile = File(...), cycle: str = Form(...)):
                 running=False,
                 progress=100,
                 message=(
-                    f"Base importée : {result['pages']} pages "
+                    f"Base {volume['label']} importée : "
+                    f"{result['pages']} pages "
                     f"(cycle {result['cycle']}, "
                     f"{result['skipped']} page(s) sans référence ignorée(s))."
                 ),
@@ -1276,6 +1512,8 @@ def _validate_merge_request(body: BaseTransferPayload):
         raise HTTPException(status_code=404, detail="Analyse ou PDF introuvable.")
 
     session = load_analysis_session(body.analysis_id)
+    volume = resolve_session_volume(session)
+    base_store = base_store_for_volume(volume)
     meta = session.get("meta") or {}
 
     cycle_label, cycle_num = normalize_cycle(
@@ -1291,15 +1529,17 @@ def _validate_merge_request(body: BaseTransferPayload):
             detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
         )
 
-    return pdf_path, cycle_label, cycle_num
+    return pdf_path, cycle_label, cycle_num, base_store, volume
 
 
 @app.get("/api/base/history")
-def api_base_history():
+def api_base_history(volume_id: str | None = Query(None)):
     """Historique persistant des opérations sur la base (du plus récent au plus ancien)."""
-    recover_pending_merge(BASE_STORE)
+    volume = resolve_volume_strict(volume_id)
+    base_store = base_store_for_volume(volume)
+    recover_pending_merge(base_store)
 
-    meta = load_base_meta(BASE_STORE) or {}
+    meta = load_base_meta(base_store) or {}
     ops = meta.get("ops") or []
 
     # Libellés de cycle canoniques « N/AAAA » (legacy complété par la date).
@@ -1313,7 +1553,9 @@ def api_base_history():
         formatted_ops.append(entry)
 
     return {
-        "loaded": bool(meta) and (BASE_STORE / "index.json").exists(),
+        "loaded": bool(meta) and (base_store / "index.json").exists(),
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
         "created_at": meta.get("created_at", ""),
         "cycle": format_cycle_label(
             meta.get("cycle", ""),
@@ -1328,13 +1570,14 @@ def api_base_history():
 @app.post("/api/base/merge/preview")
 def api_base_merge_preview(body: BaseTransferPayload):
     """Aperçu du merge : compte les pages sans rien écrire (compteurs + avertissements)."""
-    recover_pending_merge(BASE_STORE)
+    pdf_path, cycle_label, cycle_num, base_store, volume = (
+        _validate_merge_request(body)
+    )
+    recover_pending_merge(base_store)
 
-    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
-
-    counts = preview_base_merge(pdf_path, BASE_STORE)
-    meta = load_base_meta(BASE_STORE) or {}
-    base_exists = bool(meta) and (BASE_STORE / "index.json").exists()
+    counts = preview_base_merge(pdf_path, base_store)
+    meta = load_base_meta(base_store) or {}
+    base_exists = bool(meta) and (base_store / "index.json").exists()
     base_cycle_num = int(meta.get("cycle_num") or 0)
 
     warning = ""
@@ -1351,6 +1594,8 @@ def api_base_merge_preview(body: BaseTransferPayload):
         **counts,
         "cycle": cycle_label,
         "cycle_num": cycle_num,
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
         "base_exists": base_exists,
         "base_cycle": meta.get("cycle", ""),
         "source_name": session.get("filename") or pdf_path.name,
@@ -1362,9 +1607,10 @@ def api_base_merge_preview(body: BaseTransferPayload):
 def api_base_merge(body: BaseTransferPayload):
     """Merge : fusionne toutes les pages de l'analyse dans la base, en un seul bloc."""
     guard_no_running_job("Un traitement est déjà en cours.")
-    recover_pending_merge(BASE_STORE)
-
-    pdf_path, cycle_label, cycle_num = _validate_merge_request(body)
+    pdf_path, cycle_label, cycle_num, base_store, volume = (
+        _validate_merge_request(body)
+    )
+    recover_pending_merge(base_store)
 
     session = load_analysis_session(body.analysis_id)
     source_name = session.get("filename") or pdf_path.name
@@ -1375,7 +1621,7 @@ def api_base_merge(body: BaseTransferPayload):
         try:
             result = merge_pages_to_base(
                 pdf_path,
-                BASE_STORE,
+                base_store,
                 body.cycle,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 source_name=source_name,
@@ -1400,28 +1646,52 @@ def api_base_merge(body: BaseTransferPayload):
             )
 
     threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True, "cycle": cycle_label}
+    return {
+        "ok": True,
+        "cycle": cycle_label,
+        "volume_id": volume["id"],
+    }
 
 
 @app.delete("/api/base")
-def api_base_delete():
-    """Supprime la base de référence (confirmation gérée par l'interface)."""
+def api_base_delete(volume_id: str | None = Query(None)):
+    """Supprime la base du volume demandé (confirmation gérée par l'interface).
+
+    La base France vit directement dans ``base/`` : sa suppression ne retire
+    que ses propres fichiers (index, pages, staging) et préserve les
+    sous-dossiers des autres volumes.
+    """
     guard_no_running_job(
         "Un traitement est en cours : impossible de supprimer la base maintenant."
     )
-    if BASE_STORE.exists():
-        shutil.rmtree(BASE_STORE)
-    return {"ok": True}
+    volume = resolve_volume_strict(volume_id)
+    base_store = base_store_for_volume(volume)
+    if volume["id"] == DEFAULT_VOLUME_ID:
+        for name in ("index.json", "base.json"):
+            target = base_store / name
+            if target.exists():
+                target.unlink()
+        for name in ("pages", ".merge_stage"):
+            target = base_store / name
+            if target.exists():
+                shutil.rmtree(target)
+    elif base_store.exists():
+        shutil.rmtree(base_store)
+    return {"ok": True, "volume_id": volume["id"]}
 
 
 @app.get("/api/base/image")
-def api_base_image(ref: str = Query(...)):
+def api_base_image(
+    ref: str = Query(...),
+    volume_id: str | None = Query(None),
+):
     """Image JPEG de la page de base (aperçu de la comparaison)."""
-    entry = find_base_page(BASE_STORE, ref)
+    base_store = base_store_for_id(volume_id)
+    entry = find_base_page(base_store, ref)
     if not entry:
         raise HTTPException(status_code=404, detail="Page introuvable dans la base.")
 
-    image_path = BASE_STORE / entry["image"]
+    image_path = base_store / entry["image"]
     if not image_path.exists():
         raise HTTPException(status_code=404, detail="Image de la page introuvable.")
 
@@ -1448,8 +1718,16 @@ def compare_item(uid: str):
     guard_no_running_job("Un traitement est déjà en cours.")
     if not CURRENT_SESSION:
         raise HTTPException(status_code=404, detail="Aucune session active.")
-    if not (load_base_meta(BASE_STORE) or {}):
-        raise HTTPException(status_code=400, detail="Aucune base de référence chargée.")
+    volume = resolve_session_volume(CURRENT_SESSION)
+    base_store = base_store_for_volume(volume)
+    if not (load_base_meta(base_store) or {}):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Aucune base de référence chargée pour le volume "
+                f"« {volume['label']} »."
+            ),
+        )
 
     with STATE_LOCK:
         session = CURRENT_SESSION
@@ -1518,7 +1796,7 @@ def compare_item(uid: str):
                 }
             )
 
-        entry = find_base_page(BASE_STORE, ref_info["ref"])
+        entry = find_base_page(base_store, ref_info["ref"])
 
         if not entry:
             if target.get("category") == "Carte":
@@ -1564,7 +1842,7 @@ def compare_item(uid: str):
         base_text = ""
 
         if target.get("category") == "Carte":
-            image_path = BASE_STORE / entry["image"]
+            image_path = base_store / entry["image"]
             if not image_path.exists():
                 raise HTTPException(
                     status_code=404,
@@ -1580,7 +1858,7 @@ def compare_item(uid: str):
                     doc=doc,
                 )
         else:
-            text_path = BASE_STORE / entry["text"]
+            text_path = base_store / entry["text"]
             base_text = (
                 text_path.read_text(encoding="utf-8") if text_path.exists() else ""
             )
@@ -1606,6 +1884,7 @@ def compare_item(uid: str):
             target["summary"] = new_summary
             target["ai_status"] = "done"
             target["compare"] = {
+                "volume_id": volume["id"],
                 "ref": entry.get("ref", ref_info["ref"]),
                 "date": entry.get("date", ""),
                 "date_iso": entry.get("date_iso", ""),
@@ -1672,6 +1951,17 @@ CONFIG_KINDS = {
             "(ex. COORD | Coordonnées techniques)."
         ),
     },
+    "volumes": {
+        "filename": VOLUMES_FILE_NAME,
+        "title": "Volumes eAIP",
+        "help": (
+            "JSON : un volume par eAIP (France, CAR/SAM/NAM, PAC N, PAC P, "
+            "RUN…). « base_dir » de la France doit rester « base » ; les "
+            "autres volumes utilisent « base/<id> ». Les champs "
+            "military_file / chapters_file / data_file sont optionnels "
+            "(fichiers de surcharge propres au volume)."
+        ),
+    },
 }
 
 DEFAULT_SETTINGS_PREFS = {
@@ -1696,6 +1986,18 @@ class SettingsPrefsPayload(BaseModel):
 
 def _config_count(kind: str) -> int:
     """Nombre d'entrées parsées dans un fichier de configuration."""
+    if kind == "volumes":
+        path = CONFIG_DIR / VOLUMES_FILE_NAME
+        if not path.exists():
+            return len(load_volume_registry())
+        try:
+            return len(
+                validate_volumes(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+            )
+        except Exception:
+            return 0
     if kind == "militaires":
         return len(load_military_oaci(CONFIG_DIR))
     if kind == "chapitres":
@@ -1792,12 +2094,21 @@ def api_settings_config_get(kind: str):
     count = _config_count(kind)
     path = CONFIG_DIR / spec["filename"]
 
+    if kind == "volumes" and not path.exists():
+        content = json.dumps(
+            {"volumes": load_volume_registry()},
+            ensure_ascii=False,
+            indent=2,
+        )
+    else:
+        content = path.read_text(encoding="utf-8")
+
     return {
         "kind": kind,
         "filename": spec["filename"],
         "title": spec["title"],
         "help": spec["help"],
-        "content": path.read_text(encoding="utf-8"),
+        "content": content,
         "count": count,
     }
 
@@ -1811,6 +2122,22 @@ def api_settings_config_put(kind: str, body: ConfigFilePayload):
             status_code=404,
             detail="Type de configuration inconnu.",
         )
+
+    if kind == "volumes":
+        try:
+            data = json.loads(body.content)
+        except Exception as err:
+            raise HTTPException(
+                status_code=400,
+                detail=f"JSON invalide : {err}",
+            ) from err
+        try:
+            volumes = save_volumes(CONFIG_DIR, data)
+        except ValueError as err:
+            raise HTTPException(
+                status_code=400, detail=str(err)
+            ) from err
+        return {"ok": True, "count": len(volumes)}
 
     path = CONFIG_DIR / spec["filename"]
     path.write_text(body.content, encoding="utf-8")

@@ -116,7 +116,8 @@ body {
 
 .brand strong,
 .brand-sep,
-.cycle-badge {
+.cycle-badge,
+.volume-badge {
   flex-shrink: 0;
 }
 
@@ -129,6 +130,17 @@ body {
   background: rgba(56, 189, 248, 0.2);
   color: #bae6fd;
   border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.volume-badge {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.4);
 }
 
 .topbar-actions {
@@ -780,6 +792,80 @@ body {
 .analysis-detail {
   margin-top: 10px;
   font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.catalog-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.catalog-volume-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+.analysis-volume-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.volume-field {
+  margin-top: 20px;
+}
+
+.volume-field-label {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.volume-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.volume-option {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: #f8fafc;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.volume-option:hover {
+  border-color: var(--accent);
+  color: var(--navy);
+}
+
+.volume-option.selected {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #ffffff;
+}
+
+.volume-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -2098,6 +2184,25 @@ body.split-resizing img {
   border-radius: 8px;
   font-size: 13px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.settings-select {
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.settings-base-volume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f5f9;
 }
 
 .settings-number {

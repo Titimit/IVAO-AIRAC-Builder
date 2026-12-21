@@ -2,6 +2,12 @@ import re
 
 import pymupdf
 
+from volumes import (
+    all_oaci_prefixes,
+    detect_volume_id_from_text,
+    oaci_prefix_pattern,
+)
+
 
 # =============================================================================
 # EXPRESSIONS RÉGULIÈRES ET CONSTANTES
@@ -29,13 +35,13 @@ STANDARD_PAGE_REF_RE = re.compile(
     r"^(?:"
     r"(?:GEN|ENR)\s+\d+(?:\.\d+)?-\d+"
     r"|AD\s+\d+(?:\.\d+)?-\d+"
-    r"|AD\s+2\s+LF[A-Z]{2}(?:\.\d+)?-\d+"
+    r"|AD\s+2\s+[A-Z]{4}(?:\.\d+)?-\d+"
     r")$",
     re.IGNORECASE,
 )
 
 AD2_CHART_REF_RE = re.compile(
-    r"^AD\s+2\s+(LF[A-Z]{2})\s+\S+",
+    r"^AD\s+2\s+([A-Z]{4})\s+\S+",
     re.IGNORECASE,
 )
 
@@ -62,6 +68,15 @@ IGNORED_TEXT_TOKENS = (
     "BULLETIN DE MISE",
     "AIP AMENDMENT",
     "AIRAC FRANCE",
+    "AIP FRANCE",
+    "AIRAC PAC-N",
+    "AIRAC PAC-P",
+    "AIP PAC N",
+    "AIP PAC P",
+    "AIRAC CAR SAM NAM",
+    "AIP CAR SAM NAM",
+    "AIRAC RUN",
+    "AIP RUN",
     "DATE DE MISE EN VIGUEUR",
     "IMPLEMENTATION DATE",
     "PAGE A INSERER",
@@ -165,13 +180,31 @@ def is_reference_value(value: str) -> bool:
     )
 
 
-def get_oaci(reference: str) -> str:
+def get_oaci(
+    reference: str,
+    oaci_prefixes: list[str] | None = None,
+) -> str:
     """
     Extrait le code OACI d'une référence.
+
+    Priorité à la position ancrée « AD 2 <CODE> » (tous volumes : NWxx, TFxx,
+    FMxx…), puis à un code nu commençant par un préfixe OACI connu du
+    registre des volumes.
     """
+    normalized = normalize_reference(reference)
+
     match = re.search(
-        r"\b(LF[A-Z]{2})\b",
-        normalize_reference(reference),
+        r"\bAD\s*-?\s*2\s*\.?\s*([A-Z]{4})\b",
+        normalized,
+    )
+
+    if match:
+        return match.group(1)
+
+    prefixes = oaci_prefixes or all_oaci_prefixes()
+    match = re.search(
+        r"\b(" + oaci_prefix_pattern(prefixes) + r"[A-Z]{2})\b",
+        normalized,
     )
 
     return match.group(1) if match else ""
@@ -184,13 +217,13 @@ def is_chart_reference(reference: str) -> bool:
     reference = normalize_reference(reference)
 
     if not re.match(
-        r"^AD\s+2\s+LF[A-Z]{2}\s+",
+        r"^AD\s+2\s+[A-Z]{4}\s+",
         reference,
     ):
         return False
 
     if re.match(
-        r"^AD\s+2\s+LF[A-Z]{2}(?:\.\d+)?-\d+$",
+        r"^AD\s+2\s+[A-Z]{4}(?:\.\d+)?-\d+$",
         reference,
     ):
         return False
@@ -214,16 +247,19 @@ def is_header_or_footer_text(value: str) -> bool:
 # MÉTADONNÉES DU CYCLE
 # =============================================================================
 
-def get_cycle_metadata(doc) -> dict:
+def get_cycle_metadata(doc, volumes=None) -> dict:
     """
     Lit le numéro du cycle et sa date d'entrée en vigueur.
+
+    Les bulletins outre-mer écrivent tantôt « NR 11/2026 », tantôt
+    « NR 13/26 » (année sur deux chiffres) : les deux formes sont acceptées.
     """
     first_page_text = clean_text(
         doc[0].get_text("text")
     )
 
     cycle_match = re.search(
-        r"NR\s+(\d{1,2})\s*/\s*(\d{4})",
+        r"(?:NR|BMJ)\s+(\d{1,2})\s*/\s*(\d{2}|\d{4})\b",
         first_page_text,
         re.IGNORECASE,
     )
@@ -234,10 +270,28 @@ def get_cycle_metadata(doc) -> dict:
         else 0
     )
 
-    cycle_year = (
-        int(cycle_match.group(2))
-        if cycle_match
-        else 0
+    cycle_year = 0
+    if cycle_match:
+        year_text = cycle_match.group(2)
+        cycle_year = (
+            2000 + int(year_text)
+            if len(year_text) == 2
+            else int(year_text)
+        )
+
+    # Volume détecté d'après les libellés du titre (« AIP PAC N », …) et
+    # bulletin explicitement vide (« IL N'Y A PAS DE MISE A JOUR … »), cas
+    # fréquent et normal outre-mer.
+    upper_first_page = first_page_text.upper()
+    empty_bulletin = bool(
+        re.search(
+            r"IL\s+N[\u2019']Y\s+A\s+PAS\s+DE\s+MISE\s+A\s+JOUR",
+            upper_first_page,
+        )
+        or re.search(
+            r"THERE\s+IS\s+NO\b.*\bAMENDMENT\s+IN\s+THIS\s+UPDATING\s+BULLETIN",
+            upper_first_page,
+        )
     )
 
     effective_match = re.search(
@@ -273,6 +327,11 @@ def get_cycle_metadata(doc) -> dict:
             if cycle_number and cycle_year
             else ""
         ),
+        "volume_id_detected": detect_volume_id_from_text(
+            first_page_text,
+            volumes,
+        ),
+        "empty_bulletin": empty_bulletin,
     }
 
 
@@ -414,6 +473,7 @@ def append_continuation(
     side: str,
     text: str,
     bbox: list[float],
+    oaci_prefixes: list[str] | None = None,
 ):
     """
     Ajoute une ligne de continuation à une référence de carte.
@@ -450,7 +510,8 @@ def append_continuation(
         entry["ref"] = entry["page_inserer"]
 
     entry["oaci"] = get_oaci(
-        entry["ref"]
+        entry["ref"],
+        oaci_prefixes,
     )
 
     entry["is_chart"] = is_chart_reference(
@@ -462,13 +523,17 @@ def append_continuation(
 # PARSEUR PRINCIPAL DU BULLETIN
 # =============================================================================
 
-def parse_bulletin(doc) -> tuple[dict, list[dict]]:
+def parse_bulletin(
+    doc,
+    oaci_prefixes: list[str] | None = None,
+    volumes=None,
+) -> tuple[dict, list[dict]]:
     """
     Extrait toutes les lignes valides du bulletin.
 
     Les lignes restent détaillées pour l'analyse interne du moteur.
     """
-    metadata = get_cycle_metadata(doc)
+    metadata = get_cycle_metadata(doc, volumes)
 
     entries = []
     oaci_names = {}
@@ -613,7 +678,8 @@ def parse_bulletin(doc) -> tuple[dict, list[dict]]:
                 )
 
                 oaci = get_oaci(
-                    main_reference
+                    main_reference,
+                    oaci_prefixes,
                 )
 
                 entry = {
@@ -752,6 +818,7 @@ def parse_bulletin(doc) -> tuple[dict, list[dict]]:
                         "insert",
                         left_text,
                         row_bbox,
+                        oaci_prefixes,
                     )
                     continuation_found = True
 
@@ -769,6 +836,7 @@ def parse_bulletin(doc) -> tuple[dict, list[dict]]:
                         "remove",
                         right_text,
                         row_bbox,
+                        oaci_prefixes,
                     )
                     continuation_found = True
 
