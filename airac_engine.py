@@ -1226,12 +1226,13 @@ TAG_TEXT_RULES = [
     ),
     (
         r"\bsiv\b|\bctr\b|\btma\b|\bfir\b|"
+        r"\brmz\b|\batz\b|"
         r"\bespace\b|\bsecteur\b",
         TAG_ESPACE,
     ),
     (
-        r"\bairway\b|\bawy\b|\broute\b|"
-        r"\bATS\b",
+        r"\bairways?\b|\bawy\b|"
+        r"\broutes?\b",
         TAG_ROUTE,
     ),
     (
@@ -1274,6 +1275,7 @@ TAG_REF_RULES = [
     (("ENR 2.1", "ENR 2.2"), TAG_ESPACE),
     (("ENR 3.",), TAG_ROUTE),
     (("ENR 5.1", "ENR 5.2", "ENR 5.3"), TAG_ZONE),
+    (("AD 1.7",), TAG_ESPACE),
     (("AD 1.3",), TAG_PISTE_QFU),
     (("GEN 3.",), TAG_ADMIN),
 ]
@@ -1407,7 +1409,8 @@ def classify_chart_change(
 
     if re.search(
         r"\bzone\b|\bctr\b|\btma\b|"
-        r"\bsiv\b|\brso\b",
+        r"\bsiv\b|\brmz\b|\batz\b|"
+        r"\brso\b",
         note.lower(),
     ):
         natures.append("Espace aérien")
