@@ -7,3 +7,4 @@ cache_ia_airac.json
 base/
 .base.tmp/
 .base_import_*.pdf
+.aurora_imports/

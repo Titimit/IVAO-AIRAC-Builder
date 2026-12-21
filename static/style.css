@@ -3054,6 +3054,157 @@ body.split-resizing img {
   color: var(--muted);
 }
 
+/* Vérification Aurora (onglet Relevées) */
+.aurora-panel {
+  margin: 12px 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.aurora-panel.aurora-drag {
+  outline: 2px dashed var(--border);
+  outline-offset: -6px;
+}
+
+.aurora-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.aurora-head h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aurora-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aurora-ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.aurora-hint {
+  margin-top: 8px;
+  color: var(--muted);
+}
+
+.aurora-snapshot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-top: 8px;
+  background: var(--bg, transparent);
+}
+
+.aurora-snapshot-row.selected {
+  border-color: var(--accent, #2563eb);
+}
+
+.aurora-snapshot-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aurora-snapshot-main small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.aurora-badge {
+  font-weight: 600;
+}
+
+.aurora-warning {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.aurora-summary {
+  margin-top: 10px;
+  font-weight: 600;
+}
+
+.aurora-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.aurora-result {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--muted);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.aurora-result.verdict-ok {
+  border-left-color: #16a34a;
+}
+
+.aurora-result.verdict-a_corriger,
+.aurora-result.verdict-manquant,
+.aurora-result.verdict-a_supprimer {
+  border-left-color: #dc2626;
+}
+
+.aurora-result.verdict-ambigu,
+.aurora-result.verdict-hors_perimetre {
+  border-left-color: #ca8a04;
+}
+
+.aurora-result-summary {
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.aurora-occs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.aurora-occ {
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.aurora-note {
+  color: var(--muted);
+  margin-top: 4px;
+}
+
 /* Réglage des couleurs dans Paramètres */
 .tag-colors-list {
   display: flex;

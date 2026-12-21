@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=vol1-5"
+    href="/static/style.css?v=vol1-6"
   />
 </head>
 
@@ -906,6 +906,85 @@
       </div>
     </nav>
 
+    <!-- Zone de vérification Aurora (onglet Relevées uniquement) -->
+    <div
+      id="auroraPanel"
+      class="aurora-panel hidden"
+    >
+      <div class="aurora-head">
+        <h3>
+          Vérification Aurora
+          <span
+            id="auroraStateBadge"
+            class="merge-state-badge"
+          ></span>
+        </h3>
+
+        <div class="aurora-actions">
+          <input
+            type="file"
+            id="auroraFileInput"
+            accept=".zip"
+            class="hidden"
+          />
+
+          <button
+            id="auroraImportBtn"
+            type="button"
+            class="btn-restore"
+          >
+            Importer le zip Aurora
+          </button>
+
+          <button
+            id="auroraAnalyzeBtn"
+            type="button"
+            class="btn-restore"
+            disabled
+          >
+            Analyser les relevées
+          </button>
+
+          <label class="aurora-ai-toggle">
+            <input
+              type="checkbox"
+              id="auroraUseAiCheck"
+            />
+            IA sur les ambigus
+          </label>
+        </div>
+      </div>
+
+      <div
+        id="auroraDropHint"
+        class="aurora-hint"
+      >
+        Glissez-déposez ici le zip de la branche Aurora (branche complète ou
+        dossier SectorFiles). Le dossier SectorFiles est extrait localement
+        ; aucun commit n'est effectué.
+      </div>
+
+      <div
+        id="auroraSnapshotLine"
+        class="aurora-hint"
+      ></div>
+
+      <div
+        id="auroraCycleWarning"
+        class="aurora-warning hidden"
+      ></div>
+
+      <div
+        id="auroraSummaryLine"
+        class="aurora-summary hidden"
+      ></div>
+
+      <div
+        id="auroraResults"
+        class="aurora-results"
+      ></div>
+    </div>
+
     <!-- =============================================================
          ONGLET 1 — VUE D'ENSEMBLE
          ============================================================= -->
@@ -1572,6 +1651,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-5"></script>
+  <script src="/static/app.js?v=vol1-6"></script>
 </body>
 </html>
