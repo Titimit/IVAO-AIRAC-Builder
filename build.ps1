@@ -26,5 +26,8 @@ $env:IVAO_DATA_DIR = Join-Path $env:TEMP "ivao-build-check"
 if ($LASTEXITCODE -ne 0) { throw "Smoke test --check en échec (code $LASTEXITCODE)" }
 
 Write-Host ""
+Write-Host ">>> Création du .zip…"
+Compress-Archive -Path dist\IVAO-AIRAC-Builder, GUIDE-INSTALLATION.md -DestinationPath dist\IVAO-AIRAC-Builder-windows.zip -Force
+
 Write-Host "Bundle prêt : dist\IVAO-AIRAC-Builder\"
 Write-Host "Lancement : $Exe"

@@ -55,6 +55,7 @@ Page **Releases** → la release `vX.Y.Z` contient :
 
 - `IVAO-AIRAC-Builder.dmg` (Mac)
 - `IVAO-AIRAC-Builder-windows.zip` (Windows)
+- Un bloc « Premier lancement » dans la description (copier depuis `GUIDE-INSTALLATION.md`) : les OS bloquent les apps non signées, les utilisateurs doivent savoir quoi cliquer.
 
 Testez le téléchargement sur un autre poste (ou un autre profil) si possible.
 

@@ -35,6 +35,7 @@ if [ "$(uname)" = "Darwin" ] && [ -d "dist/IVAO AIRAC Builder.app" ]; then
     mkdir -p dist/dmg-staging
     cp -R "dist/IVAO AIRAC Builder.app" dist/dmg-staging/
     ln -s /Applications dist/dmg-staging/Applications
+    cp GUIDE-INSTALLATION.md dist/dmg-staging/
     hdiutil create -volname "IVAO AIRAC Builder" -srcfolder dist/dmg-staging -ov -format UDZO "dist/IVAO-AIRAC-Builder.dmg" >/dev/null
     rm -rf dist/dmg-staging
 fi
