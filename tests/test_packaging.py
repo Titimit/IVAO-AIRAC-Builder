@@ -117,5 +117,28 @@ check(
     and not app_window._is_reusable_instance({}),
 )
 
+# --- écran de lancement (splash) ---
+check(
+    "logo du splash présent dans static/",
+    (ROOT / "static" / "logo.png").is_file(),
+)
+index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+check(
+    "splash présent dans index.html",
+    'id="splashScreen"' in index_html and "/static/logo.png" in index_html,
+)
+check(
+    "crédit exact sur le splash",
+    "Design by Tituan M. (VID : 657050)" in index_html,
+)
+style_css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+check("fond du splash = fond du logo (#cbc4ba)", "#cbc4ba" in style_css.lower())
+credit_block = (
+    style_css.split(".splash-credit", 1)[1].split("}", 1)[0]
+    if ".splash-credit" in style_css
+    else ""
+)
+check("crédit du splash en italique", "italic" in credit_block)
+
 print(f"\n{PASS} ok, {FAIL} échec(s)")
 sys.exit(1 if FAIL else 0)

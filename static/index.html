@@ -12,11 +12,25 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=vol1-10"
+    href="/static/style.css?v=vol1-11"
   />
 </head>
 
 <body>
+  <!-- ===============================================================
+       ÉCRAN DE LANCEMENT (animation brève au démarrage, fond = fond du logo)
+       =============================================================== -->
+  <div id="splashScreen" class="splash-screen" aria-hidden="true">
+    <img
+      class="splash-logo"
+      src="/static/logo.png"
+      alt=""
+    />
+    <p class="splash-credit">
+      Design by Tituan M. (VID : 657050)
+    </p>
+  </div>
+
   <div id="updateBanner" class="update-banner" hidden>
     <span id="updateBannerText"></span>
     <a id="updateBannerLink" href="#" target="_blank" rel="noopener">Télécharger</a>
@@ -1717,6 +1731,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-10"></script>
+  <script src="/static/app.js?v=vol1-11"></script>
 </body>
 </html>

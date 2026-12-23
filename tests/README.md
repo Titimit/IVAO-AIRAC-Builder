@@ -31,4 +31,5 @@ npm install   # première fois (jsdom)
 node aurora_ui.mjs      # zone Aurora des Relevées (surimpression, traitées, repli)
 node compare_guard.mjs  # garde anti-double-clic de la comparaison ⇄
 node smoke5.mjs         # smoke complet de l'interface (session réelle)
+node splash.mjs         # écran de lancement (clic pour passer, disparition auto)
 ```
