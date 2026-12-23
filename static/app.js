@@ -791,6 +791,55 @@ function badgeHtml(label) {
    INITIALISATION
    ========================================================================== */
 
+/* ------------------------------------------------------------------ */
+/* Détection de nouvelle version (bannière, alimentée par /api/status) */
+/* ------------------------------------------------------------------ */
+
+function maybeShowUpdateBanner(status) {
+  const update = status && status.update;
+  if (!update || !update.update_available || !update.release_url) {
+    return;
+  }
+  const banner = document.getElementById("updateBanner");
+  if (!banner || banner.hidden === false) {
+    return;
+  }
+  document.getElementById("updateBannerText").textContent =
+    "Nouvelle version " + update.latest_version + " disponible.";
+  document.getElementById("updateBannerLink").href = update.release_url;
+  banner.hidden = false;
+  const closeBtn = document.getElementById("updateBannerClose");
+  if (closeBtn && !closeBtn.dataset.wired) {
+    closeBtn.dataset.wired = "1";
+    closeBtn.addEventListener("click", () => {
+      banner.hidden = true;
+    });
+  }
+}
+
+async function checkForUpdate() {
+  try {
+    const response = await fetch("/api/status");
+    if (!response.ok) {
+      return;
+    }
+    const status = await response.json();
+    maybeShowUpdateBanner(status);
+    /* Le serveur vérifie GitHub en arrière-plan au premier appel :
+       un second passage quelques secondes plus tard récupère le résultat. */
+    if (
+      status.update &&
+      !status.update.update_available &&
+      !checkForUpdate._retried
+    ) {
+      checkForUpdate._retried = true;
+      setTimeout(checkForUpdate, 6000);
+    }
+  } catch (error) {
+    /* Réseau indisponible : on ignore silencieusement. */
+  }
+}
+
 async function init() {
   setupHomeEvents();
   setupBaseEvents();
@@ -850,6 +899,8 @@ async function init() {
     if (status.running) {
       startPolling();
     }
+
+    checkForUpdate();
   } catch (error) {
     console.error(error);
 

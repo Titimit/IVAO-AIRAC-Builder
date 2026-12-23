@@ -91,8 +91,8 @@ if IS_MAC:
         info_plist={
             "CFBundleDisplayName": "IVAO AIRAC Builder",
             "CFBundleName": "IVAO AIRAC Builder",
-            "CFBundleShortVersionString": "1.2.0",
-            "CFBundleVersion": "1.2.0",
+            "CFBundleShortVersionString": "1.2.1",
+            "CFBundleVersion": "1.2.1",
             "NSHighResolutionCapable": True,
             # La webview charge l'API locale en http://127.0.0.1 — autoriser
             # le réseau local en clair (localhost).

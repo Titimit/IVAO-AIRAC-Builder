@@ -68,6 +68,11 @@ from volumes import (
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 
+# Version de l'application (a mettre a jour a chaque release, en
+# parallele de CFBundleShortVersionString dans airac_builder.spec).
+# Sert a la detection de nouvelle version cote client (voir _update_info).
+APP_VERSION = "1.2.1"
+
 
 def _resolve_data_dir() -> Path:
     """Dossier de données persistant (base, sessions, configs, cache…).
@@ -157,6 +162,82 @@ def find_free_port(preferred: int = 8000) -> int:
             except OSError:
                 continue
     return preferred
+
+
+# =============================================================================
+# DÉTECTION DE NOUVELLE VERSION (GitHub Releases, vérification en arrière-plan)
+# =============================================================================
+
+_GITHUB_REPO = "Titimit/IVAO-AIRAC-Builder"
+_UPDATE_TTL_SECONDS = 6 * 3600
+_UPDATE_CACHE = {"checked_at": 0.0, "info": None, "refreshing": False}
+_UPDATE_LOCK = threading.Lock()
+
+
+def _version_tuple(version):
+    """Clé de comparaison pour des versions type « 1.2.1 »."""
+    parts = []
+    for chunk in str(version).lstrip("vV").split("."):
+        digits = "".join(c for c in chunk if c.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def _fetch_latest_release():
+    """Dernière release GitHub (tag + URL) ou None si indisponible."""
+    import urllib.request
+
+    url = f"https://api.github.com/repos/{_GITHUB_REPO}/releases/latest"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "IVAO-AIRAC-Builder",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            data = json.loads(response.read())
+    except Exception:
+        return None
+    tag = str(data.get("tag_name") or "").lstrip("vV")
+    if not tag:
+        return None
+    return {
+        "latest_version": tag,
+        "release_url": (
+            data.get("html_url")
+            or f"https://github.com/{_GITHUB_REPO}/releases/latest"
+        ),
+        "update_available": _version_tuple(tag) > _version_tuple(APP_VERSION),
+    }
+
+
+def _refresh_update_cache() -> None:
+    fresh = _fetch_latest_release()
+    with _UPDATE_LOCK:
+        if fresh is not None:
+            _UPDATE_CACHE["info"] = fresh
+        _UPDATE_CACHE["checked_at"] = time.time()
+        _UPDATE_CACHE["refreshing"] = False
+
+
+def _update_info() -> dict:
+    """Info de mise à jour en cache (6 h) ; rafraîchit en arrière-plan
+    sans jamais bloquer la réponse de /api/status."""
+    with _UPDATE_LOCK:
+        info = _UPDATE_CACHE["info"]
+        stale = time.time() - _UPDATE_CACHE["checked_at"] > _UPDATE_TTL_SECONDS
+        if stale and not _UPDATE_CACHE["refreshing"]:
+            _UPDATE_CACHE["refreshing"] = True
+            threading.Thread(target=_refresh_update_cache, daemon=True).start()
+    if info is None:
+        return {
+            "latest_version": None,
+            "release_url": None,
+            "update_available": False,
+        }
+    return info
 
 
 def known_base_stores() -> list[Path]:
@@ -813,9 +894,12 @@ def index():
 
 @app.get("/api/status")
 def get_status():
+    update = _update_info()
     with STATE_LOCK:
         return {
             **JOB_STATE,
+            "version": APP_VERSION,
+            "update": update,
             "has_session": CURRENT_SESSION is not None,
             "active_analysis_id": (
                 CURRENT_SESSION.get("analysis_id")
