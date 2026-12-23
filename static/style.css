@@ -3317,3 +3317,31 @@ body.split-resizing img {
   background: var(--card);
   cursor: pointer;
 }
+
+/* Bannière « nouvelle version disponible » (détection /api/status) */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #b45309;
+  color: #fff;
+  font-size: 14px;
+}
+.update-banner[hidden] {
+  display: none;
+}
+.update-banner a {
+  color: #fff;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.update-banner button {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}

@@ -5346,18 +5346,41 @@ def base_ref_key(
     )
 
 
+# Cache mémoire de l'index de base : reparse évité entre appels tant que
+# le fichier ne change pas (mtime+taille). Une copie superficielle est
+# rendue pour protéger le cache des mutations des appelants (merge).
+_BASE_INDEX_CACHE: dict[str, tuple[int, int, dict]] = {}
+
+
 def load_base_index(
     store_dir: Path,
 ) -> dict:
-    """Index {référence → page} de la base (cache disque, jamais rescanné)."""
+    """Index {référence → page} de la base (cache mémoire invalidé par mtime)."""
     index_path = store_dir / "index.json"
 
     try:
-        return json.loads(
+        stat = index_path.stat()
+    except Exception:
+        return {}
+
+    key = str(index_path)
+    cached = _BASE_INDEX_CACHE.get(key)
+    if (
+        cached is not None
+        and cached[0] == stat.st_mtime_ns
+        and cached[1] == stat.st_size
+    ):
+        return dict(cached[2])
+
+    try:
+        data = json.loads(
             index_path.read_text(encoding="utf-8")
         )
     except Exception:
         return {}
+
+    _BASE_INDEX_CACHE[key] = (stat.st_mtime_ns, stat.st_size, data)
+    return dict(data)
 
 
 def load_base_meta(
