@@ -3421,3 +3421,87 @@ body.split-resizing img {
   line-height: 1;
   cursor: pointer;
 }
+
+
+/* ==========================================================================
+   RACCOURCIS CLAVIER (section Paramètres)
+   ========================================================================== */
+
+.shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.shortcut-label {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.shortcut-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shortcut-zone {
+  min-width: 132px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.shortcut-zone:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.shortcut-zone.is-capturing {
+  border-color: var(--accent);
+  background: #eaf2fd;
+  color: var(--accent);
+  font-weight: 500;
+  font-style: italic;
+}
+
+.shortcut-reset {
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.shortcut-reset:hover {
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+.shortcuts-msg {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #b91c1c;
+}

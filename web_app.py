@@ -2150,7 +2150,20 @@ CONFIG_KINDS = {
 DEFAULT_SETTINGS_PREFS = {
     "search_limit": 24,
     "tag_colors": {},
+    "shortcuts": {},
 }
+
+# Actions personnalisables au clavier (front : SHORTCUT_ACTIONS).
+SHORTCUT_ACTIONS = (
+    "check",
+    "exclude",
+    "undo",
+    "nextRow",
+    "prevRow",
+    "globalSearch",
+    "settings",
+    "help",
+)
 
 
 class ConfigFilePayload(BaseModel):
@@ -2165,6 +2178,8 @@ class SettingsPrefsPayload(BaseModel):
     search_limit: int
     # None = inchangé ; dict = remplace les personnalisations.
     tag_colors: dict[str, str] | None = None
+    # None = inchangé ; dict action -> combinaison normalisée (ou None).
+    shortcuts: dict[str, str | None] | None = None
 
 
 def _config_count(kind: str) -> int:
@@ -2247,6 +2262,49 @@ def api_settings_put(body: SettingsPrefsPayload):
                     detail=f"Couleur invalide pour {tag} : {color}",
                 )
 
+    normalized_shortcuts = None
+    if body.shortcuts is not None:
+        normalized_shortcuts = {}
+        seen_combos = {}
+
+        for action, combo in body.shortcuts.items():
+            if action not in SHORTCUT_ACTIONS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Action de raccourci inconnue : {action}",
+                )
+
+            if combo is None:
+                normalized_shortcuts[action] = None
+                continue
+
+            token = str(combo).strip().lower()
+
+            if (
+                not token
+                or len(token) > 32
+                or any(ch.isspace() for ch in token)
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Combinaison invalide pour {action} : "
+                        f"{combo!r}"
+                    ),
+                )
+
+            if token in seen_combos:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Combinaison {token!r} déjà utilisée "
+                        f"par {seen_combos[token]}."
+                    ),
+                )
+
+            seen_combos[token] = action
+            normalized_shortcuts[action] = token
+
     prefs = _read_prefs()
     prefs["search_limit"] = body.search_limit
 
@@ -2255,6 +2313,9 @@ def api_settings_put(body: SettingsPrefsPayload):
             tag: str(color).lower()
             for tag, color in body.tag_colors.items()
         }
+
+    if normalized_shortcuts is not None:
+        prefs["shortcuts"] = normalized_shortcuts
 
     SETTINGS_PREFS_FILE.write_text(
         json.dumps(prefs, ensure_ascii=False, indent=2),
