@@ -899,6 +899,12 @@ def get_status():
         return {
             **JOB_STATE,
             "version": APP_VERSION,
+            # Identité de l'instance : permet à app_window de ne réutiliser
+            # un serveur existant que s'il s'agit du même type d'app
+            # (packagée vs dev) et de la même version — jamais mélanger
+            # l'app téléchargée avec le serveur de développement du dépôt.
+            "packaged": bool(getattr(sys, "frozen", False)),
+            "data_dir": str(DATA_DIR),
             "update": update,
             "has_session": CURRENT_SESSION is not None,
             "active_analysis_id": (

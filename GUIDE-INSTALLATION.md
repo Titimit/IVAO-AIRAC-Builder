@@ -78,6 +78,14 @@ Vos fichiers de configuration existants (`aerodromes_militaires.txt`,
 `chapitres_exclus.txt`, `donnees_exclues.txt`, `volumes.json`) sont copiés tels
 quels au premier lancement et **jamais écrasés** ensuite.
 
+> **Développeurs : app téléchargée ≠ app de dev.** L'app installée depuis le
+> `.dmg` utilise `~/Library/Application Support/…` ; le serveur lancé depuis le
+> dépôt (`python web_app.py`) utilise le dossier du dépôt. Les deux peuvent
+> tourner en même temps sans se mélanger. Attention : `./build.sh` +
+> `installer.command` installent votre build local dans `/Applications` et
+> **remplacent** l'app téléchargée — pour retester une version publiée,
+> réinstallez-la depuis le `.dmg` de la release.
+
 ## Mettre à jour vers une nouvelle version
 
 ```bash
