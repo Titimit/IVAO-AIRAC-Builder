@@ -1,0 +1,33 @@
+# Tests du projet
+
+Toutes les suites sont versionnées ici (auparavant elles vivaient hors du dépôt).
+
+## Python
+
+Prérequis : environnement du projet (`.venv`), dépendances de `requirements.txt`.
+Certaines suites utilisent les PDF `airac.pdf` / `airac2.pdf` présents à la racine
+du projet (fichiers volumineux, non versionnés).
+
+```bash
+.venv/bin/python tests/test_volumes.py        # registre des volumes eAIP
+.venv/bin/python tests/test_base_engine.py    # moteur base de référence
+.venv/bin/python tests/test_base_api.py       # API base (import, merge, comparaison)
+.venv/bin/python tests/test_tags.py           # système de tags
+.venv/bin/python tests/test_cache_regress.py  # cache IA / régénération
+.venv/bin/python tests/test_regen.py          # régénération de synthèses
+.venv/bin/python tests/test_aurora_api.py     # vérification Aurora (import zip, analyse)
+```
+
+## JavaScript (JSDOM)
+
+Prérequis : Node.js, et le serveur de développement en cours d'exécution sur
+`http://127.0.0.1:8000` avec une analyse ouverte (les suites ouvrent la première
+analyse sauvegardée si besoin).
+
+```bash
+cd tests/js
+npm install   # première fois (jsdom)
+node aurora_ui.mjs      # zone Aurora des Relevées (surimpression, traitées, repli)
+node compare_guard.mjs  # garde anti-double-clic de la comparaison ⇄
+node smoke5.mjs         # smoke complet de l'interface (session réelle)
+```

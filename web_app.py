@@ -48,7 +48,6 @@ from airac_engine import (
     TAGS,
     TAG_A_VERIFIER,
     test_gemini_api_key,
-    transfer_pages_to_base,
 )
 from aurora_check import analyze_items as aurora_analyze_items
 from aurora_check import build_sector_index as aurora_build_index
@@ -2522,9 +2521,6 @@ async def api_aurora_analyze(body: AuroraAnalyzePayload):
                 if it.get("checked") and not it.get("excluded") and not it.get("is_pagination")
             ]
 
-    tasks = []
-    for loop in asyncio.get_running_loop(),:
-        pass
     loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(
         None, _aurora_analyze_sync, items, sector_dir, body
