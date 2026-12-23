@@ -60,8 +60,10 @@ jobs:
         shell: pwsh
         run: |
           $env:IVAO_DATA_DIR = Join-Path $env:TEMP "ivao-ci-check"
-          & "dist\IVAO-AIRAC-Builder\IVAO-AIRAC-Builder.exe" --check --port 8765
-          if ($LASTEXITCODE -ne 0) { throw "Smoke test --check en échec (code $LASTEXITCODE)" }
+          # Exe fenêtré (sans console) : l'opérateur & de PowerShell n'attend
+          # pas sa fin de façon fiable ; Start-Process -Wait + ExitCode oui.
+          $p = Start-Process -FilePath "dist\IVAO-AIRAC-Builder\IVAO-AIRAC-Builder.exe" -ArgumentList "--check", "--port", "8765" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Smoke test --check en échec (code $($p.ExitCode))" }
 
       - name: Publier dans la Release
         uses: softprops/action-gh-release@v2
