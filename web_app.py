@@ -71,7 +71,7 @@ STATIC_DIR = BASE_DIR / "static"
 # Version de l'application (a mettre a jour a chaque release, en
 # parallele de CFBundleShortVersionString dans airac_builder.spec).
 # Sert a la detection de nouvelle version cote client (voir _update_info).
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 
 def _resolve_data_dir() -> Path:
