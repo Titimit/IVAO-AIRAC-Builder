@@ -78,5 +78,44 @@ out = subprocess.run(
 check("app_window --check exit 0", out.returncode == 0, out.stderr[-400:])
 check("app_window --check annonce OK", "OK http://127.0.0.1:" in out.stdout, out.stdout[-200:])
 
+# --- identité d'instance : jamais mélanger app packagée et serveur dev ---
+import app_window
+
+status_payload = web_app.get_status()
+check(
+    "status expose packaged (False en dev)",
+    status_payload.get("packaged") is False,
+    str(status_payload.get("packaged")),
+)
+check(
+    "status expose data_dir",
+    status_payload.get("data_dir") == str(web_app.DATA_DIR),
+    str(status_payload.get("data_dir")),
+)
+own_packaged = bool(getattr(sys, "frozen", False))
+check(
+    "instance identique (type + version) réutilisable",
+    app_window._is_reusable_instance(
+        {"packaged": own_packaged, "version": web_app.APP_VERSION}
+    ),
+)
+check(
+    "instance dev/packagée différente refusée",
+    not app_window._is_reusable_instance(
+        {"packaged": not own_packaged, "version": web_app.APP_VERSION}
+    ),
+)
+check(
+    "instance d'une autre version refusée",
+    not app_window._is_reusable_instance(
+        {"packaged": own_packaged, "version": "0.0.0"}
+    ),
+)
+check(
+    "aucune instance refusée",
+    not app_window._is_reusable_instance(None)
+    and not app_window._is_reusable_instance({}),
+)
+
 print(f"\n{PASS} ok, {FAIL} échec(s)")
 sys.exit(1 if FAIL else 0)

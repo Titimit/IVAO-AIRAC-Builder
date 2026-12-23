@@ -23,15 +23,38 @@ import uvicorn
 import web_app
 
 
-def _status_ok(port: int) -> bool:
+def _fetch_status(port: int):
+    """Statut JSON du serveur sur `port`, ou None si rien ne répond."""
     try:
         with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/api/status", timeout=1.0
         ) as response:
-            json.loads(response.read())
-            return response.status == 200
+            if response.status != 200:
+                return None
+            return json.loads(response.read())
     except Exception:
+        return None
+
+
+def _status_ok(port: int) -> bool:
+    return _fetch_status(port) is not None
+
+
+def _is_reusable_instance(info) -> bool:
+    """True si le serveur joignable est une instance de la même famille.
+
+    L'app packagée (téléchargée) ne doit jamais ouvrir sa fenêtre sur le
+    serveur de développement lancé depuis le dépôt (python web_app.py) :
+    ni la même version, ni le même dossier de données. Symétriquement,
+    l'app dev n'écrase pas une app packagée déjà ouverte.
+    """
+    if not info:
         return False
+    return (
+        bool(info.get("packaged", False))
+        == bool(getattr(sys, "frozen", False))
+        and info.get("version") == web_app.APP_VERSION
+    )
 
 
 def _wait_ready(port: int, attempts: int = 60) -> bool:
@@ -78,9 +101,18 @@ def main() -> int:
     server = None
     thread = None
 
-    if _status_ok(port):
+    existing = _fetch_status(port)
+    if _is_reusable_instance(existing):
         print(f"Instance existante détectée sur le port {port}.")
     else:
+        if existing:
+            print(
+                f"Instance différente sur le port {port} "
+                f"(version {existing.get('version')}, "
+                f"packagée : {existing.get('packaged')}, "
+                f"données : {existing.get('data_dir')}) — "
+                "démarrage d'une instance séparée."
+            )
         port = web_app.find_free_port(port)
         server, thread = _start_server(port)
         owned = True
