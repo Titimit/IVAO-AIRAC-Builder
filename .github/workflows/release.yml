@@ -42,6 +42,7 @@ jobs:
           mkdir -p dist/dmg-staging
           cp -R "dist/IVAO AIRAC Builder.app" dist/dmg-staging/
           ln -s /Applications dist/dmg-staging/Applications
+          cp GUIDE-INSTALLATION.md dist/dmg-staging/
           hdiutil create -volname "IVAO AIRAC Builder" -srcfolder dist/dmg-staging -ov -format UDZO "dist/IVAO-AIRAC-Builder.dmg"
 
       - name: Smoke test (macOS)
@@ -53,7 +54,7 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm airac_builder.spec
-          Compress-Archive -Path dist/IVAO-AIRAC-Builder -DestinationPath dist/IVAO-AIRAC-Builder-windows.zip
+          Compress-Archive -Path dist/IVAO-AIRAC-Builder, GUIDE-INSTALLATION.md -DestinationPath dist/IVAO-AIRAC-Builder-windows.zip
 
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
@@ -69,4 +70,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact }}
-          generate_release_notes: true
+          generate_release_notes: ${{ matrix.os == 'macos-latest' }}

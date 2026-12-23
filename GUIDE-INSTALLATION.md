@@ -34,6 +34,24 @@ open "dist/IVAO AIRAC Builder.app"            # lance directement
 # ou : ouvrir dist/IVAO-AIRAC-Builder.dmg puis glisser l'app vers Applications
 ```
 
+## ⚠️ Premier lancement : macOS / Windows bloquent l'app ?
+
+L'application n'est **pas signée numériquement** (ni notarisation Apple, ni certificat Windows), donc les deux systèmes affichent un avertissement au **premier** lancement. C'est normal pour une app indépendante — il suffit de confirmer une fois :
+
+**macOS**
+
+1. Faites un **clic droit** sur « IVAO AIRAC Builder » → **Ouvrir** → confirmez **Ouvrir**.
+2. Si macOS refuse encore (« l'app est endommagée ») : ouvrez **Réglages Système → Confidentialité et sécurité**, puis cliquez **« Ouvrir quand même »**.
+3. En dernier recours (dans un Terminal) : `xattr -dr com.apple.quarantine "/Applications/IVAO AIRAC Builder.app"`
+
+**Windows**
+
+1. Sur l'écran bleu « Windows a protégé votre PC », cliquez **Plus d'informations** → **Exécuter quand même**.
+2. Si besoin : clic droit sur l'exe → **Propriétés** → cochez **Débloquer** → OK.
+3. Si Defender l'a mis en quarantaine : *Sécurité Windows → Protection contre les virus et menaces → Historique de protection → Restaurer*.
+
+Ensuite, l'app se lance normalement — et vos données (base, analyses) sont conservées à chaque mise à jour.
+
 ## Premier lancement : vos tests rapides
 
 1. La fenêtre s'ouvre (1400×900). Les **analyses sauvegardées** de votre
