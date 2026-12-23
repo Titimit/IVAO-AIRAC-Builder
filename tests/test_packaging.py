@@ -1,0 +1,82 @@
+"""Tests — préparation fenêtrage : dossier de données, port libre, --check."""
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import web_app
+
+PASS = 0
+FAIL = 0
+
+
+def check(label, condition, detail=""):
+    global PASS, FAIL
+    if condition:
+        PASS += 1
+        print(f"  ok  {label}")
+    else:
+        FAIL += 1
+        print(f"FAIL  {label} {detail}")
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# --- résolution du dossier de données (processus séparé, env contrôlé) ---
+def data_dir_under(env_extra):
+    env = dict(os.environ)
+    env.pop("IVAO_DATA_DIR", None)
+    env.update(env_extra)
+    out = subprocess.run(
+        [sys.executable, "-c", "import web_app; print(web_app.DATA_DIR)"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    return Path(out.stdout.strip().splitlines()[-1])
+
+
+tmp_data = Path("/tmp/packaging_data_test")
+if tmp_data.exists():
+    shutil.rmtree(tmp_data)
+resolved = data_dir_under({"IVAO_DATA_DIR": str(tmp_data)})
+check("IVAO_DATA_DIR respecté", resolved == tmp_data, str(resolved))
+check("dossier de données créé avec .sessions", (tmp_data / ".sessions").is_dir())
+
+legacy = data_dir_under({})
+check(
+    "résolution par défaut (projet existant ou dossier OS)",
+    legacy.is_absolute() and (legacy / ".sessions").is_dir(),
+    str(legacy),
+)
+
+# --- port libre ---
+free = web_app.find_free_port(0)
+check("port libre attribué", 0 < free < 65536, str(free))
+with socket.socket() as blocker:
+    blocker.bind(("127.0.0.1", 0))
+    busy_port = blocker.getsockname()[1]
+    other = web_app.find_free_port(busy_port)
+    check("port occupé évité", other != busy_port, f"{busy_port} -> {other}")
+
+# --- app_window --check (démarre le serveur, vérifie, arrête) ---
+out = subprocess.run(
+    [sys.executable, str(ROOT / "app_window.py"), "--check", "--port", str(free)],
+    cwd=ROOT,
+    capture_output=True,
+    text=True,
+    timeout=90,
+)
+check("app_window --check exit 0", out.returncode == 0, out.stderr[-400:])
+check("app_window --check annonce OK", "OK http://127.0.0.1:" in out.stdout, out.stdout[-200:])
+
+print(f"\n{PASS} ok, {FAIL} échec(s)")
+sys.exit(1 if FAIL else 0)

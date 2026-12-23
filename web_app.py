@@ -5,6 +5,7 @@ import os
 import pymupdf
 import re
 import shutil
+import sys
 import threading
 import time
 import uuid
@@ -66,17 +67,96 @@ from volumes import (
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
-SESSIONS_DIR = BASE_DIR / ".sessions"
+
+
+def _resolve_data_dir() -> Path:
+    """Dossier de données persistant (base, sessions, configs, cache…).
+
+    Ordre de résolution :
+    1. variable d'environnement ``IVAO_DATA_DIR`` ;
+    2. le dossier du projet s'il contient déjà des données (migration
+       douce : comportement strictement inchangé en développement) —
+       ignoré en mode packagé (``sys.frozen``), le bundle étant en
+       lecture seule ;
+    3. le dossier standard de l'OS (Application Support / %APPDATA%…).
+    """
+    override = os.environ.get("IVAO_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+
+    if not getattr(sys, "frozen", False):
+        for marker in ("base", ".sessions", ".env"):
+            if (BASE_DIR / marker).exists():
+                return BASE_DIR
+
+    if sys.platform == "darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / "IVAO-AIRAC-Builder"
+        )
+    if sys.platform.startswith("win"):
+        appdata = os.environ.get("APPDATA") or str(Path.home())
+        return Path(appdata) / "IVAO-AIRAC-Builder"
+    return Path.home() / ".local" / "share" / "ivao-airac-builder"
+
+
+DATA_DIR = _resolve_data_dir()
+SESSIONS_DIR = DATA_DIR / ".sessions"
 ANALYSES_DIR = SESSIONS_DIR / "analyses"
 CATALOG_FILE = SESSIONS_DIR / "catalog.json"
 LEGACY_SESSION_FILE = SESSIONS_DIR / "last_session.json"
-CACHE_IA_FILE = BASE_DIR / "cache_ia_airac.json"
-BASE_STORE = BASE_DIR / "base"
-LEGACY_BASE_STORE = BASE_DIR / "base"
-VOLUMES_FILE = BASE_DIR / VOLUMES_FILE_NAME
+CACHE_IA_FILE = DATA_DIR / "cache_ia_airac.json"
+BASE_STORE = DATA_DIR / "base"
+LEGACY_BASE_STORE = DATA_DIR / "base"
+VOLUMES_FILE = DATA_DIR / VOLUMES_FILE_NAME
 
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 SESSIONS_DIR.mkdir(exist_ok=True)
 ANALYSES_DIR.mkdir(exist_ok=True)
+
+
+def _seed_default_configs() -> None:
+    """Copie les configs livrées avec l'app vers le dossier de données.
+
+    Sans effet en développement (les deux dossiers sont identiques) :
+    seuls les fichiers absents du dossier de données sont amorcés,
+    jamais écrasés ensuite.
+    """
+    if DATA_DIR == BASE_DIR:
+        return
+    for name in (
+        "aerodromes_militaires.txt",
+        "chapitres_exclus.txt",
+        "donnees_exclues.txt",
+        VOLUMES_FILE_NAME,
+    ):
+        source = BASE_DIR / name
+        target = DATA_DIR / name
+        if not target.exists() and source.exists():
+            try:
+                shutil.copyfile(source, target)
+            except Exception:
+                pass
+
+
+_seed_default_configs()
+
+
+def find_free_port(preferred: int = 8000) -> int:
+    """Port libre sur 127.0.0.1 : le préféré s'il est disponible, sinon un
+    port libre attribué par le système."""
+    import socket
+
+    for candidate in (preferred, 0):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", candidate))
+                return int(sock.getsockname()[1])
+            except OSError:
+                continue
+    return preferred
 
 
 def known_base_stores() -> list[Path]:
@@ -180,13 +260,13 @@ def public_session(session: dict) -> dict:
 # =============================================================================
 
 def load_volume_registry() -> list[dict]:
-    return load_volumes(BASE_DIR)
+    return load_volumes(DATA_DIR)
 
 
 def resolve_volume_strict(volume_id: str | None = None) -> dict:
     """Volume demandé — 400 explicite si l'identifiant est inconnu."""
     try:
-        return resolve_volume(BASE_DIR, volume_id, load_volume_registry())
+        return resolve_volume(DATA_DIR, volume_id, load_volume_registry())
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
 
@@ -196,7 +276,7 @@ def resolve_session_volume(session: dict) -> dict:
     registry = load_volume_registry()
     try:
         return resolve_volume(
-            BASE_DIR, volume_id_from_session(session), registry
+            DATA_DIR, volume_id_from_session(session), registry
         )
     except ValueError:
         return default_volume(registry)
@@ -213,7 +293,7 @@ def base_store_for_volume(volume: dict) -> Path:
         return BASE_STORE
     if BASE_STORE != LEGACY_BASE_STORE:
         return BASE_STORE / volume["id"]
-    return BASE_DIR / str(volume["base_dir"])
+    return DATA_DIR / str(volume["base_dir"])
 
 
 def base_store_for_id(volume_id: str | None = None) -> Path:
@@ -360,10 +440,10 @@ def config_snapshot(volume_id: str | None = None) -> dict:
     """
     volume = resolve_volume_strict(volume_id)
     military_oaci = sorted(
-        load_military_oaci(BASE_DIR, volume["id"])
+        load_military_oaci(DATA_DIR, volume["id"])
     )
-    excluded_chapters = load_excluded_chapters(BASE_DIR, volume["id"])
-    excluded_data_rules = load_excluded_data_rules(BASE_DIR, volume["id"])
+    excluded_chapters = load_excluded_chapters(DATA_DIR, volume["id"])
+    excluded_data_rules = load_excluded_data_rules(DATA_DIR, volume["id"])
     return {
         "volume_id": volume["id"],
         "volume_label": volume["label"],
@@ -383,7 +463,7 @@ def annotate_item_states(session: dict) -> None:
     """Complète les champs de suivi manuel/auto des éléments extrait."""
     try:
         military_oaci = load_military_oaci(
-            Path(str(session.get("project_dir") or BASE_DIR)),
+            Path(str(session.get("project_dir") or DATA_DIR)),
             volume_id_from_session(session),
         )
     except Exception:
@@ -894,7 +974,7 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
                 Path(previous["pdf_path"]),
                 session_id=analysis_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
-                project_dir=BASE_DIR,
+                project_dir=DATA_DIR,
                 volume_id=volume_id,
             )
             empty_message = empty_bulletin_message(session)
@@ -925,7 +1005,7 @@ def reanalyze(analysis_id: str, body: ReanalyzePayload):
             if body.use_ai:
                 session = run_ai_enrichment(
                     session,
-                    project_dir=BASE_DIR,
+                    project_dir=DATA_DIR,
                     on_progress=lambda p, m: set_job(progress=p, message=m),
                     start_pct=45,
                 )
@@ -971,7 +1051,7 @@ async def analyze_pdf(
                 saved_pdf,
                 session_id=analysis_id,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
-                project_dir=BASE_DIR,
+                project_dir=DATA_DIR,
                 volume_id=volume["id"],
             )
             empty_message = empty_bulletin_message(session)
@@ -995,7 +1075,7 @@ async def analyze_pdf(
             if use_ai:
                 session = run_ai_enrichment(
                     session,
-                    project_dir=BASE_DIR,
+                    project_dir=DATA_DIR,
                     on_progress=lambda p, m: set_job(progress=p, message=m),
                     start_pct=45,
                 )
@@ -1022,7 +1102,7 @@ def retry_ai():
         try:
             updated = run_ai_enrichment(
                 CURRENT_SESSION,
-                project_dir=BASE_DIR,
+                project_dir=DATA_DIR,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 start_pct=10,
             )
@@ -1217,7 +1297,7 @@ def regenerate_item(uid: str):
     try:
         new_summary = regenerate_item_summary(
             target,
-            project_dir=BASE_DIR,
+            project_dir=DATA_DIR,
             volume_id=volume_id_from_session(session),
         )
     except Exception as err:
@@ -1461,7 +1541,7 @@ async def api_base_import(
         )
 
     safe_name = Path(file.filename).name
-    tmp_pdf = BASE_DIR / f".base_import_{uuid.uuid4().hex}.pdf"
+    tmp_pdf = DATA_DIR / f".base_import_{uuid.uuid4().hex}.pdf"
     tmp_pdf.write_bytes(await file.read())
 
     set_job(running=True, progress=1, message="Préparation de l'import de la base...", error=None)
@@ -1879,7 +1959,7 @@ def compare_item(uid: str):
         try:
             new_summary = compare_item_to_base(
                 target,
-                project_dir=BASE_DIR,
+                project_dir=DATA_DIR,
                 base_text=base_text,
                 base_image=base_image,
                 new_image=new_image,
@@ -1935,9 +2015,9 @@ def compare_item(uid: str):
 # PARAMÈTRES (panneau Paramètres du menu de démarrage)
 # =============================================================================
 
-CONFIG_DIR = BASE_DIR
-ENV_FILE = BASE_DIR / ".env"
-SETTINGS_PREFS_FILE = BASE_DIR / "parametres.json"
+CONFIG_DIR = DATA_DIR
+ENV_FILE = DATA_DIR / ".env"
+SETTINGS_PREFS_FILE = DATA_DIR / "parametres.json"
 
 CONFIG_KINDS = {
     "militaires": {
@@ -2213,7 +2293,7 @@ def api_settings_ai_key_put(body: AiKeyPayload):
 # VÉRIFICATION AURORA (onglet Relevées — import zip, snapshots, analyse)
 # =============================================================================
 
-AURORA_IMPORTS_DIR = BASE_DIR / ".aurora_imports"
+AURORA_IMPORTS_DIR = DATA_DIR / ".aurora_imports"
 AURORA_MAX_ZIP_BYTES = 100 * 1024 * 1024
 AURORA_MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
 AURORA_MAX_ENTRIES = 20000
@@ -2324,7 +2404,7 @@ def _aurora_analyze_sync(items: list, sector_dir: Path, payload: AuroraAnalyzePa
     return aurora_analyze_items(
         items,
         index,
-        project_dir=BASE_DIR,
+        project_dir=DATA_DIR,
         use_ai=bool(payload.use_ai),
     )
 
@@ -2541,8 +2621,9 @@ def api_settings_ai_key_test(body: AiKeyPayload):
 
 
 if __name__ == "__main__":
-    url = "http://127.0.0.1:8000"
+    port = find_free_port(8000)
+    url = f"http://127.0.0.1:{port}"
     print(f"\n>>> IVAO AIRAC Builder lancé sur : {url}")
     print(">>> Ferme ce terminal (ou Ctrl+C) pour arrêter l'application.\n")
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
