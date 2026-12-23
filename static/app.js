@@ -3778,6 +3778,15 @@ function setupGlobalSearch() {
     }
   );
 
+  /* Recliquer la barre rouvre le panneau même si elle gardait le focus
+     (ex. après Échap) : sinon aucun événement focus ne se déclenche. */
+  input.addEventListener(
+    "click",
+    () => {
+      openGlobalSearchPanel();
+    }
+  );
+
   input.addEventListener(
     "input",
     () => {
@@ -4529,6 +4538,13 @@ function openGlobalResult(index) {
   }
 
   closeGlobalSearch();
+
+  /* La barre perd le focus : la recliquer ensuite rouvre le panneau
+     via l'événement focus (voir setupGlobalSearch). */
+  const searchInput = $("globalSearchInput");
+  if (searchInput) {
+    searchInput.blur();
+  }
 
   if (result.type === "bulletin") {
     switchTab("overview");
