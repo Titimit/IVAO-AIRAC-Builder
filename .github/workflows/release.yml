@@ -1,0 +1,72 @@
+name: Release
+
+# Déclenché par un tag de version (ex. v1.2.1) : construit les bundles
+# macOS (.dmg) et Windows (.zip), lance le smoke test --check sur chacun,
+# puis publie le tout dans la Release GitHub correspondante.
+# Voir RELEASING.md pour le processus complet.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: dist/IVAO-AIRAC-Builder.dmg
+          - os: windows-latest
+            artifact: dist/IVAO-AIRAC-Builder-windows.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Construire le bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --noconfirm airac_builder.spec
+          rm -rf dist/dmg-staging
+          mkdir -p dist/dmg-staging
+          cp -R "dist/IVAO AIRAC Builder.app" dist/dmg-staging/
+          ln -s /Applications dist/dmg-staging/Applications
+          hdiutil create -volname "IVAO AIRAC Builder" -srcfolder dist/dmg-staging -ov -format UDZO "dist/IVAO-AIRAC-Builder.dmg"
+
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: IVAO_DATA_DIR="$(mktemp -d)" dist/IVAO-AIRAC-Builder/IVAO-AIRAC-Builder --check --port 8765
+
+      - name: Construire le bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm airac_builder.spec
+          Compress-Archive -Path dist/IVAO-AIRAC-Builder -DestinationPath dist/IVAO-AIRAC-Builder-windows.zip
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:IVAO_DATA_DIR = Join-Path $env:TEMP "ivao-ci-check"
+          # Exe fenêtré (sans console) : l'opérateur & de PowerShell n'attend
+          # pas sa fin de façon fiable ; Start-Process -Wait + ExitCode oui.
+          $p = Start-Process -FilePath "dist\IVAO-AIRAC-Builder\IVAO-AIRAC-Builder.exe" -ArgumentList "--check", "--port", "8765" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Smoke test --check en échec (code $($p.ExitCode))" }
+
+      - name: Publier dans la Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact }}
+          generate_release_notes: true
