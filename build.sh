@@ -29,6 +29,22 @@ EXE="dist/IVAO-AIRAC-Builder/IVAO-AIRAC-Builder"
 echo ">>> Smoke test du bundle (--check)…"
 IVAO_DATA_DIR="$(mktemp -d)" "$EXE" --check --port 8765
 
+if [ "$(uname)" = "Darwin" ] && [ -d "dist/IVAO AIRAC Builder.app" ]; then
+    echo ">>> Création du .dmg d'installation…"
+    rm -rf dist/dmg-staging
+    mkdir -p dist/dmg-staging
+    cp -R "dist/IVAO AIRAC Builder.app" dist/dmg-staging/
+    ln -s /Applications dist/dmg-staging/Applications
+    hdiutil create -volname "IVAO AIRAC Builder" -srcfolder dist/dmg-staging -ov -format UDZO "dist/IVAO-AIRAC-Builder.dmg" >/dev/null
+    rm -rf dist/dmg-staging
+fi
+
 echo ""
 echo "Bundle prêt : dist/IVAO-AIRAC-Builder/"
-echo "Lancement : dist/IVAO-AIRAC-Builder/IVAO-AIRAC-Builder"
+if [ "$(uname)" = "Darwin" ]; then
+    echo "Application : dist/IVAO AIRAC Builder.app"
+    echo "Installeur .dmg : dist/IVAO-AIRAC-Builder.dmg (glisser-déposer vers Applications)"
+    echo "Ou double-cliquez installer.command pour installer dans /Applications."
+else
+    echo "Lancement : dist/IVAO-AIRAC-Builder/IVAO-AIRAC-Builder"
+fi

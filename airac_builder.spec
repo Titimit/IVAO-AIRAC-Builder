@@ -7,21 +7,27 @@ embarquées ; au premier lancement, les configs sont amorcées dans le
 dossier de données de l'utilisateur (voir _seed_default_configs dans
 web_app.py) — jamais écrasées ensuite.
 
-Étape 2 : console=True pour pouvoir valider le bundle en ligne de commande
-(``--check``). L'étape 3 basculera en mode fenêtré (.app macOS / sans
-console Windows) avec l'icône.
+Étape 3 (finitions) : mode fenêtré — pas de console (Mac : bundle .app
+« IVAO AIRAC Builder.app » avec icône ; Windows : exe sans console).
+Le mode console reste accessible en développement via ``python web_app.py``.
+Le smoke test intégré au build (``--check``) passe par l'exécutable du
+dossier onedir, qui garde une sortie standard quand on le lance depuis
+un terminal.
 """
 
 import sys
 
 from PyInstaller.utils.hooks import collect_submodules
 
+IS_MAC = sys.platform == "darwin"
+IS_WIN = sys.platform.startswith("win")
+
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("multipart")
 
 # pywebview charge son backend selon la plateforme au moment du démarrage.
-if sys.platform == "darwin":
+if IS_MAC:
     hiddenimports += ["webview.platforms.cocoa"]
-elif sys.platform.startswith("win"):
+elif IS_WIN:
     hiddenimports += ["webview.platforms.winforms"]
 elif sys.platform.startswith("linux"):
     hiddenimports += ["webview.platforms.gtk"]
@@ -57,12 +63,13 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon="assets/icon.ico" if IS_WIN else None,
 )
 
 coll = COLLECT(
@@ -74,3 +81,21 @@ coll = COLLECT(
     upx_exclude=[],
     name="IVAO-AIRAC-Builder",
 )
+
+if IS_MAC:
+    app = BUNDLE(
+        coll,
+        name="IVAO AIRAC Builder.app",
+        icon="assets/icon.icns",
+        bundle_identifier="com.titimit.ivaoairacbuilder",
+        info_plist={
+            "CFBundleDisplayName": "IVAO AIRAC Builder",
+            "CFBundleName": "IVAO AIRAC Builder",
+            "CFBundleShortVersionString": "1.2.0",
+            "CFBundleVersion": "1.2.0",
+            "NSHighResolutionCapable": True,
+            # La webview charge l'API locale en http://127.0.0.1 — autoriser
+            # le réseau local en clair (localhost).
+            "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        },
+    )

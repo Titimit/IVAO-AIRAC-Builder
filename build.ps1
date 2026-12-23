@@ -21,6 +21,9 @@ $Exe = "dist\IVAO-AIRAC-Builder\IVAO-AIRAC-Builder.exe"
 Write-Host ">>> Smoke test du bundle (--check)…"
 $env:IVAO_DATA_DIR = Join-Path $env:TEMP "ivao-build-check"
 & $Exe --check --port 8765
+# Exe fenêtré (sans console) : la sortie standard peut être silencieuse,
+# on juge donc sur le code de retour.
+if ($LASTEXITCODE -ne 0) { throw "Smoke test --check en échec (code $LASTEXITCODE)" }
 
 Write-Host ""
 Write-Host "Bundle prêt : dist\IVAO-AIRAC-Builder\"
