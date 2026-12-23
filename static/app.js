@@ -817,6 +817,34 @@ function maybeShowUpdateBanner(status) {
   }
 }
 
+function initSplashScreen() {
+  /* Écran de lancement : fondu du logo (~1,5 s au total), clic pour
+     passer immédiatement. Retiré du DOM après le fondu sortant. */
+  const splash = document.getElementById("splashScreen");
+  if (!splash) {
+    return;
+  }
+  let dismissed = false;
+  const dismissSplash = () => {
+    if (dismissed) {
+      return;
+    }
+    dismissed = true;
+    splash.classList.add("is-hidden");
+    window.setTimeout(() => splash.remove(), 480);
+  };
+  let reduceMotion = false;
+  try {
+    reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) {
+    reduceMotion = false;
+  }
+  window.setTimeout(dismissSplash, reduceMotion ? 250 : 1500);
+  splash.addEventListener("click", dismissSplash);
+}
+
 async function checkForUpdate() {
   try {
     const response = await fetch("/api/status");
@@ -841,6 +869,7 @@ async function checkForUpdate() {
 }
 
 async function init() {
+  initSplashScreen();
   setupHomeEvents();
   setupBaseEvents();
   setupMergeEvents();
