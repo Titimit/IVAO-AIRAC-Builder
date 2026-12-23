@@ -12,7 +12,7 @@
 
   <link
     rel="stylesheet"
-    href="/static/style.css?v=vol1-11"
+    href="/static/style.css?v=vol1-13"
   />
 </head>
 
@@ -395,6 +395,37 @@
             step="1"
             value="24"
           />
+        </div>
+      </div>
+
+      <!-- RACCOURCIS CLAVIER -->
+      <h3 class="settings-section-title">
+        Raccourcis clavier
+      </h3>
+
+      <div class="settings-card">
+        <div class="settings-row-help">
+          Clique sur une touche pour la modifier, puis appuie sur
+          la combinaison souhaitée (Échap pour annuler). Les
+          raccourcis simples ne s'activent pas pendant la saisie
+          de texte.
+        </div>
+
+        <div id="shortcutsList" class="shortcuts-list"></div>
+
+        <div
+          id="shortcutsMsg"
+          class="shortcuts-msg hidden"
+        ></div>
+
+        <div class="settings-ai-actions">
+          <button
+            id="shortcutsResetBtn"
+            type="button"
+            class="btn btn-ghost-soft"
+          >
+            ↺ Tout réinitialiser
+          </button>
         </div>
       </div>
 
@@ -1731,6 +1762,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-12"></script>
+  <script src="/static/app.js?v=vol1-13"></script>
 </body>
 </html>

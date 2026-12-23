@@ -875,8 +875,10 @@ async function init() {
   setupMergeEvents();
   setupAuroraEvents();
   setupSettingsPanel();
+  setupShortcutsPanel();
 
   await loadSearchLimitPref();
+  await loadShortcutPrefs();
   setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
@@ -7988,6 +7990,413 @@ function renderTagColorsList() {
 }
 
 
+/* ==========================================================================
+   RACCOURCIS CLAVIER PERSONNALISABLES (Paramètres > Raccourcis clavier)
+   ========================================================================== */
+
+const SHORTCUT_ACTIONS = [
+  { id: "check", label: "Cocher / décocher la modification", default: "v" },
+  { id: "exclude", label: "Écarter la modification", default: "x" },
+  { id: "undo", label: "Annuler (restaurer / décocher)", default: "u" },
+  { id: "nextRow", label: "Modification suivante", default: "j" },
+  { id: "prevRow", label: "Modification précédente", default: "k" },
+  { id: "globalSearch", label: "Aller à la recherche globale", default: "mod+k" },
+  { id: "settings", label: "Ouvrir / fermer les Paramètres", default: "mod+," },
+  { id: "help", label: "Afficher les raccourcis (Paramètres)", default: "?" },
+];
+
+let shortcutBindings = {};
+for (const action of SHORTCUT_ACTIONS) {
+  shortcutBindings[action.id] = action.default;
+}
+let capturingShortcutAction = null;
+
+function shortcutTokenFromEvent(event) {
+  if (!event || !event.key) {
+    return null;
+  }
+  if (["Control", "Meta", "Shift", "Alt", "AltGraph", "CapsLock"].includes(event.key)) {
+    return null;
+  }
+  let key = event.key === " " ? "espace" : event.key.toLowerCase();
+  const parts = [];
+  if (event.metaKey || event.ctrlKey) {
+    parts.push("mod");
+  }
+  /* Shift n'est significatif que pour les touches alphanumériques ou
+     nommées : pour un signe (« ? », « , »), le caractère produit
+     encode déjà l'état de Shift selon le clavier (AZERTY/QWERTY). */
+  if (event.shiftKey && (/^[a-z0-9]$/.test(key) || key.length > 1)) {
+    parts.push("shift");
+  }
+  if (event.altKey) {
+    parts.push("alt");
+  }
+  parts.push(key);
+  return parts.join("+");
+}
+
+function formatShortcut(token) {
+  if (!token) {
+    return "Aucun";
+  }
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  if (token === "+") {
+    return "+";
+  }
+  const keyLabels = {
+    espace: "Espace",
+    enter: "Entrée",
+    escape: "Échap",
+    arrowup: "↑",
+    arrowdown: "↓",
+    arrowleft: "←",
+    arrowright: "→",
+    backspace: "⌫",
+    delete: "Suppr",
+    tab: "Tab",
+    home: "Home",
+    end: "Fin",
+    pageup: "Pg.↑",
+    pagedown: "Pg.↓",
+  };
+  const formatted = token.split("+").map((part) => {
+    if (part === "mod") return isMac ? "⌘" : "Ctrl";
+    if (part === "shift") return isMac ? "⇧" : "Shift";
+    if (part === "alt") return isMac ? "⌥" : "Alt";
+    if (keyLabels[part]) return keyLabels[part];
+    return part.toUpperCase();
+  });
+  return formatted.join(isMac ? "" : "+");
+}
+
+async function loadShortcutPrefs() {
+  try {
+    const response = await fetch("/api/settings");
+    const prefs = await response.json().catch(() => ({}));
+    if (
+      response.ok &&
+      prefs &&
+      typeof prefs.shortcuts === "object" &&
+      prefs.shortcuts
+    ) {
+      for (const action of SHORTCUT_ACTIONS) {
+        const saved = prefs.shortcuts[action.id];
+        if (typeof saved === "string" && saved.trim()) {
+          shortcutBindings[action.id] = saved.trim().toLowerCase();
+        }
+      }
+    }
+  } catch (error) {
+    console.error(error);
+  }
+  renderShortcutsList();
+}
+
+async function saveShortcutPrefs() {
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        search_limit: searchLimit,
+        shortcuts: { ...shortcutBindings },
+      }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+function showShortcutsMsg(text) {
+  const el = $("shortcutsMsg");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove("hidden");
+}
+
+function hideShortcutsMsg() {
+  const el = $("shortcutsMsg");
+  if (el) el.classList.add("hidden");
+}
+
+function renderShortcutsList() {
+  const list = $("shortcutsList");
+  if (!list) return;
+  list.innerHTML = SHORTCUT_ACTIONS.map((action) => {
+    const capturing = capturingShortcutAction === action.id;
+    const label = capturing
+      ? "Appuyez sur une touche…"
+      : formatShortcut(shortcutBindings[action.id]);
+    return `
+      <div class="shortcut-row">
+        <span class="shortcut-label">${esc(action.label)}</span>
+        <span class="shortcut-actions">
+          <button type="button" class="shortcut-zone${capturing ? " is-capturing" : ""}" data-shortcut-action="${action.id}">${esc(label)}</button>
+          <button type="button" class="shortcut-reset" data-shortcut-reset="${action.id}" title="Revenir à la touche par défaut (${esc(formatShortcut(action.default))})" aria-label="Réinitialiser : ${esc(action.label)}">↺</button>
+        </span>
+      </div>`;
+  }).join("");
+}
+
+function startShortcutCapture(actionId) {
+  capturingShortcutAction = actionId;
+  hideShortcutsMsg();
+  renderShortcutsList();
+  const zone = document.querySelector(
+    `[data-shortcut-action="${actionId}"]`
+  );
+  if (zone) {
+    zone.focus({ preventScroll: true });
+  }
+}
+
+function cancelShortcutCapture() {
+  if (!capturingShortcutAction) return;
+  capturingShortcutAction = null;
+  renderShortcutsList();
+}
+
+function isTypingElement(el) {
+  return Boolean(
+    el &&
+      (el.isContentEditable === true ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName || ""))
+  );
+}
+
+function isElementVisible(id) {
+  const el = $(id);
+  return Boolean(el && !el.classList.contains("hidden"));
+}
+
+function setupShortcutsPanel() {
+  const list = $("shortcutsList");
+  if (list) {
+    list.addEventListener("click", async (event) => {
+      const resetButton = event.target.closest("[data-shortcut-reset]");
+      if (resetButton) {
+        const action = SHORTCUT_ACTIONS.find(
+          (a) => a.id === resetButton.dataset.shortcutReset
+        );
+        if (action) {
+          capturingShortcutAction = null;
+          shortcutBindings[action.id] = action.default;
+          hideShortcutsMsg();
+          renderShortcutsList();
+          await saveShortcutPrefs();
+        }
+        return;
+      }
+      const zone = event.target.closest("[data-shortcut-action]");
+      if (zone) {
+        startShortcutCapture(zone.dataset.shortcutAction);
+      }
+    });
+  }
+
+  const resetAll = $("shortcutsResetBtn");
+  if (resetAll) {
+    resetAll.addEventListener("click", async () => {
+      capturingShortcutAction = null;
+      for (const action of SHORTCUT_ACTIONS) {
+        shortcutBindings[action.id] = action.default;
+      }
+      hideShortcutsMsg();
+      renderShortcutsList();
+      await saveShortcutPrefs();
+    });
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (
+      capturingShortcutAction &&
+      !event.target.closest("#shortcutsList")
+    ) {
+      cancelShortcutCapture();
+    }
+  });
+
+  document.addEventListener("keydown", handleShortcutKeys, true);
+  renderShortcutsList();
+}
+
+function handleShortcutKeys(event) {
+  if (capturingShortcutAction) {
+    if (!isElementVisible("settingsPanel")) {
+      capturingShortcutAction = null;
+      renderShortcutsList();
+    } else {
+      if (
+        event.key === "Escape" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelShortcutCapture();
+        return;
+      }
+      const captureToken = shortcutTokenFromEvent(event);
+      if (!captureToken) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const actionId = capturingShortcutAction;
+      const conflict = SHORTCUT_ACTIONS.find(
+        (a) =>
+          a.id !== actionId && shortcutBindings[a.id] === captureToken
+      );
+      capturingShortcutAction = null;
+      if (conflict) {
+        showShortcutsMsg(
+          `« ${formatShortcut(captureToken)} » est déjà utilisée pour « ${conflict.label} ».`
+        );
+        renderShortcutsList();
+        return;
+      }
+      shortcutBindings[actionId] = captureToken;
+      hideShortcutsMsg();
+      renderShortcutsList();
+      void saveShortcutPrefs();
+      return;
+    }
+  }
+
+  const token = shortcutTokenFromEvent(event);
+  if (!token) {
+    return;
+  }
+  const action = SHORTCUT_ACTIONS.find(
+    (a) => shortcutBindings[a.id] === token
+  );
+  if (!action) {
+    return;
+  }
+
+  /* Dialogue modal ouvert : aucun raccourci (Échap reste aux dialogues). */
+  if (
+    isElementVisible("dialogBackdrop") ||
+    isElementVisible("auroraModalBackdrop")
+  ) {
+    return;
+  }
+
+  const settingsOpen = isElementVisible("settingsPanel");
+  if (
+    settingsOpen &&
+    !["settings", "help"].includes(action.id)
+  ) {
+    return;
+  }
+
+  /* Touches simples inactives pendant la saisie ; les combinaisons
+     avec modificateur restent actives. Un bouton qui a le focus
+     (après un clic souris) ne bloque pas les touches simples. */
+  if (!token.includes("+")) {
+    if (
+      isTypingElement(document.activeElement) ||
+      isTypingElement(event.target)
+    ) {
+      return;
+    }
+  }
+
+  /* Touche maintenue : pas de bascule en boucle (la navigation J/K,
+     comme les flèches, peut se répéter). */
+  if (
+    event.repeat &&
+    !["nextRow", "prevRow"].includes(action.id)
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  runShortcutAction(action.id);
+}
+
+function getSelectedShortcutItem() {
+  if (!sessionData || !selectedUid) {
+    return null;
+  }
+  return (
+    (sessionData.items || []).find(
+      (item) => item.uid === selectedUid
+    ) || null
+  );
+}
+
+function runShortcutAction(actionId) {
+  if (actionId === "globalSearch") {
+    const input = $("globalSearchInput");
+    if (input) {
+      input.focus();
+      openGlobalSearchPanel();
+    }
+    return;
+  }
+
+  if (actionId === "settings") {
+    const panel = $("settingsPanel");
+    if (panel && panel.classList.contains("hidden")) {
+      openSettings();
+    } else {
+      closeSettings();
+    }
+    return;
+  }
+
+  if (actionId === "help") {
+    openSettings();
+    const list = $("shortcutsList");
+    if (list) {
+      list.scrollIntoView?.({ block: "center" });
+    }
+    return;
+  }
+
+  /* Actions sur la modification sélectionnée : espace de travail seul. */
+  if ($("workspaceView").classList.contains("hidden")) {
+    return;
+  }
+
+  if (actionId === "check") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleCheck(item.uid, !item.checked);
+    return;
+  }
+
+  if (actionId === "exclude") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleExclude(item.uid, true);
+    return;
+  }
+
+  if (actionId === "undo") {
+    const item = getSelectedShortcutItem();
+    if (!item) return;
+    if (item.excluded) {
+      void toggleExclude(item.uid, false);
+    } else if (item.checked) {
+      void toggleCheck(item.uid, false);
+    }
+    return;
+  }
+
+  if (actionId === "nextRow") {
+    moveSelection(1);
+    return;
+  }
+
+  if (actionId === "prevRow") {
+    moveSelection(-1);
+  }
+}
+
 async function saveTagColors() {
   const overrides = {};
   for (const tag of AVAILABLE_TAGS) {
@@ -8382,6 +8791,19 @@ function handleKeyboardNavigation(
     return;
   }
 
+  if (
+    moveSelection(
+      event.key === "ArrowDown" ? 1 : -1
+    )
+  ) {
+    event.preventDefault();
+  }
+}
+
+
+/* Déplace la sélection d'une ligne (flèches et raccourcis J/K).
+   Retourne true si une ligne a été sélectionnée. */
+function moveSelection(delta) {
   const rows =
     activeTab === "overview"
       ? bulletinVisibleRows
@@ -8393,10 +8815,8 @@ function handleKeyboardNavigation(
       : selectedUid;
 
   if (!rows.length) {
-    return;
+    return false;
   }
-
-  event.preventDefault();
 
   let index =
     rows.findIndex(
@@ -8406,17 +8826,10 @@ function handleKeyboardNavigation(
 
   if (index < 0) {
     index = 0;
-  } else if (
-    event.key === "ArrowDown"
-  ) {
+  } else {
     index = Math.min(
       rows.length - 1,
-      index + 1
-    );
-  } else {
-    index = Math.max(
-      0,
-      index - 1
+      Math.max(0, index + delta)
     );
   }
 
@@ -8431,6 +8844,8 @@ function handleKeyboardNavigation(
       rows[index]
     );
   }
+
+  return true;
 }
 
 
