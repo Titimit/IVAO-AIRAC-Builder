@@ -194,13 +194,20 @@ check(
 )
 
 # Repli magasin système si la vérification certifi échoue (CA privée).
-_flaky = {"calls": 0, "contexts": []}
+# Échec simulé sur tout appel avec contexte explicite ; seuls les
+# appels du thread principal sont comptés (le thread de
+# rafraîchissement de /api/status peut appeler urlopen pendant la
+# fenêtre de simulation — course rendant le test instable sinon).
+import threading as _threading
+
+_main_ident = _threading.get_ident()
+_flaky = {"contexts": []}
 
 
 def _flaky_urlopen(request, timeout=None, context=None):
-    _flaky["calls"] += 1
-    _flaky["contexts"].append(context)
-    if _flaky["calls"] == 1:
+    if _threading.get_ident() == _main_ident:
+        _flaky["contexts"].append(context)
+    if context is not None:
         raise _urlrequest.URLError(
             _ssl.SSLCertVerificationError(1, "bad cert")
         )
