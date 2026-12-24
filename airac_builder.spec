@@ -22,7 +22,7 @@ from PyInstaller.utils.hooks import collect_submodules
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform.startswith("win")
 
-hiddenimports = collect_submodules("uvicorn") + collect_submodules("multipart")
+hiddenimports = collect_submodules("uvicorn") + collect_submodules("multipart") + ["certifi"]
 
 # pywebview charge son backend selon la plateforme au moment du démarrage.
 if IS_MAC:
@@ -31,6 +31,16 @@ elif IS_WIN:
     hiddenimports += ["webview.platforms.winforms"]
 elif sys.platform.startswith("linux"):
     hiddenimports += ["webview.platforms.gtk"]
+
+# Certificats SSL pour les appels HTTPS depuis le bundle : sinon, sur
+# macOS packagé, la vérification échoue et la détection de mise à
+# jour GitHub ne répond jamais. Voir _ssl_context dans web_app.py.
+try:
+    import certifi as _certifi
+
+    _CERTIFI_DATAS = [(_certifi.where(), "certifi")]
+except Exception:
+    _CERTIFI_DATAS = []
 
 
 a = Analysis(
@@ -43,6 +53,7 @@ a = Analysis(
         ("aerodromes_militaires.txt", "."),
         ("chapitres_exclus.txt", "."),
         ("donnees_exclues.txt", "."),
+        *_CERTIFI_DATAS,
     ],
     hiddenimports=hiddenimports,
     hookspath=[],

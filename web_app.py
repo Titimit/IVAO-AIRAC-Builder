@@ -170,7 +170,8 @@ def find_free_port(preferred: int = 8000) -> int:
 
 _GITHUB_REPO = "Titimit/IVAO-AIRAC-Builder"
 _UPDATE_TTL_SECONDS = 6 * 3600
-_UPDATE_CACHE = {"checked_at": 0.0, "info": None, "refreshing": False}
+_UPDATE_RETRY_SECONDS = 60
+_UPDATE_CACHE = {"checked_at": 0.0, "attempted_at": 0.0, "info": None, "refreshing": False}
 _UPDATE_LOCK = threading.Lock()
 
 
@@ -181,6 +182,43 @@ def _version_tuple(version):
         digits = "".join(c for c in chunk if c.isdigit())
         parts.append(int(digits) if digits else 0)
     return tuple(parts)
+
+
+def _ssl_context():
+    """Contexte SSL avec les certificats certifi embarqués si présents.
+
+    Indispensable en app packagée (PyInstaller) : le magasin de
+    certificats par défaut du Python figé ne trouve pas de CA sur la
+    machine de l'utilisateur, et tout appel HTTPS échoue alors
+    (constaté : la détection de mise à jour ne répondait jamais
+    depuis l'app téléchargée sur macOS).
+    """
+    import ssl
+
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _is_ssl_cert_error(error) -> bool:
+    """True si l'exception (ou sa cause) est un échec de vérification SSL."""
+    import ssl
+
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLCertVerificationError):
+            return True
+        current = (
+            getattr(current, "reason", None)
+            or current.__cause__
+            or current.__context__
+        )
+    return False
 
 
 def _fetch_latest_release():
@@ -195,10 +233,30 @@ def _fetch_latest_release():
             "User-Agent": "IVAO-AIRAC-Builder",
         },
     )
+    # Essai principal avec les certificats certifi ; repli sur le
+    # magasin système uniquement si la vérification du certificat
+    # échoue (proxy d'entreprise avec CA privée, par exemple) —
+    # jamais sur un simple échec HTTP, pour ne pas marteler l'API.
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:
-            data = json.loads(response.read())
+        primary_context = _ssl_context()
     except Exception:
+        primary_context = None
+    contexts = [primary_context, None] if primary_context is not None else [None]
+
+    data = None
+    for index, context in enumerate(contexts):
+        try:
+            with urllib.request.urlopen(
+                request, timeout=8, context=context
+            ) as response:
+                data = json.loads(response.read())
+            break
+        except Exception as error:
+            if index == 0 and _is_ssl_cert_error(error):
+                continue
+            return None
+
+    if data is None:
         return None
     tag = str(data.get("tag_name") or "").lstrip("vV")
     if not tag:
@@ -216,10 +274,24 @@ def _fetch_latest_release():
 def _refresh_update_cache() -> None:
     fresh = _fetch_latest_release()
     with _UPDATE_LOCK:
+        _UPDATE_CACHE["attempted_at"] = time.time()
         if fresh is not None:
             _UPDATE_CACHE["info"] = fresh
-        _UPDATE_CACHE["checked_at"] = time.time()
+            _UPDATE_CACHE["checked_at"] = _UPDATE_CACHE["attempted_at"]
         _UPDATE_CACHE["refreshing"] = False
+
+
+def _update_cache_stale(now=None) -> bool:
+    """Un rafraîchissement est-il nécessaire ?
+
+    Succès : cache de 6 h. Échec (aucune info) : nouvel essai après
+    _UPDATE_RETRY_SECONDS seulement — jamais 6 h d'échec figé.
+    """
+    if now is None:
+        now = time.time()
+    if _UPDATE_CACHE["info"] is None:
+        return now - _UPDATE_CACHE["attempted_at"] > _UPDATE_RETRY_SECONDS
+    return now - _UPDATE_CACHE["checked_at"] > _UPDATE_TTL_SECONDS
 
 
 def _update_info() -> dict:
@@ -227,7 +299,7 @@ def _update_info() -> dict:
     sans jamais bloquer la réponse de /api/status."""
     with _UPDATE_LOCK:
         info = _UPDATE_CACHE["info"]
-        stale = time.time() - _UPDATE_CACHE["checked_at"] > _UPDATE_TTL_SECONDS
+        stale = _update_cache_stale()
         if stale and not _UPDATE_CACHE["refreshing"]:
             _UPDATE_CACHE["refreshing"] = True
             threading.Thread(target=_refresh_update_cache, daemon=True).start()
