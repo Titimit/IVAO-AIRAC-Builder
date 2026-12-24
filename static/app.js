@@ -791,14 +791,94 @@ function badgeHtml(label) {
    INITIALISATION
    ========================================================================== */
 
+/* ------------------------------------------------------------------ */
+/* Détection de nouvelle version (bannière, alimentée par /api/status) */
+/* ------------------------------------------------------------------ */
+
+function maybeShowUpdateBanner(status) {
+  const update = status && status.update;
+  if (!update || !update.update_available || !update.release_url) {
+    return;
+  }
+  const banner = document.getElementById("updateBanner");
+  if (!banner || banner.hidden === false) {
+    return;
+  }
+  document.getElementById("updateBannerText").textContent =
+    "Nouvelle version " + update.latest_version + " disponible.";
+  document.getElementById("updateBannerLink").href = update.release_url;
+  banner.hidden = false;
+  const closeBtn = document.getElementById("updateBannerClose");
+  if (closeBtn && !closeBtn.dataset.wired) {
+    closeBtn.dataset.wired = "1";
+    closeBtn.addEventListener("click", () => {
+      banner.hidden = true;
+    });
+  }
+}
+
+function initSplashScreen() {
+  /* Écran de lancement : fondu du logo (~1,5 s au total), clic pour
+     passer immédiatement. Retiré du DOM après le fondu sortant. */
+  const splash = document.getElementById("splashScreen");
+  if (!splash) {
+    return;
+  }
+  let dismissed = false;
+  const dismissSplash = () => {
+    if (dismissed) {
+      return;
+    }
+    dismissed = true;
+    splash.classList.add("is-hidden");
+    window.setTimeout(() => splash.remove(), 480);
+  };
+  let reduceMotion = false;
+  try {
+    reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) {
+    reduceMotion = false;
+  }
+  window.setTimeout(dismissSplash, reduceMotion ? 250 : 1500);
+  splash.addEventListener("click", dismissSplash);
+}
+
+async function checkForUpdate() {
+  try {
+    const response = await fetch("/api/status");
+    if (!response.ok) {
+      return;
+    }
+    const status = await response.json();
+    maybeShowUpdateBanner(status);
+    /* Le serveur vérifie GitHub en arrière-plan au premier appel :
+       un second passage quelques secondes plus tard récupère le résultat. */
+    if (
+      status.update &&
+      !status.update.update_available &&
+      !checkForUpdate._retried
+    ) {
+      checkForUpdate._retried = true;
+      setTimeout(checkForUpdate, 6000);
+    }
+  } catch (error) {
+    /* Réseau indisponible : on ignore silencieusement. */
+  }
+}
+
 async function init() {
+  initSplashScreen();
   setupHomeEvents();
   setupBaseEvents();
   setupMergeEvents();
   setupAuroraEvents();
   setupSettingsPanel();
+  setupShortcutsPanel();
 
   await loadSearchLimitPref();
+  await loadShortcutPrefs();
   setupCompareEvents();
   setupWorkspaceEvents();
   setupBulletinEvents();
@@ -850,6 +930,8 @@ async function init() {
     if (status.running) {
       startPolling();
     }
+
+    checkForUpdate();
   } catch (error) {
     console.error(error);
 
@@ -1472,6 +1554,9 @@ function setSettingsImportDone(ok, message) {
   }, 8000);
 }
 
+    const result = await response
+      .json()
+      .catch(() => ({}));
 
 async function refreshSettingsPanel() {
   for (const kind of Object.keys(CONFIG_META)) {
@@ -1494,6 +1579,7 @@ async function refreshSettingsPanel() {
       console.error(error);
     }
   }
+}
 
   await refreshAiKeyRow();
   await loadSearchLimitPref();
@@ -1520,6 +1606,7 @@ async function loadSearchLimitPref() {
   }
 }
 
+  const input = $("aiKeyInput");
 
 async function openConfigEditor(kind) {
   const meta = CONFIG_META[kind];
@@ -1677,6 +1764,10 @@ async function refreshAiKeyRow() {
   $("aiKeyTestResult").classList.add("hidden");
 }
 
+  $("settingsBackdrop").addEventListener(
+    "click",
+    closeSettings
+  );
 
 function enterAiKeyEditMode() {
   const input = $("aiKeyInput");
@@ -1704,6 +1795,9 @@ function exitAiKeyEditMode() {
   }
 }
 
+        const result = await response
+          .json()
+          .catch(() => ({}));
 
 function setupSettingsPanel() {
   $("settingsBtn").addEventListener(
@@ -2091,6 +2185,16 @@ async function loadSession() {
   refreshMergeCard();
 }
 
+  if (!volumesData.length) {
+    volumesData = [
+      {
+        id: "france",
+        label: "France métropolitaine",
+        short_label: "France",
+        document_label: "FRANCE",
+      },
+    ];
+  }
 
 /* ==========================================================================
    VOLUMES eAIP — REGISTRE, SÉLECTEUR ET FILTRES
@@ -2385,6 +2489,8 @@ function formatDateTime(isoValue) {
   });
 }
 
+    $("tagFilter")
+      .classList.remove("hidden");
 
 function renderCatalogList() {
   const list = $("analysisList");
@@ -2555,6 +2661,9 @@ function handleCatalogKeydown(event) {
   ) {
     return;
   }
+  backdrop.classList.add("hidden");
+  document.removeEventListener("keydown", auroraModalKeyDown);
+}
 
   event.preventDefault();
 
@@ -2618,6 +2727,7 @@ async function openSelectedAnalysis() {
   }
 }
 
+  addListener("auroraAnalyzeBtn", "click", auroraAnalyze);
 
 /* ==========================================================================
    BOÎTE DE DIALOGUE (CONFIRMATIONS)
@@ -3350,6 +3460,62 @@ function renderOverview() {
           renderMainTable();
         }
       );
+    } else {
+      hideCompareView();
+
+      showBasePreview(
+        "Comparaison au cycle de base",
+        `${warningHtml}${esc(
+          result.message || ""
+        )}`
+      );
+    }
+  } catch (error) {
+    compareInFlightUids.delete(uid);
+
+    /* Les boutons ont pu être recréés par un rendu pendant l'attente :
+       on réactive ceux qui existent dans le DOM actuel. */
+    document
+      .querySelectorAll(`[data-compare="${uid}"]`)
+      .forEach((button) => {
+        button.disabled = false;
+        button.classList.remove("is-loading");
+      });
+
+    if (
+      ((error && error.message) || "").includes("déjà en cours")
+    ) {
+      await showDialog({
+        title: "Comparaison déjà en cours",
+        message:
+          "Une comparaison tourne déjà pour cette ligne : " +
+          "laisse-la se terminer, la synthèse sera mise à jour " +
+          "automatiquement.",
+        detail:
+          "Si tu viens de recharger la page, rouvre l'analyse " +
+          "pour voir le résultat.",
+      });
+    } else {
+      await showDialog({
+        title: "Comparaison impossible",
+        message:
+          (error && error.message) ||
+          "Erreur inattendue lors de la comparaison.",
+        detail:
+          "La synthèse de cette ligne n'a pas été modifiée.",
+      });
+    }
+
+    return;
+  }
+
+  compareInFlightUids.delete(uid);
+
+  document
+    .querySelectorAll(`[data-compare="${uid}"]`)
+    .forEach((button) => {
+      button.disabled = false;
+      button.classList.remove("is-loading");
     });
 }
 
@@ -3448,7 +3614,49 @@ function renderBulletinInventory() {
         </tr>
       `;
 
-    return;
+function promptCycleDialog({
+  title,
+  message,
+  detail,
+  confirmLabel,
+}) {
+  const now = new Date();
+
+  const currentCycle =
+    (baseStatus && baseStatus.current_cycle) ||
+    `${now.getMonth() + 1}/${now.getFullYear()}`;
+
+  return showDialog({
+    title,
+    message,
+    detail,
+    input: {
+      value: String(currentCycle),
+      placeholder: "12/2026",
+    },
+    buttons: [
+      {
+        id: "cancel",
+        label: "Annuler",
+        kind: "ghost-soft",
+      },
+      {
+        id: "ok",
+        label: confirmLabel,
+        kind: "primary",
+      },
+    ],
+  });
+}
+
+
+/* ==========================================================================
+   MERGE VERS LA BASE DE RÉFÉRENCE (VUE D'ENSEMBLE)
+   ========================================================================== */
+
+function mergeOpLabel(type) {
+  if (type === "import") {
+    return "Import initial";
   }
 
   $("bulletinTableBody")
@@ -3698,6 +3906,15 @@ function setupGlobalSearch() {
     }
   );
 
+  /* Recliquer la barre rouvre le panneau même si elle gardait le focus
+     (ex. après Échap) : sinon aucun événement focus ne se déclenche. */
+  input.addEventListener(
+    "click",
+    () => {
+      openGlobalSearchPanel();
+    }
+  );
+
   input.addEventListener(
     "input",
     () => {
@@ -3717,7 +3934,6 @@ function setupGlobalSearch() {
       closeGlobalSearch();
       input.focus();
     }
-  );
 
   document.addEventListener(
     "pointerdown",
@@ -3735,6 +3951,15 @@ function setupGlobalSearch() {
       }
     }
   );
+
+  $("mergeProgressFill").style.width =
+    `${pct}%`;
+
+  $("mergeProgressPct").textContent =
+    `${Math.round(pct)} %`;
+
+  $("mergeProgressMsg").textContent =
+    status.message || "Merge en cours…";
 }
 
 
@@ -4449,6 +4674,13 @@ function openGlobalResult(index) {
   }
 
   closeGlobalSearch();
+
+  /* La barre perd le focus : la recliquer ensuite rouvre le panneau
+     via l'événement focus (voir setupGlobalSearch). */
+  const searchInput = $("globalSearchInput");
+  if (searchInput) {
+    searchInput.blur();
+  }
 
   if (result.type === "bulletin") {
     switchTab("overview");
@@ -7479,6 +7711,37 @@ function renderExcludedTable(
       .join("");
 }
 
+  $("deleteBaseBtn").addEventListener(
+    "click",
+    async () => {
+      const answer = await showDialog({
+        title:
+          "Supprimer la base de référence",
+        message:
+          "Supprimer définitivement la base " +
+          `du volume ${getVolumeById(baseVolumeId)?.label || baseVolumeId} ` +
+          (baseStatus
+            ? `(${baseStatus.page_count} pages, ` +
+              `cycle ${baseStatus.cycle})`
+            : "") +
+          " ?",
+        detail:
+          "Les pages stockées (images + textes) " +
+          "seront effacées. Tu pourras importer " +
+          "une nouvelle base ensuite.",
+        buttons: [
+          {
+            id: "cancel",
+            label: "Annuler",
+            kind: "ghost-soft",
+          },
+          {
+            id: "ok",
+            label: "Supprimer",
+            kind: "danger",
+          },
+        ],
+      });
 
 /* ==========================================================================
    ÉVÉNEMENTS DU TABLEAU PRINCIPAL
@@ -7635,6 +7898,739 @@ function attachMainTableEvents() {
 /* ==========================================================================
    COCHER / ÉCARTER
    ========================================================================== */
+
+let AVAILABLE_TAGS = [];
+let TAG_COLORS = {};
+let TAG_DEFAULT_COLORS = {};
+let tagMenuEl = null;
+
+
+function parseHexColor(hex) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!match) {
+    return null;
+  }
+  const v = match[1];
+  return [
+    parseInt(v.slice(0, 2), 16),
+    parseInt(v.slice(2, 4), 16),
+    parseInt(v.slice(4, 6), 16),
+  ];
+}
+
+
+function mixHexColor(hex, target, ratio) {
+  const rgb = parseHexColor(hex) || [100, 116, 139];
+  const out = rgb.map((c, i) =>
+    Math.round(c + (target[i] - c) * ratio)
+  );
+  return (
+    "#" +
+    out
+      .map((c) => c.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+
+function tagStyleAttr(tag) {
+  const color = TAG_COLORS[tag] || "#64748b";
+  const background = mixHexColor(color, [255, 255, 255], 0.82);
+  const text = mixHexColor(color, [0, 0, 0], 0.38);
+  return (
+    `background:${background};` +
+    `border-color:${color};` +
+    `color:${text};`
+  );
+}
+
+
+function closeTagMenu() {
+  if (tagMenuEl) {
+    tagMenuEl.remove();
+    tagMenuEl = null;
+  }
+}
+
+
+function tagPillHtml(row) {
+  const manual = !!row.tag_manuel;
+  return `
+    <button
+      type="button"
+      class="tag-pill${manual ? " tag-pill-manual" : ""}"
+      data-tag-edit="${esc(row.uid)}"
+      style="${tagStyleAttr(row.tag)}"
+      title="Changer le tag (nature de la modif)"
+    >
+      ${esc(row.tag || "—")}${manual ? " ✎" : ""}
+    </button>
+  `;
+}
+
+
+function tagBadgeHtml(tag) {
+  if (!tag) {
+    return "";
+  }
+  return `
+    <span
+      class="badge tag-badge"
+      style="${tagStyleAttr(tag)}"
+    >
+      ${esc(tag)}
+    </span>
+  `;
+}
+
+
+async function loadAvailableTags() {
+  try {
+    const response = await fetch("/api/tags");
+    if (response.ok) {
+      const result = await response.json();
+      AVAILABLE_TAGS = result.tags || [];
+      TAG_COLORS = result.colors || {};
+      TAG_DEFAULT_COLORS = result.defaults || TAG_COLORS;
+    }
+  } catch (error) {
+    AVAILABLE_TAGS = [];
+    TAG_COLORS = {};
+    TAG_DEFAULT_COLORS = {};
+  }
+
+  const select = $("tagFilter");
+  if (select && AVAILABLE_TAGS.length) {
+    const current = select.value;
+    select.innerHTML =
+      `<option value="">Tous les tags</option>` +
+      AVAILABLE_TAGS.map(
+        (tag) => `<option value="${esc(tag)}">${esc(tag)}</option>`
+      ).join("");
+    select.value = current;
+  }
+
+  renderTagColorsList();
+}
+
+
+function openTagMenu(anchor, uid) {
+  closeTagMenu();
+
+  const menu = document.createElement("div");
+  menu.className = "tag-menu";
+  menu.innerHTML = `
+    <div class="tag-menu-title">Tag — nature de la modif</div>
+    ${AVAILABLE_TAGS.map(
+      (tag) => `
+        <button
+          type="button"
+          class="tag-menu-item"
+          data-tag-value="${esc(tag)}"
+        >
+          <span
+            class="tag-menu-swatch"
+            style="${tagStyleAttr(tag)}"
+          ></span>
+          ${esc(tag)}
+        </button>
+      `
+    ).join("")}
+    <button
+      type="button"
+      class="tag-menu-item tag-menu-auto"
+      data-tag-value=""
+    >
+      ↺ Tag automatique
+    </button>
+  `;
+
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+
+  /* Borné dans la fenêtre : la largeur réelle du menu (250–340 px)
+     est mesurée, jamais dépassée à droite ni en bas. */
+  const menuWidth = menu.offsetWidth || 260;
+  const menuHeight = menu.offsetHeight || 0;
+  menu.style.left = `${Math.max(
+    8,
+    Math.min(rect.left, window.innerWidth - menuWidth - 8)
+  )}px`;
+  menu.style.top = `${Math.max(
+    8,
+    Math.min(
+      rect.bottom + 6,
+      window.innerHeight - menuHeight - 8
+    )
+  )}px`;
+  tagMenuEl = menu;
+
+  menu.addEventListener("click", async (event) => {
+    const button = event.target.closest(
+      "[data-tag-value]"
+    );
+    if (!button) {
+      return;
+    }
+    event.stopPropagation();
+    const tag = button.dataset.tagValue || "";
+    closeTagMenu();
+    await setItemTag(uid, tag);
+  });
+}
+
+
+async function setItemTag(uid, tag) {
+  const response = await fetch(
+    `/api/item/${uid}/tag`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ tag }),
+    }
+  );
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result = await response.json();
+
+  const index = sessionData.items.findIndex(
+    (item) => item.uid === uid
+  );
+
+  if (index >= 0) {
+    sessionData.items[index] = result.item;
+  }
+
+  sessionData.kpis = result.kpis;
+
+  refreshCounters();
+  renderOverview();
+  renderMainTable();
+}
+
+
+function renderTagColorsList() {
+  const host = $("tagColorsList");
+  if (!host || !AVAILABLE_TAGS.length) {
+    return;
+  }
+
+  host.innerHTML = AVAILABLE_TAGS.map(
+    (tag) => `
+      <div class="tag-color-row">
+        <span
+          class="tag-pill tag-pill-static"
+          style="${tagStyleAttr(tag)}"
+        >
+          ${esc(tag)}
+        </span>
+        <input
+          type="color"
+          class="tag-color-input"
+          data-tag-color="${esc(tag)}"
+          value="${esc(TAG_COLORS[tag] || "#64748b")}"
+          title="Couleur de « ${esc(tag)} »"
+        />
+      </div>
+    `
+  ).join("");
+
+  host
+    .querySelectorAll("[data-tag-color]")
+    .forEach((input) => {
+      input.addEventListener("change", async () => {
+        TAG_COLORS[input.dataset.tagColor] = (
+          input.value || ""
+        ).toLowerCase();
+        renderTagColorsList();
+        await saveTagColors();
+        renderMainTable();
+      });
+    });
+}
+
+
+/* ==========================================================================
+   RACCOURCIS CLAVIER PERSONNALISABLES (Paramètres > Raccourcis clavier)
+   ========================================================================== */
+
+const SHORTCUT_ACTIONS = [
+  { id: "check", label: "Cocher / décocher la modification", default: "v" },
+  { id: "exclude", label: "Écarter la modification", default: "x" },
+  { id: "undo", label: "Annuler (restaurer / décocher)", default: "u" },
+  { id: "nextRow", label: "Modification suivante", default: "j" },
+  { id: "prevRow", label: "Modification précédente", default: "k" },
+  { id: "globalSearch", label: "Aller à la recherche globale", default: "mod+k" },
+  { id: "settings", label: "Ouvrir / fermer les Paramètres", default: "mod+," },
+  { id: "help", label: "Afficher les raccourcis (Paramètres)", default: "?" },
+];
+
+let shortcutBindings = {};
+for (const action of SHORTCUT_ACTIONS) {
+  shortcutBindings[action.id] = action.default;
+}
+let capturingShortcutAction = null;
+
+function shortcutTokenFromEvent(event) {
+  if (!event || !event.key) {
+    return null;
+  }
+  if (["Control", "Meta", "Shift", "Alt", "AltGraph", "CapsLock"].includes(event.key)) {
+    return null;
+  }
+  let key = event.key === " " ? "espace" : event.key.toLowerCase();
+  const parts = [];
+  if (event.metaKey || event.ctrlKey) {
+    parts.push("mod");
+  }
+  /* Shift n'est significatif que pour les touches alphanumériques ou
+     nommées : pour un signe (« ? », « , »), le caractère produit
+     encode déjà l'état de Shift selon le clavier (AZERTY/QWERTY). */
+  if (event.shiftKey && (/^[a-z0-9]$/.test(key) || key.length > 1)) {
+    parts.push("shift");
+  }
+  if (event.altKey) {
+    parts.push("alt");
+  }
+  parts.push(key);
+  return parts.join("+");
+}
+
+function formatShortcut(token) {
+  if (!token) {
+    return "Aucun";
+  }
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  if (token === "+") {
+    return "+";
+  }
+  const keyLabels = {
+    espace: "Espace",
+    enter: "Entrée",
+    escape: "Échap",
+    arrowup: "↑",
+    arrowdown: "↓",
+    arrowleft: "←",
+    arrowright: "→",
+    backspace: "⌫",
+    delete: "Suppr",
+    tab: "Tab",
+    home: "Home",
+    end: "Fin",
+    pageup: "Pg.↑",
+    pagedown: "Pg.↓",
+  };
+  const formatted = token.split("+").map((part) => {
+    if (part === "mod") return isMac ? "⌘" : "Ctrl";
+    if (part === "shift") return isMac ? "⇧" : "Shift";
+    if (part === "alt") return isMac ? "⌥" : "Alt";
+    if (keyLabels[part]) return keyLabels[part];
+    return part.toUpperCase();
+  });
+  return formatted.join(isMac ? "" : "+");
+}
+
+async function loadShortcutPrefs() {
+  try {
+    const response = await fetch("/api/settings");
+    const prefs = await response.json().catch(() => ({}));
+    if (
+      response.ok &&
+      prefs &&
+      typeof prefs.shortcuts === "object" &&
+      prefs.shortcuts
+    ) {
+      for (const action of SHORTCUT_ACTIONS) {
+        const saved = prefs.shortcuts[action.id];
+        if (typeof saved === "string" && saved.trim()) {
+          shortcutBindings[action.id] = saved.trim().toLowerCase();
+        }
+      }
+    }
+  } catch (error) {
+    console.error(error);
+  }
+  renderShortcutsList();
+}
+
+async function saveShortcutPrefs() {
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        search_limit: searchLimit,
+        shortcuts: { ...shortcutBindings },
+      }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+function showShortcutsMsg(text) {
+  const el = $("shortcutsMsg");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove("hidden");
+}
+
+function hideShortcutsMsg() {
+  const el = $("shortcutsMsg");
+  if (el) el.classList.add("hidden");
+}
+
+function renderShortcutsList() {
+  const list = $("shortcutsList");
+  if (!list) return;
+  list.innerHTML = SHORTCUT_ACTIONS.map((action) => {
+    const capturing = capturingShortcutAction === action.id;
+    const label = capturing
+      ? "Appuyez sur une touche…"
+      : formatShortcut(shortcutBindings[action.id]);
+    return `
+      <div class="shortcut-row">
+        <span class="shortcut-label">${esc(action.label)}</span>
+        <span class="shortcut-actions">
+          <button type="button" class="shortcut-zone${capturing ? " is-capturing" : ""}" data-shortcut-action="${action.id}">${esc(label)}</button>
+          <button type="button" class="shortcut-reset" data-shortcut-reset="${action.id}" title="Revenir à la touche par défaut (${esc(formatShortcut(action.default))})" aria-label="Réinitialiser : ${esc(action.label)}">↺</button>
+        </span>
+      </div>`;
+  }).join("");
+}
+
+function startShortcutCapture(actionId) {
+  capturingShortcutAction = actionId;
+  hideShortcutsMsg();
+  renderShortcutsList();
+  const zone = document.querySelector(
+    `[data-shortcut-action="${actionId}"]`
+  );
+  if (zone) {
+    zone.focus({ preventScroll: true });
+  }
+}
+
+function cancelShortcutCapture() {
+  if (!capturingShortcutAction) return;
+  capturingShortcutAction = null;
+  renderShortcutsList();
+}
+
+function isTypingElement(el) {
+  return Boolean(
+    el &&
+      (el.isContentEditable === true ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName || ""))
+  );
+}
+
+function isElementVisible(id) {
+  const el = $(id);
+  return Boolean(el && !el.classList.contains("hidden"));
+}
+
+function setupShortcutsPanel() {
+  const list = $("shortcutsList");
+  if (list) {
+    list.addEventListener("click", async (event) => {
+      const resetButton = event.target.closest("[data-shortcut-reset]");
+      if (resetButton) {
+        const action = SHORTCUT_ACTIONS.find(
+          (a) => a.id === resetButton.dataset.shortcutReset
+        );
+        if (action) {
+          capturingShortcutAction = null;
+          shortcutBindings[action.id] = action.default;
+          hideShortcutsMsg();
+          renderShortcutsList();
+          await saveShortcutPrefs();
+        }
+        return;
+      }
+      const zone = event.target.closest("[data-shortcut-action]");
+      if (zone) {
+        startShortcutCapture(zone.dataset.shortcutAction);
+      }
+    });
+  }
+
+  const resetAll = $("shortcutsResetBtn");
+  if (resetAll) {
+    resetAll.addEventListener("click", async () => {
+      capturingShortcutAction = null;
+      for (const action of SHORTCUT_ACTIONS) {
+        shortcutBindings[action.id] = action.default;
+      }
+      hideShortcutsMsg();
+      renderShortcutsList();
+      await saveShortcutPrefs();
+    });
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (
+      capturingShortcutAction &&
+      !event.target.closest("#shortcutsList")
+    ) {
+      cancelShortcutCapture();
+    }
+  });
+
+  document.addEventListener("keydown", handleShortcutKeys, true);
+  renderShortcutsList();
+}
+
+function handleShortcutKeys(event) {
+  if (capturingShortcutAction) {
+    if (!isElementVisible("settingsPanel")) {
+      capturingShortcutAction = null;
+      renderShortcutsList();
+    } else {
+      if (
+        event.key === "Escape" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelShortcutCapture();
+        return;
+      }
+      const captureToken = shortcutTokenFromEvent(event);
+      if (!captureToken) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const actionId = capturingShortcutAction;
+      const conflict = SHORTCUT_ACTIONS.find(
+        (a) =>
+          a.id !== actionId && shortcutBindings[a.id] === captureToken
+      );
+      capturingShortcutAction = null;
+      if (conflict) {
+        showShortcutsMsg(
+          `« ${formatShortcut(captureToken)} » est déjà utilisée pour « ${conflict.label} ».`
+        );
+        renderShortcutsList();
+        return;
+      }
+      shortcutBindings[actionId] = captureToken;
+      hideShortcutsMsg();
+      renderShortcutsList();
+      void saveShortcutPrefs();
+      return;
+    }
+  }
+
+  const token = shortcutTokenFromEvent(event);
+  if (!token) {
+    return;
+  }
+  const action = SHORTCUT_ACTIONS.find(
+    (a) => shortcutBindings[a.id] === token
+  );
+  if (!action) {
+    return;
+  }
+
+  /* Dialogue modal ouvert : aucun raccourci (Échap reste aux dialogues). */
+  if (
+    isElementVisible("dialogBackdrop") ||
+    isElementVisible("auroraModalBackdrop")
+  ) {
+    return;
+  }
+
+  const settingsOpen = isElementVisible("settingsPanel");
+  if (
+    settingsOpen &&
+    !["settings", "help"].includes(action.id)
+  ) {
+    return;
+  }
+
+  /* Touches simples inactives pendant la saisie ; les combinaisons
+     avec modificateur restent actives. Un bouton qui a le focus
+     (après un clic souris) ne bloque pas les touches simples. */
+  if (!token.includes("+")) {
+    if (
+      isTypingElement(document.activeElement) ||
+      isTypingElement(event.target)
+    ) {
+      return;
+    }
+  }
+
+  /* Touche maintenue : pas de bascule en boucle (la navigation J/K,
+     comme les flèches, peut se répéter). */
+  if (
+    event.repeat &&
+    !["nextRow", "prevRow"].includes(action.id)
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  runShortcutAction(action.id);
+}
+
+function getSelectedShortcutItem() {
+  if (!sessionData || !selectedUid) {
+    return null;
+  }
+  return (
+    (sessionData.items || []).find(
+      (item) => item.uid === selectedUid
+    ) || null
+  );
+}
+
+function runShortcutAction(actionId) {
+  if (actionId === "globalSearch") {
+    const input = $("globalSearchInput");
+    if (input) {
+      input.focus();
+      openGlobalSearchPanel();
+    }
+    return;
+  }
+
+  if (actionId === "settings") {
+    const panel = $("settingsPanel");
+    if (panel && panel.classList.contains("hidden")) {
+      openSettings();
+    } else {
+      closeSettings();
+    }
+    return;
+  }
+
+  if (actionId === "help") {
+    openSettings();
+    const list = $("shortcutsList");
+    if (list) {
+      list.scrollIntoView?.({ block: "center" });
+    }
+    return;
+  }
+
+  /* Actions sur la modification sélectionnée : espace de travail seul. */
+  if ($("workspaceView").classList.contains("hidden")) {
+    return;
+  }
+
+  if (actionId === "check") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleCheck(item.uid, !item.checked);
+    return;
+  }
+
+  if (actionId === "exclude") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleExclude(item.uid, true);
+    return;
+  }
+
+  if (actionId === "undo") {
+    const item = getSelectedShortcutItem();
+    if (!item) return;
+    if (item.excluded) {
+      void toggleExclude(item.uid, false);
+    } else if (item.checked) {
+      void toggleCheck(item.uid, false);
+    }
+    return;
+  }
+
+  if (actionId === "nextRow") {
+    moveSelection(1);
+    return;
+  }
+
+  if (actionId === "prevRow") {
+    moveSelection(-1);
+  }
+}
+
+async function saveTagColors() {
+  const overrides = {};
+  for (const tag of AVAILABLE_TAGS) {
+    const color = (TAG_COLORS[tag] || "").toLowerCase();
+    const base = (TAG_DEFAULT_COLORS[tag] || "").toLowerCase();
+    if (color && color !== base) {
+      overrides[tag] = color;
+    }
+  }
+
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        search_limit: searchLimit,
+        tag_colors: overrides,
+      }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+
+function setupTagEvents() {
+  loadAvailableTags();
+
+  const resetButton = $("tagColorsResetBtn");
+  if (resetButton) {
+    resetButton.addEventListener("click", async () => {
+      TAG_COLORS = { ...TAG_DEFAULT_COLORS };
+      renderTagColorsList();
+      await saveTagColors();
+      renderMainTable();
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const pill = event.target.closest(
+      "[data-tag-edit]"
+    );
+
+    if (pill) {
+      event.preventDefault();
+      event.stopPropagation();
+      openTagMenu(pill, pill.dataset.tagEdit);
+      return;
+    }
+
+    if (
+      tagMenuEl &&
+      !event.target.closest(".tag-menu")
+    ) {
+      closeTagMenu();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeTagMenu();
+    }
+  });
+}
+
 
 let AVAILABLE_TAGS = [];
 let TAG_COLORS = {};
@@ -8286,6 +9282,19 @@ function handleKeyboardNavigation(
     return;
   }
 
+  if (
+    moveSelection(
+      event.key === "ArrowDown" ? 1 : -1
+    )
+  ) {
+    event.preventDefault();
+  }
+}
+
+
+/* Déplace la sélection d'une ligne (flèches et raccourcis J/K).
+   Retourne true si une ligne a été sélectionnée. */
+function moveSelection(delta) {
   const rows =
     activeTab === "overview"
       ? bulletinVisibleRows
@@ -8297,10 +9306,8 @@ function handleKeyboardNavigation(
       : selectedUid;
 
   if (!rows.length) {
-    return;
+    return false;
   }
-
-  event.preventDefault();
 
   let index =
     rows.findIndex(
@@ -8310,17 +9317,10 @@ function handleKeyboardNavigation(
 
   if (index < 0) {
     index = 0;
-  } else if (
-    event.key === "ArrowDown"
-  ) {
+  } else {
     index = Math.min(
       rows.length - 1,
-      index + 1
-    );
-  } else {
-    index = Math.max(
-      0,
-      index - 1
+      Math.max(0, index + delta)
     );
   }
 
@@ -8335,6 +9335,8 @@ function handleKeyboardNavigation(
       rows[index]
     );
   }
+
+  return true;
 }
 
 

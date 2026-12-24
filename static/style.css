@@ -56,6 +56,82 @@ body {
 
 
 /* ==========================================================================
+   ÉCRAN DE LANCEMENT (splash) — fondu du logo sur le fond exact du logo
+   ========================================================================== */
+
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  /* Fond exact du logo (203, 196, 186) : le carré du logo se raccorde
+     de façon invisible au fond de l'écran. */
+  background: #cbc4ba;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  cursor: pointer;
+  transition: opacity 0.45s ease;
+  /* Sécurité : si le JS ne retire pas l'écran, il disparaît tout seul. */
+  animation: splash-failsafe 0.5s ease 4s forwards;
+}
+
+.splash-screen.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-logo {
+  display: block;
+  width: min(34vmin, 300px);
+  height: auto;
+  animation: splash-in 0.75s ease-out both;
+}
+
+.splash-credit {
+  margin: 0;
+  /* Même police système que l'interface (héritée de body), en italique
+     façon signature, graisse moyenne, légèrement espacée. */
+  font-style: italic;
+  font-weight: 500;
+  font-size: clamp(15px, 2.2vmin, 19px);
+  letter-spacing: 0.04em;
+  color: #3c4756;
+  animation: splash-in 0.75s ease-out 0.3s both;
+}
+
+@keyframes splash-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes splash-failsafe {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-screen {
+    animation-duration: 0.01s;
+    animation-delay: 0.3s;
+    transition-duration: 0.01s;
+  }
+
+  .splash-logo,
+  .splash-credit {
+    animation: none;
+  }
+}
+
+
+/* ==========================================================================
    TOPBAR
    ========================================================================== */
 
@@ -3316,4 +3392,116 @@ body.split-resizing img {
   border-radius: 8px;
   background: var(--card);
   cursor: pointer;
+}
+
+/* Bannière « nouvelle version disponible » (détection /api/status) */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #b45309;
+  color: #fff;
+  font-size: 14px;
+}
+.update-banner[hidden] {
+  display: none;
+}
+.update-banner a {
+  color: #fff;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.update-banner button {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+
+/* ==========================================================================
+   RACCOURCIS CLAVIER (section Paramètres)
+   ========================================================================== */
+
+.shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.shortcut-label {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.shortcut-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shortcut-zone {
+  min-width: 132px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.shortcut-zone:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.shortcut-zone.is-capturing {
+  border-color: var(--accent);
+  background: #eaf2fd;
+  color: var(--accent);
+  font-weight: 500;
+  font-style: italic;
+}
+
+.shortcut-reset {
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.shortcut-reset:hover {
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+.shortcuts-msg {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #b91c1c;
 }

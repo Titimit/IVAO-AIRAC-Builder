@@ -1564,6 +1564,11 @@ def classify_text_section(
 TEXT_PAGE_REF_RE = re.compile(
     r"\b("
     r"(?:GEN|ENR)\s+\d+\.\d+\s*-\s*\d+"
+    # Pages de liste GEN 0.2 / GEN 0.4 : en-tête sans tiret
+    # (ex. « GEN 0.4 30 »). Sans cette alternative, la page n'est pas
+    # reconnue comme page liste et la première référence AD 2 de son
+    # texte complet la fait passer pour une page de carte.
+    r"|GEN\s+0\.[24]\s+\d+"
     r"|AD\s+2\s+[A-Z]{4}\s*-\s*\d+"
     r"|AD\s+\d+(?:\.\d+)?\s*-\s*\d+"
     r")\b"
@@ -2675,6 +2680,53 @@ def recompute_summaries(
     return session
 
 
+def _match_new_chart_candidate(candidates, chart_ref):
+    """Candidate du bulletin correspondant à la référence de la page.
+
+    Correspondance exacte d'abord ; sinon meilleur recouvrement de
+    jetons, à condition qu'il soit unique et que le premier jeton
+    (type de carte : DATA, IAC…) de la candidate soit présent dans la
+    référence de la page. Jamais la première candidate libre :
+    cela étiquetait une page avec la mauvaise carte (ex. une page de
+    liste GEN 0.4 étiquetée « DATA RWY07 RNP Y CODE ») et consommait
+    la candidate pour la vraie page.
+    """
+    if not candidates or not chart_ref:
+        return None
+
+    target = norm_ref(chart_ref)
+
+    for candidate in candidates:
+        if norm_ref(candidate["ref"]) == target:
+            return candidate
+
+    target_tokens = set(target.split())
+    best = None
+    best_score = 0
+    tied = False
+
+    for candidate in candidates:
+        ref_tokens = norm_ref(candidate["ref"]).split()
+        tokens = ref_tokens[3:] if len(ref_tokens) > 3 else ref_tokens
+
+        if not tokens or tokens[0] not in target_tokens:
+            continue
+
+        score = sum(
+            1 for token in tokens if token in target_tokens
+        )
+
+        if score > best_score:
+            best, best_score, tied = candidate, score, False
+        elif score == best_score and score > 0:
+            tied = True
+
+    if tied or best_score < 2:
+        return None
+
+    return best
+
+
 # =============================================================================
 # EXTRACTION PRINCIPALE
 # =============================================================================
@@ -3622,11 +3674,15 @@ def extract_airac_pdf(
                 )
             ]
 
-            if new_candidates:
-                matched_new = (
-                    new_candidates[0]
-                )
+            # Appariement par la référence de la page (jamais la
+            # première candidate libre) : voir
+            # _match_new_chart_candidate.
+            matched_new = _match_new_chart_candidate(
+                new_candidates,
+                info["chart_ref"],
+            )
 
+            if matched_new:
                 matched_new["used"] = (
                     True
                 )
@@ -5346,18 +5402,41 @@ def base_ref_key(
     )
 
 
+# Cache mémoire de l'index de base : reparse évité entre appels tant que
+# le fichier ne change pas (mtime+taille). Une copie superficielle est
+# rendue pour protéger le cache des mutations des appelants (merge).
+_BASE_INDEX_CACHE: dict[str, tuple[int, int, dict]] = {}
+
+
 def load_base_index(
     store_dir: Path,
 ) -> dict:
-    """Index {référence → page} de la base (cache disque, jamais rescanné)."""
+    """Index {référence → page} de la base (cache mémoire invalidé par mtime)."""
     index_path = store_dir / "index.json"
 
     try:
-        return json.loads(
+        stat = index_path.stat()
+    except Exception:
+        return {}
+
+    key = str(index_path)
+    cached = _BASE_INDEX_CACHE.get(key)
+    if (
+        cached is not None
+        and cached[0] == stat.st_mtime_ns
+        and cached[1] == stat.st_size
+    ):
+        return dict(cached[2])
+
+    try:
+        data = json.loads(
             index_path.read_text(encoding="utf-8")
         )
     except Exception:
         return {}
+
+    _BASE_INDEX_CACHE[key] = (stat.st_mtime_ns, stat.st_size, data)
+    return dict(data)
 
 
 def load_base_meta(
