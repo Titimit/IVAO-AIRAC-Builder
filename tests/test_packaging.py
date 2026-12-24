@@ -117,5 +117,148 @@ check(
     and not app_window._is_reusable_instance({}),
 )
 
+# --- écran de lancement (splash) ---
+check(
+    "logo du splash présent dans static/",
+    (ROOT / "static" / "logo.png").is_file(),
+)
+index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+check(
+    "splash présent dans index.html",
+    'id="splashScreen"' in index_html and "/static/logo.png" in index_html,
+)
+check(
+    "crédit exact sur le splash",
+    "Design by Tituan M. (VID : 657050)" in index_html,
+)
+style_css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+check("fond du splash = fond du logo (#cbc4ba)", "#cbc4ba" in style_css.lower())
+credit_block = (
+    style_css.split(".splash-credit", 1)[1].split("}", 1)[0]
+    if ".splash-credit" in style_css
+    else ""
+)
+check("crédit du splash en italique", "italic" in credit_block)
+
+# --- détection de mise à jour : SSL certifi, délai, cache des échecs ---
+import ssl as _ssl
+import urllib.request as _urlrequest
+
+
+class _FakeReleaseResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return b'{"tag_name":"v9.9.9","html_url":"https://example.test/r"}'
+
+
+_captured = {}
+
+
+def _fake_urlopen(request, timeout=None, context=None):
+    _captured["url"] = request.full_url
+    _captured["timeout"] = timeout
+    _captured["context"] = context
+    return _FakeReleaseResponse()
+
+
+_real_urlopen = _urlrequest.urlopen
+_urlrequest.urlopen = _fake_urlopen
+try:
+    _info = web_app._fetch_latest_release()
+finally:
+    _urlrequest.urlopen = _real_urlopen
+
+check(
+    "fetch release : parsing tag/URL/comparaison",
+    _info == {
+        "latest_version": "9.9.9",
+        "release_url": "https://example.test/r",
+        "update_available": True,
+    },
+    str(_info),
+)
+check(
+    "fetch release : endpoint releases/latest",
+    _captured.get("url", "").endswith("/releases/latest"),
+    str(_captured.get("url")),
+)
+check("fetch release : délai 8 s", _captured.get("timeout") == 8, str(_captured.get("timeout")))
+check(
+    "fetch release : contexte SSL explicite (certifi)",
+    isinstance(_captured.get("context"), _ssl.SSLContext),
+)
+
+# Repli magasin système si la vérification certifi échoue (CA privée).
+# Échec simulé sur tout appel avec contexte explicite ; seuls les
+# appels du thread principal sont comptés (le thread de
+# rafraîchissement de /api/status peut appeler urlopen pendant la
+# fenêtre de simulation — course rendant le test instable sinon).
+import threading as _threading
+
+_main_ident = _threading.get_ident()
+_flaky = {"contexts": []}
+
+
+def _flaky_urlopen(request, timeout=None, context=None):
+    if _threading.get_ident() == _main_ident:
+        _flaky["contexts"].append(context)
+    if context is not None:
+        raise _urlrequest.URLError(
+            _ssl.SSLCertVerificationError(1, "bad cert")
+        )
+    return _FakeReleaseResponse()
+
+
+_urlrequest.urlopen = _flaky_urlopen
+try:
+    _info2 = web_app._fetch_latest_release()
+finally:
+    _urlrequest.urlopen = _real_urlopen
+
+check(
+    "fetch release : repli système après échec de certificat",
+    _info2 == _info and len(_flaky["contexts"]) == 2 and _flaky["contexts"][1] is None,
+    str(_flaky),
+)
+
+_cache = web_app._UPDATE_CACHE
+_saved_cache = dict(_cache)
+try:
+    _now = web_app.time.time()
+    _cache.update({
+        "checked_at": _now,
+        "attempted_at": _now,
+        "info": {"latest_version": "1", "release_url": "u", "update_available": False},
+        "refreshing": False,
+    })
+    check("cache succès frais : non périmé", web_app._update_cache_stale(_now) is False)
+    check(
+        "cache succès périmé après 6 h",
+        web_app._update_cache_stale(_now + 6 * 3600 + 1) is True,
+    )
+    _cache.update({"checked_at": 0.0, "attempted_at": _now, "info": None, "refreshing": False})
+    check(
+        "échec récent : pas de nouvel essai immédiat",
+        web_app._update_cache_stale(_now + 30) is False,
+    )
+    check(
+        "échec de plus de 60 s : nouvel essai possible",
+        web_app._update_cache_stale(_now + 61) is True,
+    )
+finally:
+    _cache.clear()
+    _cache.update(_saved_cache)
+
+_spec_text = (ROOT / "airac_builder.spec").read_text(encoding="utf-8")
+check(
+    "spec embarque les certificats certifi",
+    "_CERTIFI_DATAS" in _spec_text and '"certifi"' in _spec_text,
+)
+
 print(f"\n{PASS} ok, {FAIL} échec(s)")
 sys.exit(1 if FAIL else 0)

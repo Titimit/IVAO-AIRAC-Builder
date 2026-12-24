@@ -15,8 +15,10 @@ du projet (fichiers volumineux, non versionnés).
 .venv/bin/python tests/test_tags.py           # système de tags
 .venv/bin/python tests/test_cache_regress.py  # cache IA / régénération
 .venv/bin/python tests/test_regen.py          # régénération de synthèses
+.venv/bin/python tests/test_page_refs.py      # pages GEN 0.2/0.4, appariement cartes nouvelles
 .venv/bin/python tests/test_aurora_api.py     # vérification Aurora (import zip, analyse)
 .venv/bin/python tests/test_packaging.py      # dossier de données, port libre, app_window --check
+.venv/bin/python tests/test_shortcuts_api.py  # raccourcis clavier (réglages Paramètres)
 ```
 
 ## JavaScript (JSDOM)
@@ -31,4 +33,7 @@ npm install   # première fois (jsdom)
 node aurora_ui.mjs      # zone Aurora des Relevées (surimpression, traitées, repli)
 node compare_guard.mjs  # garde anti-double-clic de la comparaison ⇄
 node smoke5.mjs         # smoke complet de l'interface (session réelle)
+node splash.mjs         # écran de lancement (clic pour passer, disparition auto)
+node global_search_focus.mjs # barre de recherche globale : blur après résultat, clic pour rouvrir
+node shortcuts.mjs          # raccourcis clavier : défauts, capture, conflit, garde-fous
 ```

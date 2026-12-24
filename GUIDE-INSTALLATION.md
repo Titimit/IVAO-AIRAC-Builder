@@ -1,12 +1,11 @@
-# IVAO AIRAC Builder — guide d'installation (application fenêtrée)
+# IVAO AIRAC Builder — Guide d'installation
 
-L'application s'ouvre dans une **fenêtre native** (« IVAO AIRAC Builder »),
-sans navigateur et sans terminal. Le serveur local démarre et s'arrête
-avec la fenêtre.
+L'application s'ouvre via un serveur local qui tourne en arrière plan et qui s'arrête avec l'application.
+L'application tourne à la fois sur Mac et Windows.
 
-## Prérequis (une seule fois)
+## Prérequis
 
-- macOS, avec **Python 3.9 ou plus** installé (https://www.python.org/downloads/).
+- macOS ou Window, avec **Python 3.9 ou plus** d'installé (https://www.python.org/downloads/).
 - ~500 Mo d'espace disque pour la compilation (le dossier `dist/` représente
   environ 150–250 Mo une fois construit).
 
