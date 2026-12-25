@@ -88,6 +88,15 @@ check("carte p433 extraite", info["ok"] and info["kind"] == "chart", str(info))
 check("carte p433 ref", info["ref"] == "AD 2 LFTZ DATA SID RWY06 RNAV CODE 01", str(info))
 check("carte p433 date", info["date_iso"] == "2026-11-26", str(info))
 
+info = extract_page_reference(doc[384])  # carte IAC MT p385 (polices MT)
+check("carte MT p385 extraite", info["ok"] and info["kind"] == "chart", str(info))
+check("carte MT p385 ref", info["ref"] == "AD 2 LFKJ IAC RWY02 FNA RNP Y", str(info))
+check("carte MT p385 date", info["date_iso"] == "2026-11-26", str(info))
+
+info = extract_page_reference(doc[370])  # carte SID MT p371 (polices MT)
+check("carte MT SID p371 extraite", info["ok"] and info["kind"] == "chart", str(info))
+check("carte MT SID p371 ref", info["ref"] == "AD 2 LFKJ SID RWY20 CONV HORRO", str(info))
+
 info = extract_page_reference(doc[400])  # AD-2.LFDH-3
 check("texte p401 extraite", info["ok"] and info["ref"] == "AD-2.LFDH-3", str(info))
 check("texte p401 date", info["date_iso"] == "2026-11-06", str(info))

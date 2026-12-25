@@ -5086,6 +5086,7 @@ def is_cycle_stale(
 
 def extract_page_reference(
     page,
+    mt_cache: dict | None = None,
 ) -> dict:
     """Référence et date d'une page AIP, lues en haut à droite (blocs PyMuPDF).
 
@@ -5095,11 +5096,16 @@ def extract_page_reference(
     - pages carte    : « AIP / FRANCE » sur deux lignes à gauche, référence
       (ex. AD 2 LFEC IAC RWY23 RNP) en haut à droite, date dessous.
 
+    Les spans sont décodés via les tables MT de la page quand elle est
+    composée en polices MT (cartes graphiques : texte brut codé,
+    illisible sinon) — même traitement que get_page_info. mt_cache
+    peut être partagé entre appels sur un même document.
+
     Renvoie {"ref", "date", "date_iso", "kind", "ok", "reason"} et ne lève
     jamais d'erreur : une page illisible renvoie ok=False avec un motif.
     """
     try:
-        return _extract_page_reference_core(page)
+        return _extract_page_reference_core(page, mt_cache)
     except Exception as error:
         return {
             "ref": "",
@@ -5116,8 +5122,27 @@ def extract_page_reference(
 
 def _extract_page_reference_core(
     page,
+    mt_cache: dict | None = None,
 ) -> dict:
     rect = page.rect
+
+    # Décodage MT des spans (cartes graphiques en polices customisées :
+    # sans lui, l'en-tête ressort en texte codé et aucune référence
+    # n'est trouvée). Échec de préparation -> spans bruts (pages
+    # ordinaires inchangées).
+    font_entries: list[dict] = []
+
+    try:
+        doc = page.parent
+
+        if doc is not None:
+            font_entries = get_page_mt_maps(
+                doc,
+                page,
+                mt_cache if mt_cache is not None else {},
+            )
+    except Exception:
+        font_entries = []
 
     data = page.get_text(
         "dict",
@@ -5137,7 +5162,12 @@ def _extract_page_reference_core(
                 EAIP_MARKERS_RE.sub(
                     "",
                     "".join(
-                        span.get("text", "")
+                        decode_span_text(
+                            span.get("text", ""),
+                            span.get("font", ""),
+                            span.get("flags", 0),
+                            font_entries,
+                        )
                         for span in line.get("spans", [])
                     ),
                 )
@@ -5469,6 +5499,7 @@ def _store_base_page(
     store_dir: Path,
     source_name: str,
     new_page_num: int | None = None,
+    mt_cache: dict | None = None,
 ) -> str | None:
     """Écrit une page dans la base (JPEG + texte) et met à jour son index.
 
@@ -5478,7 +5509,7 @@ def _store_base_page(
     """
     page = doc[page_index]
 
-    ref_info = extract_page_reference(page)
+    ref_info = extract_page_reference(page, mt_cache)
 
     if not ref_info["ok"]:
         return None
@@ -5579,6 +5610,7 @@ def build_base_store(
     skipped = 0
 
     doc = pymupdf.open(pdf_path)
+    mt_cache: dict = {}
 
     try:
         total = len(doc)
@@ -5590,6 +5622,7 @@ def build_base_store(
                 index,
                 tmp_dir,
                 source_name,
+                mt_cache=mt_cache,
             )
 
             if status:
@@ -5793,6 +5826,7 @@ def preview_base_merge(
     ignored_older_amdt = 0
 
     doc = pymupdf.open(pdf_path)
+    mt_cache: dict = {}
 
     try:
         total = len(doc)
@@ -5815,7 +5849,7 @@ def preview_base_merge(
                 ignored_older_amdt += 1
                 continue
 
-            ref_info = extract_page_reference(page)
+            ref_info = extract_page_reference(page, mt_cache)
 
             if not ref_info["ok"]:
                 ignored_no_ref += 1
@@ -5912,6 +5946,7 @@ def merge_pages_to_base(
     skipped_older_amdt = 0
 
     doc = pymupdf.open(pdf_path)
+    mt_cache: dict = {}
 
     try:
         total = len(doc)
@@ -5942,6 +5977,7 @@ def merge_pages_to_base(
                     stage,
                     source_name,
                     new_page_num=next_num,
+                    mt_cache=mt_cache,
                 )
 
                 if status == "added":
