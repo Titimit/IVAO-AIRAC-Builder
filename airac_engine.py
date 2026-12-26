@@ -4301,6 +4301,70 @@ def _is_unnamed_suppression(row) -> bool:
     )
 
 
+def extract_surrounding_labels(page, bbox) -> dict:
+    """Libellés des lignes encadrant un emplacement vide (bbox de l'item).
+
+    Sert à nommer un élément supprimé par comparaison à la base :
+    dans la nouvelle page, la ligne de première colonne (x < 110)
+    immédiatement au-dessus et celle immédiatement en dessous du
+    bbox. Renvoie {"avant": ..., "apres": ...} (chaînes vides si
+    introuvables).
+    """
+    labels = {"avant": "", "apres": ""}
+
+    if not bbox or len(bbox) != 4:
+        return labels
+
+    try:
+        y0, y1 = float(bbox[1]), float(bbox[3])
+    except Exception:
+        return labels
+
+    above = None
+    below = None
+
+    for block in page.get_text("dict", sort=True)["blocks"]:
+        if block["type"] != 0:
+            continue
+
+        for line in block["lines"]:
+            lx0, ly0, _lx1, ly1 = line["bbox"]
+
+            if lx0 > 110 or not (
+                45 < ly0 < page.rect.height - 35
+            ):
+                continue
+
+            text = clean_str(
+                "".join(
+                    span["text"]
+                    for span in line["spans"]
+                    if span["text"].strip() not in {"←", "→"}
+                )
+            ).strip()
+
+            if not text:
+                continue
+
+            if ly1 <= y0 + 2 and (
+                above is None or ly1 > above[0]
+            ):
+                above = (ly1, text)
+
+            if ly0 >= y1 - 2 and (
+                below is None or ly0 < below[0]
+            ):
+                below = (ly0, text)
+
+    if above:
+        labels["avant"] = above[1]
+
+    if below:
+        labels["apres"] = below[1]
+
+    return labels
+
+
 def row_cache_key(
     row: dict,
     volume_id: str | None = None,
@@ -6198,6 +6262,8 @@ def compare_item_to_base(
     base_date: str = "",
     new_date: str = "",
     volume_id: str | None = None,
+    new_text: str = "",
+    neighbours: dict | None = None,
 ) -> str:
     """Compare la version de base et la nouvelle version pour UNE modification.
 
@@ -6244,6 +6310,14 @@ def compare_item_to_base(
         ),
     }
 
+    if new_text:
+        modification["texte_nouvelle_version"] = compact_extract(
+            new_text, max_length=4000
+        )
+
+    if neighbours:
+        modification["voisins_emplacement_vide"] = neighbours
+
     header = (
         "Tu compares la version de base (cycle précédent) et la nouvelle "
         "version (amendement AIRAC) de la MÊME page AIP.\n"
@@ -6256,6 +6330,19 @@ def compare_item_to_base(
         "inchangées. N'invente rien : si l'ancienne valeur est introuvable "
         "dans la version de base, écris "
         "« introuvable dans la version de base → nouvelle valeur ».\n"
+    )
+
+    header += (
+        "Cas particulier — suppression à emplacement vide : si "
+        "« voisins_emplacement_vide » est présent, l'élément "
+        "supprimé a disparu de la nouvelle page (emplacement vide "
+        "entre les lignes « avant » et « apres ») ; son nom n'existe "
+        "que dans « version_de_base » : entre ces deux mêmes "
+        "voisins dans la version de base, l'élément présent en base "
+        "et absent de la nouvelle version est l'élément supprimé — "
+        "nomme-le (« ancien nom → supprimé »).\n"
+        if neighbours
+        else ""
     )
 
     if base_image and new_image:

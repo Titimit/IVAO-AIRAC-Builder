@@ -132,5 +132,133 @@ with tempfile.TemporaryDirectory() as tmp:
         result,
     )
 
+# --- phase 2 : voisins déterministes sur page réelle ---
+import pymupdf
+
+pdf_path = Path(ROOT) / "airac2.pdf"
+
+if pdf_path.exists():
+    doc = pymupdf.open(str(pdf_path))
+    page = doc[113]  # p.114, ENR 4.4-8 : suppression entre DEVIM et DEXEV
+    markers = eng.detect_markers(page)
+    horiz, vert = eng.get_table_grid(page)
+    blocks = eng.extract_table_blocks(
+        page, markers, horiz, vert, title_context="[ENR 4.4-8]"
+    )
+    placeholder_blocks = [
+        b
+        for b in blocks
+        if eng._is_unnamed_suppression({"extrait_brut": b.get("texte", "")})
+    ]
+    check(
+        "page réelle p.114 : un bloc placeholder détecté",
+        len(placeholder_blocks) == 1,
+        str([b.get("texte") for b in blocks]),
+    )
+    if placeholder_blocks:
+        labels = eng.extract_surrounding_labels(
+            page, placeholder_blocks[0].get("bbox")
+        )
+        check(
+            "voisins réels : DEVIM (avant) / DEXEV (après)",
+            labels == {"avant": "DEVIM", "apres": "DEXEV"},
+            str(labels),
+        )
+    doc.close()
+else:
+    print("  (page réelle p.114 ignorée : airac2.pdf absent)")
+
+check(
+    "extract_surrounding_labels : bbox invalide -> vide",
+    eng.extract_surrounding_labels(None, None)
+    == {"avant": "", "apres": ""},
+)
+
+# --- phase 2 : payload de comparaison enrichi ---
+import json as _json
+
+
+class _CapturingModels:
+    def __init__(self, capture):
+        self.capture = capture
+
+    def list(self):
+        class M:
+            name = "gemini-fake"
+
+        return [M()]
+
+    def generate_content(self, model, contents, config):
+        self.capture.append(contents)
+
+        class R:
+            text = _json.dumps(
+                [{"id": 1, "synthese": "HOMBO → supprimé"}]
+            )
+
+        return R()
+
+
+class _CapturingClient:
+    def __init__(self, capture):
+        self.models = _CapturingModels(capture)
+
+
+captured = []
+_orig_client = eng.genai.Client
+_orig_key_reader = eng.read_gemini_api_key
+eng.read_gemini_api_key = lambda d: "fake-key"
+eng.genai.Client = lambda api_key=None, **kw: _CapturingClient(captured)
+
+try:
+    compare_item = row("[ENR 4.4-13]\n[Ligne supprimée ←]")
+    out = eng.compare_item_to_base(
+        compare_item,
+        Path(ROOT),
+        base_text="GUSON ... HOMBO ... HORGO",
+        new_text="GUSON ... HORGO (HOMBO absent)",
+        volume_id=None,
+        neighbours={"avant": "GUSON", "apres": "HORGO"},
+    )
+    payload_text = captured[0][0] if captured else ""
+    check(
+        "compare : synthèse renvoyée",
+        out == "HOMBO → supprimé",
+        str(out),
+    )
+    check(
+        "compare : voisins présents dans le payload",
+        "GUSON" in payload_text and "HORGO" in payload_text,
+        payload_text[:200],
+    )
+    check(
+        "compare : consigne emplacement vide présente",
+        "emplacement vide" in payload_text,
+    )
+    check(
+        "compare : texte nouvelle version présent",
+        "texte_nouvelle_version" in payload_text,
+    )
+
+    captured.clear()
+    normal_item = row("DOZIC | 47°25'38.3\"N", "Modifié (barre)")
+    eng.compare_item_to_base(
+        normal_item,
+        Path(ROOT),
+        base_text="ancienne page",
+    )
+    payload_text = captured[0][0] if captured else ""
+    check(
+        "compare (item nommé) : pas de consigne emplacement vide",
+        "emplacement vide" not in payload_text,
+    )
+    check(
+        "compare (item nommé) : pas de texte nouvelle version",
+        "texte_nouvelle_version" not in payload_text,
+    )
+finally:
+    eng.genai.Client = _orig_client
+    eng.read_gemini_api_key = _orig_key_reader
+
 print(f"\n{PASS} ok, {FAIL} échec(s)")
 sys.exit(1 if FAIL else 0)

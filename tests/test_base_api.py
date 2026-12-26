@@ -153,7 +153,8 @@ captured = {}
 
 
 def fake_compare(item, project_dir=None, base_text="", base_image=None,
-                 new_image=None, base_date="", new_date=""):
+                 new_image=None, base_date="", new_date="",
+                 new_text="", neighbours=None):
     captured["last"] = {
         "uid": item["uid"],
         "base_text": base_text,
@@ -161,6 +162,8 @@ def fake_compare(item, project_dir=None, base_text="", base_image=None,
         "new_image": new_image,
         "base_date": base_date,
         "new_date": new_date,
+        "new_text": new_text,
+        "neighbours": neighbours,
     }
     return "ANCIEN → NOUVEAU"
 
