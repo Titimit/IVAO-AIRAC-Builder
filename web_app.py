@@ -1814,6 +1814,48 @@ def api_base_history(volume_id: str | None = Query(None)):
     }
 
 
+def _merge_preview_warning(
+    counts: dict,
+    cycle_label: str,
+    cycle_num: int,
+    base_cycle_num: int,
+    base_cycle_label: str,
+) -> str:
+    """Avertissements de l'aperçu de merge (texte unique, vide si aucun).
+
+    Deux pièges signalés avant confirmation :
+    - cycle demandé plus ancien que celui de la base (écrasement) ;
+    - pages « en regard » ignorées : la fusion ne retient pas les
+      pages d'un amendement antérieur à celui du PDF. Sur un PDF
+      d'amendement, ce sont des republications sans effet ; sur un
+      eAIP complet chargé comme base, ce sont les pages inchangées
+      du cycle — d'où le renvoi vers « Importer le PDF de Base »,
+      qui indexe toutes les pages.
+    """
+    warnings = []
+
+    if base_cycle_num and cycle_num < base_cycle_num:
+        warnings.append(
+            f"Le cycle demandé ({cycle_label}) est plus ancien que le cycle "
+            f"actuel de la base ({base_cycle_label}) : ce merge peut écraser "
+            "des données plus récentes."
+        )
+
+    ignored_older = int(counts.get("ignored_older_amdt") or 0)
+
+    if ignored_older:
+        warnings.append(
+            f"{ignored_older} page(s) « en regard » (amendement antérieur "
+            "à celui du PDF) ne seront pas fusionnées : elles ne seront ni "
+            "ajoutées ni mises à jour dans la base. Si ce PDF est un eAIP "
+            "complet servant à charger un cycle entier, utilisez plutôt "
+            "« Importer le PDF de Base » afin d'indexer aussi les pages "
+            "inchangées."
+        )
+
+    return " ".join(warnings)
+
+
 @app.post("/api/base/merge/preview")
 def api_base_merge_preview(body: BaseTransferPayload):
     """Aperçu du merge : compte les pages sans rien écrire (compteurs + avertissements)."""
@@ -1827,13 +1869,13 @@ def api_base_merge_preview(body: BaseTransferPayload):
     base_exists = bool(meta) and (base_store / "index.json").exists()
     base_cycle_num = int(meta.get("cycle_num") or 0)
 
-    warning = ""
-    if base_exists and base_cycle_num and cycle_num < base_cycle_num:
-        warning = (
-            f"Le cycle demandé ({cycle_label}) est plus ancien que le cycle "
-            f"actuel de la base ({meta.get('cycle')}) : ce merge peut écraser "
-            "des données plus récentes."
-        )
+    warning = _merge_preview_warning(
+        counts,
+        cycle_label,
+        cycle_num,
+        base_cycle_num if base_exists else 0,
+        meta.get("cycle", ""),
+    )
 
     session = load_analysis_session(body.analysis_id)
 
@@ -1873,16 +1915,25 @@ def api_base_merge(body: BaseTransferPayload):
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 source_name=source_name,
             )
+            merge_message = (
+                f"Merge terminé (cycle {result['cycle']}) : "
+                f"{result['updated']} page(s) mise(s) à jour, "
+                f"{result['added']} page(s) ajoutée(s), "
+                f"{result['skipped_no_ref']} page(s) sans référence ignorée(s), "
+                f"{result['skipped_older_amdt']} page(s) en regard non fusionnée(s)."
+            )
+
+            if result["skipped_older_amdt"]:
+                merge_message += (
+                    " Si ce PDF est un cycle eAIP complet, réimportez-le via "
+                    "« Importer le PDF de Base » pour indexer aussi les pages "
+                    "inchangées."
+                )
+
             set_job(
                 running=False,
                 progress=100,
-                message=(
-                    f"Merge terminé (cycle {result['cycle']}) : "
-                    f"{result['updated']} page(s) mise(s) à jour, "
-                    f"{result['added']} page(s) ajoutée(s), "
-                    f"{result['skipped_no_ref']} page(s) sans référence ignorée(s), "
-                    f"{result['skipped_older_amdt']} page(s) en regard non fusionnée(s)."
-                ),
+                message=merge_message,
             )
         except Exception as err:
             set_job(
