@@ -4257,6 +4257,114 @@ def _system_prompt_for_volume(
     )
 
 
+UNNAMED_SUPPRESSION_SUMMARY = (
+    "Suppression — emplacement vide dans la nouvelle page "
+    "(élément à identifier par comparaison à la base)"
+)
+
+
+def _is_unnamed_suppression(row) -> bool:
+    """True si l'extrait ne nomme pas l'élément supprimé (emplacement vide).
+
+    Les pages d'amendement présentent une suppression de ligne de
+    tableau par un emplacement vide marqué ← : le nom du point
+    n'existe que dans le cycle précédent. L'extraction produit alors
+    le placeholder « [Ligne supprimée ←] » (éventuellement précédé du
+    contexte de titre « [ENR 4.4-13] »), ou en repli prose
+    « Élément supprimé à cet emplacement ». Ces lignes ne doivent
+    jamais partir au IA en lot (il inventerait un nom, ex. un
+    désignateur voisin pris dans le contexte du lot) ni entrer dans
+    le cache IA (clé identique pour tous les points supprimés sur
+    la même page : une synthèse erronée serait resservie aux cycles
+    suivants — cas réel : HOMBO synthétisé « IBERU », cycle 01/2027).
+    """
+    extrait = str(row.get("extrait_brut") or "").strip()
+
+    if not extrait:
+        return False
+
+    lines = [
+        line.strip()
+        for line in extrait.splitlines()
+        if line.strip()
+    ]
+
+    if not lines:
+        return False
+
+    if lines[-1] == "Élément supprimé à cet emplacement":
+        return len(lines) == 1
+
+    return lines[-1] == "[Ligne supprimée ←]" and all(
+        line.startswith("[") and line.endswith("]")
+        for line in lines[:-1]
+    )
+
+
+def extract_surrounding_labels(page, bbox) -> dict:
+    """Libellés des lignes encadrant un emplacement vide (bbox de l'item).
+
+    Sert à nommer un élément supprimé par comparaison à la base :
+    dans la nouvelle page, la ligne de première colonne (x < 110)
+    immédiatement au-dessus et celle immédiatement en dessous du
+    bbox. Renvoie {"avant": ..., "apres": ...} (chaînes vides si
+    introuvables).
+    """
+    labels = {"avant": "", "apres": ""}
+
+    if not bbox or len(bbox) != 4:
+        return labels
+
+    try:
+        y0, y1 = float(bbox[1]), float(bbox[3])
+    except Exception:
+        return labels
+
+    above = None
+    below = None
+
+    for block in page.get_text("dict", sort=True)["blocks"]:
+        if block["type"] != 0:
+            continue
+
+        for line in block["lines"]:
+            lx0, ly0, _lx1, ly1 = line["bbox"]
+
+            if lx0 > 110 or not (
+                45 < ly0 < page.rect.height - 35
+            ):
+                continue
+
+            text = clean_str(
+                "".join(
+                    span["text"]
+                    for span in line["spans"]
+                    if span["text"].strip() not in {"←", "→"}
+                )
+            ).strip()
+
+            if not text:
+                continue
+
+            if ly1 <= y0 + 2 and (
+                above is None or ly1 > above[0]
+            ):
+                above = (ly1, text)
+
+            if ly0 >= y1 - 2 and (
+                below is None or ly0 < below[0]
+            ):
+                below = (ly0, text)
+
+    if above:
+        labels["avant"] = above[1]
+
+    if below:
+        labels["apres"] = below[1]
+
+    return labels
+
+
 def row_cache_key(
     row: dict,
     volume_id: str | None = None,
@@ -4340,6 +4448,40 @@ def run_ai_enrichment(
         report(
             100,
             "Aucun bloc IA à traiter.",
+        )
+
+        return session
+
+    # Suppressions à emplacement vide : synthèse déterministe, jamais
+    # envoyées au IA ni mises en cache (voir _is_unnamed_suppression).
+    # Le nom de l'élément supprimé viendra de la comparaison à la base.
+    named_targets = []
+
+    for item in targets:
+        if _is_unnamed_suppression(item):
+            item["summary"] = UNNAMED_SUPPRESSION_SUMMARY
+
+            if not item.get("tag_manuel"):
+                item["tag_auto"] = classify_tag(
+                    item, military_oaci
+                )
+                item["tag"] = item["tag_auto"]
+
+            item["ai_status"] = "done"
+        else:
+            named_targets.append(item)
+
+    targets = named_targets
+
+    if not targets:
+        recompute_summaries(
+            session
+        )
+
+        report(
+            100,
+            "Suppressions sans nom dans la nouvelle page : "
+            "synthèses déterministes appliquées.",
         )
 
         return session
@@ -4694,6 +4836,11 @@ def regenerate_item_summary(
     Ne touche ni au cache IA ni aux champs nature/tag de la ligne : seul
     le nouveau résumé est renvoyé, la persistance incombe à l'appelant.
     """
+    # Suppression à emplacement vide : aucun nom à lire dans la
+    # nouvelle page — ne pas laisser le IA en inventer un.
+    if _is_unnamed_suppression(item):
+        return UNNAMED_SUPPRESSION_SUMMARY
+
     effective_volume = volume_id or item.get("volume_id")
     system_prompt = _system_prompt_for_volume(
         project_dir, effective_volume
@@ -6115,6 +6262,8 @@ def compare_item_to_base(
     base_date: str = "",
     new_date: str = "",
     volume_id: str | None = None,
+    new_text: str = "",
+    neighbours: dict | None = None,
 ) -> str:
     """Compare la version de base et la nouvelle version pour UNE modification.
 
@@ -6161,6 +6310,14 @@ def compare_item_to_base(
         ),
     }
 
+    if new_text:
+        modification["texte_nouvelle_version"] = compact_extract(
+            new_text, max_length=4000
+        )
+
+    if neighbours:
+        modification["voisins_emplacement_vide"] = neighbours
+
     header = (
         "Tu compares la version de base (cycle précédent) et la nouvelle "
         "version (amendement AIRAC) de la MÊME page AIP.\n"
@@ -6173,6 +6330,19 @@ def compare_item_to_base(
         "inchangées. N'invente rien : si l'ancienne valeur est introuvable "
         "dans la version de base, écris "
         "« introuvable dans la version de base → nouvelle valeur ».\n"
+    )
+
+    header += (
+        "Cas particulier — suppression à emplacement vide : si "
+        "« voisins_emplacement_vide » est présent, l'élément "
+        "supprimé a disparu de la nouvelle page (emplacement vide "
+        "entre les lignes « avant » et « apres ») ; son nom n'existe "
+        "que dans « version_de_base » : entre ces deux mêmes "
+        "voisins dans la version de base, l'élément présent en base "
+        "et absent de la nouvelle version est l'élément supprimé — "
+        "nomme-le (« ancien nom → supprimé »).\n"
+        if neighbours
+        else ""
     )
 
     if base_image and new_image:

@@ -1554,9 +1554,6 @@ function setSettingsImportDone(ok, message) {
   }, 8000);
 }
 
-    const result = await response
-      .json()
-      .catch(() => ({}));
 
 async function refreshSettingsPanel() {
   for (const kind of Object.keys(CONFIG_META)) {
@@ -1579,7 +1576,6 @@ async function refreshSettingsPanel() {
       console.error(error);
     }
   }
-}
 
   await refreshAiKeyRow();
   await loadSearchLimitPref();
@@ -1606,7 +1602,6 @@ async function loadSearchLimitPref() {
   }
 }
 
-  const input = $("aiKeyInput");
 
 async function openConfigEditor(kind) {
   const meta = CONFIG_META[kind];
@@ -1764,10 +1759,6 @@ async function refreshAiKeyRow() {
   $("aiKeyTestResult").classList.add("hidden");
 }
 
-  $("settingsBackdrop").addEventListener(
-    "click",
-    closeSettings
-  );
 
 function enterAiKeyEditMode() {
   const input = $("aiKeyInput");
@@ -1795,9 +1786,6 @@ function exitAiKeyEditMode() {
   }
 }
 
-        const result = await response
-          .json()
-          .catch(() => ({}));
 
 function setupSettingsPanel() {
   $("settingsBtn").addEventListener(
@@ -2185,16 +2173,6 @@ async function loadSession() {
   refreshMergeCard();
 }
 
-  if (!volumesData.length) {
-    volumesData = [
-      {
-        id: "france",
-        label: "France métropolitaine",
-        short_label: "France",
-        document_label: "FRANCE",
-      },
-    ];
-  }
 
 /* ==========================================================================
    VOLUMES eAIP — REGISTRE, SÉLECTEUR ET FILTRES
@@ -2489,8 +2467,6 @@ function formatDateTime(isoValue) {
   });
 }
 
-    $("tagFilter")
-      .classList.remove("hidden");
 
 function renderCatalogList() {
   const list = $("analysisList");
@@ -2661,9 +2637,6 @@ function handleCatalogKeydown(event) {
   ) {
     return;
   }
-  backdrop.classList.add("hidden");
-  document.removeEventListener("keydown", auroraModalKeyDown);
-}
 
   event.preventDefault();
 
@@ -2727,7 +2700,6 @@ async function openSelectedAnalysis() {
   }
 }
 
-  addListener("auroraAnalyzeBtn", "click", auroraAnalyze);
 
 /* ==========================================================================
    BOÎTE DE DIALOGUE (CONFIRMATIONS)
@@ -3460,62 +3432,6 @@ function renderOverview() {
           renderMainTable();
         }
       );
-    } else {
-      hideCompareView();
-
-      showBasePreview(
-        "Comparaison au cycle de base",
-        `${warningHtml}${esc(
-          result.message || ""
-        )}`
-      );
-    }
-  } catch (error) {
-    compareInFlightUids.delete(uid);
-
-    /* Les boutons ont pu être recréés par un rendu pendant l'attente :
-       on réactive ceux qui existent dans le DOM actuel. */
-    document
-      .querySelectorAll(`[data-compare="${uid}"]`)
-      .forEach((button) => {
-        button.disabled = false;
-        button.classList.remove("is-loading");
-      });
-
-    if (
-      ((error && error.message) || "").includes("déjà en cours")
-    ) {
-      await showDialog({
-        title: "Comparaison déjà en cours",
-        message:
-          "Une comparaison tourne déjà pour cette ligne : " +
-          "laisse-la se terminer, la synthèse sera mise à jour " +
-          "automatiquement.",
-        detail:
-          "Si tu viens de recharger la page, rouvre l'analyse " +
-          "pour voir le résultat.",
-      });
-    } else {
-      await showDialog({
-        title: "Comparaison impossible",
-        message:
-          (error && error.message) ||
-          "Erreur inattendue lors de la comparaison.",
-        detail:
-          "La synthèse de cette ligne n'a pas été modifiée.",
-      });
-    }
-
-    return;
-  }
-
-  compareInFlightUids.delete(uid);
-
-  document
-    .querySelectorAll(`[data-compare="${uid}"]`)
-    .forEach((button) => {
-      button.disabled = false;
-      button.classList.remove("is-loading");
     });
 }
 
@@ -3614,49 +3530,7 @@ function renderBulletinInventory() {
         </tr>
       `;
 
-function promptCycleDialog({
-  title,
-  message,
-  detail,
-  confirmLabel,
-}) {
-  const now = new Date();
-
-  const currentCycle =
-    (baseStatus && baseStatus.current_cycle) ||
-    `${now.getMonth() + 1}/${now.getFullYear()}`;
-
-  return showDialog({
-    title,
-    message,
-    detail,
-    input: {
-      value: String(currentCycle),
-      placeholder: "12/2026",
-    },
-    buttons: [
-      {
-        id: "cancel",
-        label: "Annuler",
-        kind: "ghost-soft",
-      },
-      {
-        id: "ok",
-        label: confirmLabel,
-        kind: "primary",
-      },
-    ],
-  });
-}
-
-
-/* ==========================================================================
-   MERGE VERS LA BASE DE RÉFÉRENCE (VUE D'ENSEMBLE)
-   ========================================================================== */
-
-function mergeOpLabel(type) {
-  if (type === "import") {
-    return "Import initial";
+    return;
   }
 
   $("bulletinTableBody")
@@ -3934,6 +3808,7 @@ function setupGlobalSearch() {
       closeGlobalSearch();
       input.focus();
     }
+  );
 
   document.addEventListener(
     "pointerdown",
@@ -3951,15 +3826,6 @@ function setupGlobalSearch() {
       }
     }
   );
-
-  $("mergeProgressFill").style.width =
-    `${pct}%`;
-
-  $("mergeProgressPct").textContent =
-    `${Math.round(pct)} %`;
-
-  $("mergeProgressMsg").textContent =
-    status.message || "Merge en cours…";
 }
 
 
@@ -7711,37 +7577,6 @@ function renderExcludedTable(
       .join("");
 }
 
-  $("deleteBaseBtn").addEventListener(
-    "click",
-    async () => {
-      const answer = await showDialog({
-        title:
-          "Supprimer la base de référence",
-        message:
-          "Supprimer définitivement la base " +
-          `du volume ${getVolumeById(baseVolumeId)?.label || baseVolumeId} ` +
-          (baseStatus
-            ? `(${baseStatus.page_count} pages, ` +
-              `cycle ${baseStatus.cycle})`
-            : "") +
-          " ?",
-        detail:
-          "Les pages stockées (images + textes) " +
-          "seront effacées. Tu pourras importer " +
-          "une nouvelle base ensuite.",
-        buttons: [
-          {
-            id: "cancel",
-            label: "Annuler",
-            kind: "ghost-soft",
-          },
-          {
-            id: "ok",
-            label: "Supprimer",
-            kind: "danger",
-          },
-        ],
-      });
 
 /* ==========================================================================
    ÉVÉNEMENTS DU TABLEAU PRINCIPAL
@@ -8561,332 +8396,6 @@ function runShortcutAction(actionId) {
     moveSelection(-1);
   }
 }
-
-async function saveTagColors() {
-  const overrides = {};
-  for (const tag of AVAILABLE_TAGS) {
-    const color = (TAG_COLORS[tag] || "").toLowerCase();
-    const base = (TAG_DEFAULT_COLORS[tag] || "").toLowerCase();
-    if (color && color !== base) {
-      overrides[tag] = color;
-    }
-  }
-
-  try {
-    const response = await fetch("/api/settings", {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        search_limit: searchLimit,
-        tag_colors: overrides,
-      }),
-    });
-    return response.ok;
-  } catch (error) {
-    console.error(error);
-    return false;
-  }
-}
-
-
-function setupTagEvents() {
-  loadAvailableTags();
-
-  const resetButton = $("tagColorsResetBtn");
-  if (resetButton) {
-    resetButton.addEventListener("click", async () => {
-      TAG_COLORS = { ...TAG_DEFAULT_COLORS };
-      renderTagColorsList();
-      await saveTagColors();
-      renderMainTable();
-    });
-  }
-
-  document.addEventListener("click", (event) => {
-    const pill = event.target.closest(
-      "[data-tag-edit]"
-    );
-
-    if (pill) {
-      event.preventDefault();
-      event.stopPropagation();
-      openTagMenu(pill, pill.dataset.tagEdit);
-      return;
-    }
-
-    if (
-      tagMenuEl &&
-      !event.target.closest(".tag-menu")
-    ) {
-      closeTagMenu();
-    }
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      closeTagMenu();
-    }
-  });
-}
-
-
-let AVAILABLE_TAGS = [];
-let TAG_COLORS = {};
-let TAG_DEFAULT_COLORS = {};
-let tagMenuEl = null;
-
-
-function parseHexColor(hex) {
-  const match = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  if (!match) {
-    return null;
-  }
-  const v = match[1];
-  return [
-    parseInt(v.slice(0, 2), 16),
-    parseInt(v.slice(2, 4), 16),
-    parseInt(v.slice(4, 6), 16),
-  ];
-}
-
-
-function mixHexColor(hex, target, ratio) {
-  const rgb = parseHexColor(hex) || [100, 116, 139];
-  const out = rgb.map((c, i) =>
-    Math.round(c + (target[i] - c) * ratio)
-  );
-  return (
-    "#" +
-    out
-      .map((c) => c.toString(16).padStart(2, "0"))
-      .join("")
-  );
-}
-
-
-function tagStyleAttr(tag) {
-  const color = TAG_COLORS[tag] || "#64748b";
-  const background = mixHexColor(color, [255, 255, 255], 0.82);
-  const text = mixHexColor(color, [0, 0, 0], 0.38);
-  return (
-    `background:${background};` +
-    `border-color:${color};` +
-    `color:${text};`
-  );
-}
-
-
-function closeTagMenu() {
-  if (tagMenuEl) {
-    tagMenuEl.remove();
-    tagMenuEl = null;
-  }
-}
-
-
-function tagPillHtml(row) {
-  const manual = !!row.tag_manuel;
-  return `
-    <button
-      type="button"
-      class="tag-pill${manual ? " tag-pill-manual" : ""}"
-      data-tag-edit="${esc(row.uid)}"
-      style="${tagStyleAttr(row.tag)}"
-      title="Changer le tag (nature de la modif)"
-    >
-      ${esc(row.tag || "—")}${manual ? " ✎" : ""}
-    </button>
-  `;
-}
-
-
-function tagBadgeHtml(tag) {
-  if (!tag) {
-    return "";
-  }
-  return `
-    <span
-      class="badge tag-badge"
-      style="${tagStyleAttr(tag)}"
-    >
-      ${esc(tag)}
-    </span>
-  `;
-}
-
-
-async function loadAvailableTags() {
-  try {
-    const response = await fetch("/api/tags");
-    if (response.ok) {
-      const result = await response.json();
-      AVAILABLE_TAGS = result.tags || [];
-      TAG_COLORS = result.colors || {};
-      TAG_DEFAULT_COLORS = result.defaults || TAG_COLORS;
-    }
-  } catch (error) {
-    AVAILABLE_TAGS = [];
-    TAG_COLORS = {};
-    TAG_DEFAULT_COLORS = {};
-  }
-
-  const select = $("tagFilter");
-  if (select && AVAILABLE_TAGS.length) {
-    const current = select.value;
-    select.innerHTML =
-      `<option value="">Tous les tags</option>` +
-      AVAILABLE_TAGS.map(
-        (tag) => `<option value="${esc(tag)}">${esc(tag)}</option>`
-      ).join("");
-    select.value = current;
-  }
-
-  renderTagColorsList();
-}
-
-
-function openTagMenu(anchor, uid) {
-  closeTagMenu();
-
-  const menu = document.createElement("div");
-  menu.className = "tag-menu";
-  menu.innerHTML = `
-    <div class="tag-menu-title">Tag — nature de la modif</div>
-    ${AVAILABLE_TAGS.map(
-      (tag) => `
-        <button
-          type="button"
-          class="tag-menu-item"
-          data-tag-value="${esc(tag)}"
-        >
-          <span
-            class="tag-menu-swatch"
-            style="${tagStyleAttr(tag)}"
-          ></span>
-          ${esc(tag)}
-        </button>
-      `
-    ).join("")}
-    <button
-      type="button"
-      class="tag-menu-item tag-menu-auto"
-      data-tag-value=""
-    >
-      ↺ Tag automatique
-    </button>
-  `;
-
-  document.body.appendChild(menu);
-  const rect = anchor.getBoundingClientRect();
-
-  /* Borné dans la fenêtre : la largeur réelle du menu (250–340 px)
-     est mesurée, jamais dépassée à droite ni en bas. */
-  const menuWidth = menu.offsetWidth || 260;
-  const menuHeight = menu.offsetHeight || 0;
-  menu.style.left = `${Math.max(
-    8,
-    Math.min(rect.left, window.innerWidth - menuWidth - 8)
-  )}px`;
-  menu.style.top = `${Math.max(
-    8,
-    Math.min(
-      rect.bottom + 6,
-      window.innerHeight - menuHeight - 8
-    )
-  )}px`;
-  tagMenuEl = menu;
-
-  menu.addEventListener("click", async (event) => {
-    const button = event.target.closest(
-      "[data-tag-value]"
-    );
-    if (!button) {
-      return;
-    }
-    event.stopPropagation();
-    const tag = button.dataset.tagValue || "";
-    closeTagMenu();
-    await setItemTag(uid, tag);
-  });
-}
-
-
-async function setItemTag(uid, tag) {
-  const response = await fetch(
-    `/api/item/${uid}/tag`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ tag }),
-    }
-  );
-
-  if (!response.ok) {
-    return;
-  }
-
-  const result = await response.json();
-
-  const index = sessionData.items.findIndex(
-    (item) => item.uid === uid
-  );
-
-  if (index >= 0) {
-    sessionData.items[index] = result.item;
-  }
-
-  sessionData.kpis = result.kpis;
-
-  refreshCounters();
-  renderOverview();
-  renderMainTable();
-}
-
-
-function renderTagColorsList() {
-  const host = $("tagColorsList");
-  if (!host || !AVAILABLE_TAGS.length) {
-    return;
-  }
-
-  host.innerHTML = AVAILABLE_TAGS.map(
-    (tag) => `
-      <div class="tag-color-row">
-        <span
-          class="tag-pill tag-pill-static"
-          style="${tagStyleAttr(tag)}"
-        >
-          ${esc(tag)}
-        </span>
-        <input
-          type="color"
-          class="tag-color-input"
-          data-tag-color="${esc(tag)}"
-          value="${esc(TAG_COLORS[tag] || "#64748b")}"
-          title="Couleur de « ${esc(tag)} »"
-        />
-      </div>
-    `
-  ).join("");
-
-  host
-    .querySelectorAll("[data-tag-color]")
-    .forEach((input) => {
-      input.addEventListener("change", async () => {
-        TAG_COLORS[input.dataset.tagColor] = (
-          input.value || ""
-        ).toLowerCase();
-        renderTagColorsList();
-        await saveTagColors();
-        renderMainTable();
-      });
-    });
-}
-
 
 async function saveTagColors() {
   const overrides = {};

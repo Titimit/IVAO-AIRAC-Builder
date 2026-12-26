@@ -24,8 +24,10 @@ import uvicorn
 from airac_engine import (
     build_base_store,
     classify_tag,
+    _is_unnamed_suppression,
     compare_item_to_base,
     extract_airac_pdf,
+    extract_surrounding_labels,
     extract_page_reference,
     find_base_page,
     load_base_meta,
@@ -2118,6 +2120,23 @@ def compare_item(uid: str):
                 text_path.read_text(encoding="utf-8") if text_path.exists() else ""
             )
 
+        # Suppression à emplacement vide : le nom de l'élément
+        # supprimé n'existe que dans la base. On donne au modèle le
+        # texte complet de la page neuve et les voisins du créneau
+        # pour nommer l'élément présent en base entre ces voisins et
+        # absent de la nouvelle version (ex. HOMBO entre GUSON et
+        # HORGO, ENR 4.4-13 cycle 01/2027).
+        new_text = ""
+        neighbours = None
+        if _is_unnamed_suppression(target):
+            with RENDER_LOCK:
+                doc = _get_open_doc(session.get("session_id"), pdf_path)
+                new_page = doc[page_index]
+                new_text = new_page.get_text("text", sort=True)
+                neighbours = extract_surrounding_labels(
+                    new_page, target.get("bbox")
+                )
+
         try:
             new_summary = compare_item_to_base(
                 target,
@@ -2127,6 +2146,8 @@ def compare_item(uid: str):
                 new_image=new_image,
                 base_date=entry.get("date", ""),
                 new_date=ref_info.get("date", ""),
+                new_text=new_text,
+                neighbours=neighbours,
             )
         except Exception as err:
             with STATE_LOCK:

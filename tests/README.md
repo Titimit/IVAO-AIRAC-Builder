@@ -16,6 +16,7 @@ du projet (fichiers volumineux, non versionnés).
 .venv/bin/python tests/test_cache_regress.py  # cache IA / régénération
 .venv/bin/python tests/test_regen.py          # régénération de synthèses
 .venv/bin/python tests/test_page_refs.py      # pages GEN 0.2/0.4, appariement cartes nouvelles
+.venv/bin/python tests/test_unnamed_suppression.py # suppressions anonymes : ni IA ni cache
 .venv/bin/python tests/test_aurora_api.py     # vérification Aurora (import zip, analyse)
 .venv/bin/python tests/test_packaging.py      # dossier de données, port libre, app_window --check
 .venv/bin/python tests/test_shortcuts_api.py  # raccourcis clavier (réglages Paramètres)
