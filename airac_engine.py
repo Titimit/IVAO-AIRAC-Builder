@@ -4257,6 +4257,50 @@ def _system_prompt_for_volume(
     )
 
 
+UNNAMED_SUPPRESSION_SUMMARY = (
+    "Suppression — emplacement vide dans la nouvelle page "
+    "(élément à identifier par comparaison à la base)"
+)
+
+
+def _is_unnamed_suppression(row) -> bool:
+    """True si l'extrait ne nomme pas l'élément supprimé (emplacement vide).
+
+    Les pages d'amendement présentent une suppression de ligne de
+    tableau par un emplacement vide marqué ← : le nom du point
+    n'existe que dans le cycle précédent. L'extraction produit alors
+    le placeholder « [Ligne supprimée ←] » (éventuellement précédé du
+    contexte de titre « [ENR 4.4-13] »), ou en repli prose
+    « Élément supprimé à cet emplacement ». Ces lignes ne doivent
+    jamais partir au IA en lot (il inventerait un nom, ex. un
+    désignateur voisin pris dans le contexte du lot) ni entrer dans
+    le cache IA (clé identique pour tous les points supprimés sur
+    la même page : une synthèse erronée serait resservie aux cycles
+    suivants — cas réel : HOMBO synthétisé « IBERU », cycle 01/2027).
+    """
+    extrait = str(row.get("extrait_brut") or "").strip()
+
+    if not extrait:
+        return False
+
+    lines = [
+        line.strip()
+        for line in extrait.splitlines()
+        if line.strip()
+    ]
+
+    if not lines:
+        return False
+
+    if lines[-1] == "Élément supprimé à cet emplacement":
+        return len(lines) == 1
+
+    return lines[-1] == "[Ligne supprimée ←]" and all(
+        line.startswith("[") and line.endswith("]")
+        for line in lines[:-1]
+    )
+
+
 def row_cache_key(
     row: dict,
     volume_id: str | None = None,
@@ -4340,6 +4384,40 @@ def run_ai_enrichment(
         report(
             100,
             "Aucun bloc IA à traiter.",
+        )
+
+        return session
+
+    # Suppressions à emplacement vide : synthèse déterministe, jamais
+    # envoyées au IA ni mises en cache (voir _is_unnamed_suppression).
+    # Le nom de l'élément supprimé viendra de la comparaison à la base.
+    named_targets = []
+
+    for item in targets:
+        if _is_unnamed_suppression(item):
+            item["summary"] = UNNAMED_SUPPRESSION_SUMMARY
+
+            if not item.get("tag_manuel"):
+                item["tag_auto"] = classify_tag(
+                    item, military_oaci
+                )
+                item["tag"] = item["tag_auto"]
+
+            item["ai_status"] = "done"
+        else:
+            named_targets.append(item)
+
+    targets = named_targets
+
+    if not targets:
+        recompute_summaries(
+            session
+        )
+
+        report(
+            100,
+            "Suppressions sans nom dans la nouvelle page : "
+            "synthèses déterministes appliquées.",
         )
 
         return session
@@ -4694,6 +4772,11 @@ def regenerate_item_summary(
     Ne touche ni au cache IA ni aux champs nature/tag de la ligne : seul
     le nouveau résumé est renvoyé, la persistance incombe à l'appelant.
     """
+    # Suppression à emplacement vide : aucun nom à lire dans la
+    # nouvelle page — ne pas laisser le IA en inventer un.
+    if _is_unnamed_suppression(item):
+        return UNNAMED_SUPPRESSION_SUMMARY
+
     effective_volume = volume_id or item.get("volume_id")
     system_prompt = _system_prompt_for_volume(
         project_dir, effective_volume
