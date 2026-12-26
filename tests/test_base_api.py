@@ -337,6 +337,42 @@ r = client.post(
 d = r.json()
 check("preview cycle ancien -> avertissement", "plus ancien" in d["warning"], str(d))
 
+print("== avertissement pages en regard (helper) ==")
+w = web_app._merge_preview_warning(
+    {"ignored_older_amdt": 3}, "13/2026", 13, 12, "12/2026"
+)
+check("en regard : compte présent", "3 page(s)" in w and "en regard" in w, w)
+check(
+    "en regard : renvoi Importer",
+    "Importer le PDF de Base" in w,
+    w,
+)
+check(
+    "en regard seul : pas d'alerte cycle ancien",
+    "plus ancien" not in w,
+    w,
+)
+w = web_app._merge_preview_warning(
+    {"ignored_older_amdt": 0}, "13/2026", 13, 12, "12/2026"
+)
+check("aucune page en regard : pas d'avertissement", w == "", repr(w))
+w = web_app._merge_preview_warning(
+    {"ignored_older_amdt": 2}, "11/2026", 11, 12, "12/2026"
+)
+check(
+    "cycle ancien + en regard : les deux alertes",
+    "plus ancien" in w and "Importer le PDF de Base" in w,
+    w,
+)
+w = web_app._merge_preview_warning(
+    {"ignored_older_amdt": 5}, "13/2026", 13, 0, ""
+)
+check(
+    "sans base existante : alerte en regard quand même",
+    "Importer le PDF de Base" in w,
+    w,
+)
+
 r = client.post(
     "/api/base/merge/preview",
     json={"analysis_id": "testanalysisbase01", "cycle": "nawak"},
