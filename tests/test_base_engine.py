@@ -174,7 +174,7 @@ check("eta 3660 s", eng._format_eta(3660) == "~1 h 01 min", eng._format_eta(3660
 
 src_eta = pymupdf.open(ROOT + "/airac2.pdf")
 sub3 = pymupdf.open()
-sub3.insert_pdf(src_eta, from_page=0, to_page=29)  # 30 pages
+sub3.insert_pdf(src_eta, from_page=0, to_page=119)  # 120 pages
 sub3.save(tmp / "sub3.pdf")
 src_eta.close()
 
@@ -199,9 +199,14 @@ check(
 )
 check("progression: termine à 100", pcts[-1] == 100.0, str(pcts))
 check(
-    "ETA présente (page >= 20)",
+    "ETA : absente au démarrage",
+    bool(progress_calls) and "reste ~" not in progress_calls[0][1],
+    progress_calls[0][1] if progress_calls else "",
+)
+check(
+    "ETA présente après 100 pages",
     any("reste ~" in m for _, m in progress_calls),
-    str(progress_calls),
+    str(progress_calls[-3:]),
 )
 
 # Permutation durcie : un aside résiduel est purgé au build suivant.
@@ -225,6 +230,27 @@ check(
     find_base_page(store_eta, "AD-2.LFDH-3") is not None,
 )
 check("reprise aside: aucun reste", not aside.exists())
+
+# Rendu différencié : cartes 155 dpi, pages texte 110 dpi (base_eta = sub1).
+idx_eta = load_base_index(tmp / "base_eta")
+chart_entry = next(e for e in idx_eta.values() if e.get("kind") == "chart")
+text_entry = next(e for e in idx_eta.values() if e.get("kind") == "text")
+
+
+def _jpg_width(entry):
+    return pymupdf.Pixmap(str(tmp / "base_eta" / entry["image"])).width
+
+
+check(
+    "dpi cartes = 155 (image ~1280px)",
+    _jpg_width(chart_entry) > 1200,
+    str(_jpg_width(chart_entry)),
+)
+check(
+    "dpi texte = 110 (image ~910px)",
+    850 < _jpg_width(text_entry) < 1000,
+    str(_jpg_width(text_entry)),
+)
 check(
     "catégorie AD",
     entry["image"].startswith("pages/AD/"),

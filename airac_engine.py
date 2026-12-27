@@ -5639,6 +5639,16 @@ def find_base_page(
     )
 
 
+# Rendu des images de la base : les cartes sont lues par l'IA et
+# zoomees par l'utilisateur (155 dpi preserves) ; les pages texte
+# ne servent qu'a l'apercu cote-a-cote de la comparaison, jamais
+# a l'IA — 110 dpi y suffit largement (verifie visuellement) et
+# divise environ par deux leur temps de rendu, tres majoritaires
+# dans un eAIP complet.
+BASE_RENDER_DPI_CHART = 155
+BASE_RENDER_DPI_TEXT = 110
+
+
 def _store_base_page(
     doc,
     page_index: int,
@@ -5695,7 +5705,15 @@ def _store_base_page(
     image_path.parent.mkdir(parents=True, exist_ok=True)
 
     image_path.write_bytes(
-        render_page_jpeg(doc, page_index + 1)
+        render_page_jpeg(
+            doc,
+            page_index + 1,
+            dpi=(
+                BASE_RENDER_DPI_CHART
+                if ref_info.get("kind") == "chart"
+                else BASE_RENDER_DPI_TEXT
+            ),
+        )
     )
 
     page_text = clean_str(
@@ -5788,7 +5806,7 @@ def build_base_store(
 
     try:
         total = len(doc)
-        started_at = time.monotonic()
+        progress_samples: list[tuple[int, float]] = []
 
         for page_index in range(total):
             status = _store_base_page(
@@ -5816,14 +5834,29 @@ def build_base_store(
                     f"page {done_pages} / {total}"
                 )
 
-                # Rythme réel -> estimation du temps restant (dès que la
-                # cadence est significative) : un import de plusieurs
-                # minutes ne doit pas donner l'impression d'un gel.
-                if 20 <= done_pages < total:
-                    elapsed = time.monotonic() - started_at
+                # Estimation du temps restant sur le rythme RECENT
+                # (fenetre glissante ~50 pages, affichee a partir de
+                # 100 pages) : les premieres pages d'un gros PDF sont
+                # atypiquement lentes (ouverture, polices) et une
+                # extrapolation depuis le depart donnait des durees
+                # aberrantes (« reste ~3 h » a la page 21).
+                progress_samples.append(
+                    (done_pages, time.monotonic())
+                )
 
-                    if elapsed > 0:
-                        eta = elapsed * (total - done_pages) / done_pages
+                if 100 <= done_pages < total:
+                    ref_done, ref_time = progress_samples[
+                        max(0, len(progress_samples) - 6)
+                    ]
+                    span_pages = done_pages - ref_done
+                    span_time = progress_samples[-1][1] - ref_time
+
+                    if span_pages >= 50 and span_time > 0:
+                        eta = (
+                            span_time
+                            * (total - done_pages)
+                            / span_pages
+                        )
                         message += f" — reste {_format_eta(eta)}"
 
                 on_progress(pct, message)
