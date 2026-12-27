@@ -481,12 +481,37 @@ def get_page_mt_maps(
     doc,
     page,
     mt_cache: dict,
+    only_short_names=None,
 ) -> list[dict]:
     entries = []
+    seen_xrefs = set()
 
-    for font in page.get_fonts(full=True):
+    # full=False : les champs 0 (xref) et 3 (BaseFont) suffisent, et
+    # l'enumeration coute nettement moins cher. Le dedoublonnage par
+    # xref evite de retraiter les memes polices referencees par des
+    # centaines d'objets de la page (listes GEN d'un eAIP complet :
+    # des milliers d'entrees, ~2 s/page rien qu'a enumerer). Si
+    # only_short_names est fourni, seuls ces noms sont parses (les
+    # polices reellement presentes dans les spans a decoder).
+    for font in page.get_fonts(full=False):
         xref = font[0]
+
+        if xref in seen_xrefs:
+            continue
+
+        seen_xrefs.add(xref)
+
         base_font = font[3]
+        short_name = base_font.split(
+            "+",
+            1,
+        )[-1]
+
+        if (
+            only_short_names is not None
+            and short_name not in only_short_names
+        ):
+            continue
 
         if xref not in mt_cache:
             mt_cache[xref] = (
@@ -500,11 +525,6 @@ def get_page_mt_maps(
 
         if not character_map:
             continue
-
-        short_name = base_font.split(
-            "+",
-            1,
-        )[-1]
 
         lower_name = short_name.lower()
 
@@ -5267,30 +5287,25 @@ def extract_page_reference(
         }
 
 
-def _extract_page_reference_core(
+def _scan_page_header(
     page,
-    mt_cache: dict | None = None,
-) -> dict:
-    rect = page.rect
+    rect,
+    font_entries: list[dict],
+) -> tuple[dict, set[str]]:
+    """Scanne l'en-tete d'une page (bandeau superieur) a la recherche
+    d'une reference et de sa date, les spans etant decodes selon
+    `font_entries` (liste vide = texte brut).
 
-    # Décodage MT des spans (cartes graphiques en polices customisées :
-    # sans lui, l'en-tête ressort en texte codé et aucune référence
-    # n'est trouvée). Échec de préparation -> spans bruts (pages
-    # ordinaires inchangées).
-    font_entries: list[dict] = []
+    Extrait de _extract_page_reference_core : appelee d'abord en
+    texte clair, puis — seulement si aucune reference n'est trouvee
+    — avec les tables MT. Construire ces tables sur chaque page
+    (comportement d'origine) coutait sur un eAIP complet ~1,9 s/page
+    de parsing de polices, meme pour les pages ordinaires.
 
-    try:
-        doc = page.parent
-
-        if doc is not None:
-            font_entries = get_page_mt_maps(
-                doc,
-                page,
-                mt_cache if mt_cache is not None else {},
-            )
-    except Exception:
-        font_entries = []
-
+    Renvoie (resultat, noms courts des polices des spans d'en-tete) :
+    ces noms permettent a l'appelant de decider d'un second passage
+    decode sans enumerer les polices de la page.
+    """
     data = page.get_text(
         "dict",
         clip=pymupdf.Rect(
@@ -5302,6 +5317,7 @@ def _extract_page_reference_core(
     )
 
     raw_lines = []
+    header_fonts: set[str] = set()
 
     for block in data.get("blocks", []):
         for line in block.get("lines", []):
@@ -5319,6 +5335,15 @@ def _extract_page_reference_core(
                     ),
                 )
             )
+
+            if line["bbox"][3] <= 52.0:
+                for span in line.get("spans", []):
+                    font_name = span.get("font", "")
+
+                    if font_name:
+                        header_fonts.add(
+                            font_name.split("+", 1)[-1]
+                        )
 
             if text:
                 raw_lines.append(
@@ -5460,7 +5485,7 @@ def _extract_page_reference_core(
             "reason": (
                 "référence introuvable en haut à droite"
             ),
-        }
+        }, header_fonts
 
     normalized = norm_ref(ref_text)
 
@@ -5474,7 +5499,7 @@ def _extract_page_reference_core(
             "reason": (
                 "référence illisible en haut à droite"
             ),
-        }
+        }, header_fonts
 
     kind = (
         "chart"
@@ -5508,7 +5533,58 @@ def _extract_page_reference_core(
         "kind": kind,
         "ok": True,
         "reason": "",
-    }
+    }, header_fonts
+
+
+
+def _extract_page_reference_core(
+    page,
+    mt_cache: dict | None = None,
+) -> dict:
+    rect = page.rect
+
+    # Premier passage en texte clair : les pages ordinaires (majorite)
+    # ont une reference lisible sans decodage — aucun parsing de
+    # polices MT n'est alors necessaire.
+    result, header_fonts = _scan_page_header(page, rect, [])
+
+    if result["ok"]:
+        return result
+
+    # Second passage decode MT (cartes en polices customisees : sans
+    # lui, l'en-tete ressort en texte code et aucune reference n'est
+    # trouvee), engage seulement si les spans d'en-tete portent la
+    # signature des polices MT (« Gen_... »). Sans ce filtre, chaque
+    # page sans reference paierait l'enumeration complete des
+    # polices de la page — ruineux sur un eAIP complet (milliers
+    # d'entrees par page, ~2 s/page mesurees). Corpus 776 pages :
+    # les 65 pages sauvées par le MT portent toutes la signature.
+    if not any(name.startswith("Gen_") for name in header_fonts):
+        return result
+
+    try:
+        doc = page.parent
+
+        font_entries = (
+            get_page_mt_maps(
+                doc,
+                page,
+                mt_cache if mt_cache is not None else {},
+                only_short_names=header_fonts,
+            )
+            if doc is not None
+            else []
+        )
+    except Exception:
+        font_entries = []
+
+    if font_entries:
+        result_mt, _ = _scan_page_header(page, rect, font_entries)
+
+        if result_mt["ok"]:
+            return result_mt
+
+    return result
 
 
 def base_category(

@@ -109,6 +109,57 @@ info = extract_page_reference(doc[11])  # page blanche
 check("page blanche -> ok=False", not info["ok"], str(info))
 check("page blanche -> motif", "introuvable" in info["reason"] or "illisible" in info["reason"])
 
+print("== extraction MT paresseuse (porte Gen_) ==")
+# Page texte lue en clair : aucun parsing MT (cache reste vide).
+cache_t = {}
+info = extract_page_reference(doc[400], cache_t)
+check("texte clair: ref lue", info["ok"], str(info))
+check("texte clair: aucun parsing MT", cache_t == {}, str(cache_t))
+
+# Page sans reference (ni clair ni MT), sans signature Gen_ en en-tete :
+# la porte bloque le second passage — aucun parsing non plus.
+target = None
+for pg in doc:
+    res_h, fonts_h = eng._scan_page_header(pg, pg.rect, [])
+    if not res_h["ok"] and not any(n.startswith("Gen_") for n in fonts_h):
+        target = pg
+        break
+check("page sans reference trouvee (fixture)", target is not None)
+if target is not None:
+    cache_t = {}
+    info = extract_page_reference(target, cache_t)
+    check("sans reference: toujours ok=False", not info["ok"], str(info))
+    check("sans reference: porte Gen_ (aucun parsing)", cache_t == {}, str(cache_t))
+
+# Carte MT : le second passage decode toujours, parsing limite aux
+# polices d'en-tete.
+cache_t = {}
+info = extract_page_reference(doc[384], cache_t)
+check("carte MT (passe 2): ref decodee", info["ref"] == "AD 2 LFKJ IAC RWY02 FNA RNP Y", str(info))
+check("carte MT (passe 2): parsing limite", 0 < len(cache_t) <= 4, str(len(cache_t)))
+
+# Balayage complet du corpus : parses MT bornes, comptages inchanges.
+orig_parse = eng.parse_mt_encoding
+parse_calls = [0]
+
+
+def counting_parse(doc_, xref_):
+    parse_calls[0] += 1
+    return orig_parse(doc_, xref_)
+
+
+eng.parse_mt_encoding = counting_parse
+try:
+    cache_t = {}
+    kinds_t = {}
+    for pg in doc:
+        r = extract_page_reference(pg, cache_t)
+        kinds_t[r["kind"]] = kinds_t.get(r["kind"], 0) + 1
+finally:
+    eng.parse_mt_encoding = orig_parse
+check("balayage: kinds inchanges", kinds_t == {"": 189, "text": 437, "chart": 150}, str(kinds_t))
+check("balayage: parses MT bornes (<=100)", parse_calls[0] <= 100, str(parse_calls[0]))
+
 doc.close()
 
 # page synthétique illisible : jamais de crash
