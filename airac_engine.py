@@ -5725,12 +5725,29 @@ def _store_base_page(
     return status
 
 
+def _format_eta(seconds: float) -> str:
+    """Durée estimée restante lisible (« ~45 s », « ~3 min », « ~1 h 05 min »)."""
+    total_seconds = max(0, int(round(seconds)))
+
+    if total_seconds < 90:
+        return f"~{total_seconds} s"
+
+    total_minutes = int(round(total_seconds / 60))
+
+    if total_minutes < 60:
+        return f"~{total_minutes} min"
+
+    hours, minutes = divmod(total_minutes, 60)
+
+    return f"~{hours} h {minutes:02d} min"
+
+
 def build_base_store(
     pdf_path: Path,
     store_dir: Path,
     cycle: str,
     on_progress: Callable[
-        [int, str], None
+        [float, str], None
     ]
     | None = None,
     source_name: str = "",
@@ -5752,6 +5769,16 @@ def build_base_store(
 
     (tmp_dir / "pages").mkdir(parents=True, exist_ok=True)
 
+    # Reste d'une permutation interrompue (crash entre les renommages) :
+    # magasin absent -> restaurer l'ancien ; magasin présent -> déchet.
+    aside_dir = store_dir.parent / f".{store_dir.name}.old"
+
+    if aside_dir.exists():
+        if store_dir.exists():
+            shutil.rmtree(aside_dir, ignore_errors=True)
+        else:
+            aside_dir.rename(store_dir)
+
     index: dict = {}
     stored = 0
     skipped = 0
@@ -5761,6 +5788,7 @@ def build_base_store(
 
     try:
         total = len(doc)
+        started_at = time.monotonic()
 
         for page_index in range(total):
             status = _store_base_page(
@@ -5781,17 +5809,24 @@ def build_base_store(
                 page_index % 10 == 0
                 or page_index == total - 1
             ):
-                on_progress(
-                    int(
-                        (page_index + 1)
-                        / max(total, 1)
-                        * 100
-                    ),
-                    (
-                        "Import de la base : "
-                        f"page {page_index + 1} / {total}"
-                    ),
+                done_pages = page_index + 1
+                pct = round(done_pages / max(total, 1) * 100, 1)
+                message = (
+                    "Import de la base : "
+                    f"page {done_pages} / {total}"
                 )
+
+                # Rythme réel -> estimation du temps restant (dès que la
+                # cadence est significative) : un import de plusieurs
+                # minutes ne doit pas donner l'impression d'un gel.
+                if 20 <= done_pages < total:
+                    elapsed = time.monotonic() - started_at
+
+                    if elapsed > 0:
+                        eta = elapsed * (total - done_pages) / done_pages
+                        message += f" — reste {_format_eta(eta)}"
+
+                on_progress(pct, message)
     finally:
         doc.close()
 
@@ -5827,10 +5862,28 @@ def build_base_store(
         encoding="utf-8",
     )
 
-    if store_dir.exists():
-        shutil.rmtree(store_dir)
+    if aside_dir.exists():
+        shutil.rmtree(aside_dir, ignore_errors=True)
 
-    tmp_dir.rename(store_dir)
+    had_old_store = store_dir.exists()
+
+    if had_old_store:
+        store_dir.rename(aside_dir)
+
+    try:
+        tmp_dir.rename(store_dir)
+    except Exception:
+        if (
+            had_old_store
+            and aside_dir.exists()
+            and not store_dir.exists()
+        ):
+            aside_dir.rename(store_dir)
+
+        raise
+
+    if aside_dir.exists():
+        shutil.rmtree(aside_dir, ignore_errors=True)
 
     return {
         "stored": stored,

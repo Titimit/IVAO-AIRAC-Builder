@@ -163,6 +163,68 @@ img = tmp / "base" / entry["image"]
 txt = tmp / "base" / entry["text"]
 check("jpg carte existe", img.exists() and img.suffix == ".jpg")
 check("txt carte existe", txt.exists() and "LFTZ" in txt.read_text(encoding="utf-8")[:2000])
+
+print("== build_base_store : progression décimale + ETA, permutation durcie ==")
+check("eta 0 s", eng._format_eta(0) == "~0 s", eng._format_eta(0))
+check("eta 45 s", eng._format_eta(45) == "~45 s", eng._format_eta(45))
+check("eta 89 s", eng._format_eta(89) == "~89 s", eng._format_eta(89))
+check("eta 120 s", eng._format_eta(120) == "~2 min", eng._format_eta(120))
+check("eta 600 s", eng._format_eta(600) == "~10 min", eng._format_eta(600))
+check("eta 3660 s", eng._format_eta(3660) == "~1 h 01 min", eng._format_eta(3660))
+
+src_eta = pymupdf.open(ROOT + "/airac2.pdf")
+sub3 = pymupdf.open()
+sub3.insert_pdf(src_eta, from_page=0, to_page=29)  # 30 pages
+sub3.save(tmp / "sub3.pdf")
+src_eta.close()
+
+progress_calls = []
+build_base_store(
+    tmp / "sub3.pdf",
+    tmp / "base_eta",
+    "12/2026",
+    on_progress=lambda pct, msg: progress_calls.append((pct, msg)),
+)
+pcts = [c[0] for c in progress_calls]
+check("progression: appels reçus", len(pcts) >= 3, str(pcts))
+check(
+    "progression: monotone croissante",
+    all(b >= a for a, b in zip(pcts, pcts[1:])),
+    str(pcts),
+)
+check(
+    "progression: décimale présente",
+    any(abs(p - round(p)) > 1e-9 for p in pcts),
+    str(pcts),
+)
+check("progression: termine à 100", pcts[-1] == 100.0, str(pcts))
+check(
+    "ETA présente (page >= 20)",
+    any("reste ~" in m for _, m in progress_calls),
+    str(progress_calls),
+)
+
+# Permutation durcie : un aside résiduel est purgé au build suivant.
+aside = tmp / ".base_eta.old"
+aside.mkdir(exist_ok=True)
+(aside / "junk.txt").write_text("x", encoding="utf-8")
+build_base_store(tmp / "sub1.pdf", tmp / "base_eta", "11/2026", source_name="sub1.pdf")
+check("aside purgé après build", not aside.exists())
+check(
+    "base remplacée après build",
+    load_base_meta(tmp / "base_eta")["page_count"] == 10,
+)
+
+# Reprise : magasin absent + aside présent (crash entre renommages).
+store_eta = tmp / "base_eta"
+store_eta.rename(aside)
+check("store absent avant reprise", not store_eta.exists())
+build_base_store(tmp / "sub1.pdf", store_eta, "11/2026", source_name="sub1.pdf")
+check(
+    "reprise aside: base reconstruite",
+    find_base_page(store_eta, "AD-2.LFDH-3") is not None,
+)
+check("reprise aside: aucun reste", not aside.exists())
 check(
     "catégorie AD",
     entry["image"].startswith("pages/AD/"),
