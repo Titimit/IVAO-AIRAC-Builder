@@ -373,6 +373,28 @@ check(
     w,
 )
 
+print("== purge des PDF d'import orphelins ==")
+saved_data_dir = web_app.DATA_DIR
+web_app.DATA_DIR = TMP
+try:
+    (TMP / ".base_import_deadbeef01.pdf").write_bytes(b"%PDF-fake")
+    (TMP / ".base_import_deadbeef02.pdf").write_bytes(b"%PDF-fake")
+    (TMP / "garder.pdf").write_bytes(b"%PDF-fake")
+    removed = web_app._cleanup_stale_import_files()
+    check("purge: 2 orphelins supprimés", removed == 2, str(removed))
+    check(
+        "purge: orphelins absents",
+        not (TMP / ".base_import_deadbeef01.pdf").exists()
+        and not (TMP / ".base_import_deadbeef02.pdf").exists(),
+    )
+    check("purge: fichier légitime intact", (TMP / "garder.pdf").exists())
+    check(
+        "purge: deuxième passage sans effet",
+        web_app._cleanup_stale_import_files() == 0,
+    )
+finally:
+    web_app.DATA_DIR = saved_data_dir
+
 r = client.post(
     "/api/base/merge/preview",
     json={"analysis_id": "testanalysisbase01", "cycle": "nawak"},

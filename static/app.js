@@ -1251,6 +1251,12 @@ function startPolling(
 ) {
   clearInterval(pollTimer);
 
+  /* Échecs consécutifs tolérés : pendant un traitement lourd (import
+     de base de plusieurs minutes), /api/status peut répondre
+     lentement ou échouer par intermittence — le suivi ne doit pas
+     s'arrêter (ni signaler d'erreur) au premier échec. */
+  let pollFailures = 0;
+
   pollTimer = window.setInterval(
     async () => {
       try {
@@ -1261,9 +1267,11 @@ function startPolling(
         const status =
           await response.json();
 
+        pollFailures = 0;
+
         if (inWorkspace) {
           $("liveBannerMsg").textContent =
-            `${status.message} (${status.progress}%)`;
+            `${status.message} (${fmtPct(status.progress)}%)`;
         } else if (target === "settings") {
           setSettingsImportRunning(
             status.progress,
@@ -1320,6 +1328,12 @@ function startPolling(
           }
         }
       } catch (error) {
+        pollFailures += 1;
+
+        if (pollFailures < 15) {
+          return;
+        }
+
         clearInterval(pollTimer);
 
         console.error(error);
@@ -1445,6 +1459,21 @@ function closeSettings() {
 }
 
 
+function fmtPct(value) {
+  const n = Number(value);
+
+  if (!Number.isFinite(n)) {
+    return "0";
+  }
+
+  const rounded = Math.round(n * 10) / 10;
+
+  return Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(1);
+}
+
+
 function setSettingsImportRunning(
   progress,
   message
@@ -1475,7 +1504,7 @@ function setSettingsImportRunning(
   fill.style.width = `${progress}%`;
 
   $("settingsImportPct").textContent =
-    `${progress} %`;
+    `${fmtPct(progress)} %`;
 
   $("settingsImportMsg").textContent =
     message || "";
@@ -6648,6 +6677,10 @@ function finishMergeRun(status) {
 
 
 function pollMergeRun() {
+  /* Même tolérance que le polling principal : un échec transitoire
+     de /api/status ne doit pas faire échouer un merge en cours. */
+  let pollFailures = 0;
+
   const timer = window.setInterval(
     async () => {
       try {
@@ -6657,6 +6690,8 @@ function pollMergeRun() {
 
         const status = await response.json();
 
+        pollFailures = 0;
+
         updateMergeProgress(status);
 
         if (!status.running) {
@@ -6664,6 +6699,12 @@ function pollMergeRun() {
           finishMergeRun(status);
         }
       } catch (error) {
+        pollFailures += 1;
+
+        if (pollFailures < 15) {
+          return;
+        }
+
         window.clearInterval(timer);
 
         finishMergeRun({

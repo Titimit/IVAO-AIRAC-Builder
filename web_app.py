@@ -330,6 +330,32 @@ def known_base_stores() -> list[Path]:
     return stores
 
 
+def _cleanup_stale_import_files() -> int:
+    """Supprime les PDF temporaires d'import orphelins (.base_import_*.pdf).
+
+    Un import interrompu (application fermée, processus tué) ne peut pas
+    atteindre le nettoyage en fin de worker : sans purge, la copie du
+    PDF source (potentiellement des centaines de Mo) reste dans le
+    dossier de données. Appelé au démarrage et avant chaque import —
+    moments où aucun import ne peut être en cours dans ce processus.
+    """
+    removed = 0
+
+    try:
+        candidates = list(DATA_DIR.glob(".base_import_*.pdf"))
+    except Exception:
+        return 0
+
+    for path in candidates:
+        try:
+            path.unlink(missing_ok=True)
+            removed += 1
+        except Exception:
+            pass
+
+    return removed
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Cycle de vie de l'application (remplace on_event, déprécié)."""
@@ -340,6 +366,13 @@ async def lifespan(app: FastAPI):
             recover_pending_merge(store)
         except Exception:
             pass
+
+    # Purge des PDF temporaires d'import laissés par un processus tué
+    # pendant un import (le worker n'a jamais atteint son finally).
+    try:
+        _cleanup_stale_import_files()
+    except Exception:
+        pass
 
     yield
 
@@ -928,7 +961,7 @@ def apply_reset_tracking(session: dict) -> None:
     evict_cache_keys(cache_keys)
 
 
-def set_job(running: bool | None = None, progress: int | None = None, message: str | None = None, error: str | None = None):
+def set_job(running: bool | None = None, progress: float | None = None, message: str | None = None, error: str | None = None):
     with STATE_LOCK:
         if running is not None:
             JOB_STATE["running"] = running
@@ -1703,6 +1736,8 @@ async def api_base_import(
             status_code=400,
             detail="Numéro de cycle invalide (ex. « 12 » ou « 12/2026 »).",
         )
+
+    _cleanup_stale_import_files()
 
     safe_name = Path(file.filename).name
     tmp_pdf = DATA_DIR / f".base_import_{uuid.uuid4().hex}.pdf"
