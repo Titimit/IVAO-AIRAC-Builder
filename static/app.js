@@ -8075,6 +8075,7 @@ function renderTagColorsList() {
 
 const SHORTCUT_ACTIONS = [
   { id: "check", label: "Cocher / décocher la modification", default: "v" },
+  { id: "excel", label: "Marquer / démarquer comme saisie dans Excel", default: "e" },
   { id: "exclude", label: "Écarter la modification", default: "x" },
   { id: "undo", label: "Annuler (restaurer / décocher)", default: "u" },
   { id: "nextRow", label: "Modification suivante", default: "j" },
@@ -8446,6 +8447,12 @@ function runShortcutAction(actionId) {
   if (actionId === "check") {
     const item = getSelectedShortcutItem();
     if (item) void toggleCheck(item.uid, !item.checked);
+    return;
+  }
+
+  if (actionId === "excel") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleExcelLogged(item.uid, !item.excel_logged);
     return;
   }
 
