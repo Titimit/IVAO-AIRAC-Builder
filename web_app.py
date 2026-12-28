@@ -398,6 +398,10 @@ class CheckPayload(BaseModel):
     checked: bool
 
 
+class ExcelPayload(BaseModel):
+    excel_logged: bool
+
+
 class TagPayload(BaseModel):
     tag: str = ""
 
@@ -659,6 +663,7 @@ def annotate_item_states(session: dict) -> None:
 
     for item in session.get("items", []):
         item.setdefault("checked", False)
+        item.setdefault("excel_logged", False)
         if item.get("exclude_source") == "auto":
             item["default_exclude_reason"] = (
                 item.get("exclude_reason", "")
@@ -1329,6 +1334,25 @@ def set_item_checked(uid: str, body: CheckPayload):
             "ok": True,
             "item": target,
             "kpis": CURRENT_SESSION["kpis"],
+        }
+
+
+@app.post("/api/item/{uid}/excel")
+def set_item_excel_logged(uid: str, body: ExcelPayload):
+    """Marque une modification comme reportée (ou non) dans le fichier Excel."""
+    if not CURRENT_SESSION:
+        raise HTTPException(status_code=404, detail="Aucune session active.")
+
+    with STATE_LOCK:
+        target = next((it for it in CURRENT_SESSION["items"] if it["uid"] == uid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Élément introuvable.")
+
+        target["excel_logged"] = bool(body.excel_logged)
+        save_session(CURRENT_SESSION)
+        return {
+            "ok": True,
+            "item": target,
         }
 
 

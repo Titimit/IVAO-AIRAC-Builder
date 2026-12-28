@@ -4777,6 +4777,14 @@ function switchTab(tab) {
       !workTab
     );
 
+  const excelFilterEl = $("excelFilter");
+  if (excelFilterEl) {
+    excelFilterEl.classList.toggle(
+      "hidden",
+      tab !== "checked"
+    );
+  }
+
   if (tab === "enroute") {
     const categories = [
       ...new Set(
@@ -7430,11 +7438,19 @@ function renderCheckedTable(
   group,
   tagFilter
 ) {
+  const excelFilterEl = $("excelFilter");
+  const excelMode = excelFilterEl ? excelFilterEl.value : "";
+
   visibleRows =
     sessionData.items.filter(
       (row) =>
         !row.excluded &&
         row.checked &&
+        (excelMode === "logged"
+          ? Boolean(row.excel_logged)
+          : excelMode === "pending"
+            ? !row.excel_logged
+            : true) &&
         matchesMainFilters(
           row,
           query,
@@ -7464,7 +7480,9 @@ function renderCheckedTable(
             (row) => `
               <tr
                 data-uid="${row.uid}"
-                class="${rowClasses(row)}"
+                class="${rowClasses(row)}${
+                  row.excel_logged ? " is-excel-logged" : ""
+                }"
               >
                 <td>
                   ${
@@ -7505,6 +7523,24 @@ function renderCheckedTable(
                   ${regenButtonHtml(row)}
                   ${compareButtonHtml(row)}
                   <button
+                    class="btn-excel${
+                      row.excel_logged ? " is-logged" : ""
+                    }"
+                    data-excel-toggle="${
+                      row.uid
+                    }"
+                    data-excel-value="${
+                      row.excel_logged ? "0" : "1"
+                    }"
+                    title="${
+                      row.excel_logged
+                        ? "Marquée comme saisie dans Excel (cliquer pour retirer)"
+                        : "Marquer comme saisie dans le fichier Excel de relevé"
+                    }"
+                  >
+                    Excel
+                  </button>
+                  <button
                     class="btn-restore"
                     data-uncheck="${
                       row.uid
@@ -7523,7 +7559,7 @@ function renderCheckedTable(
               colspan="7"
               class="empty-table-message"
             >
-              Aucune modification relevée.
+              Aucune modification relevée ou cochée.
             </td>
           </tr>
         `;
@@ -7730,6 +7766,24 @@ function attachMainTableEvents() {
           toggleCheck(
             button.dataset.uncheck,
             false
+          );
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-excel-toggle]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleExcelLogged(
+            button.dataset.excelToggle,
+            button.dataset.excelValue === "1"
           );
         }
       );
@@ -8037,6 +8091,7 @@ function renderTagColorsList() {
 
 const SHORTCUT_ACTIONS = [
   { id: "check", label: "Cocher / décocher la modification", default: "v" },
+  { id: "excel", label: "Marquer / démarquer comme saisie dans Excel", default: "e" },
   { id: "exclude", label: "Écarter la modification", default: "x" },
   { id: "undo", label: "Annuler (restaurer / décocher)", default: "u" },
   { id: "nextRow", label: "Modification suivante", default: "j" },
@@ -8411,6 +8466,12 @@ function runShortcutAction(actionId) {
     return;
   }
 
+  if (actionId === "excel") {
+    const item = getSelectedShortcutItem();
+    if (item) void toggleExcelLogged(item.uid, !item.excel_logged);
+    return;
+  }
+
   if (actionId === "exclude") {
     const item = getSelectedShortcutItem();
     if (item) void toggleExclude(item.uid, true);
@@ -8506,6 +8567,36 @@ function setupTagEvents() {
     }
   });
 }
+
+
+async function toggleExcelLogged(uid, excelLogged) {
+  const response = await fetch(`/api/item/${uid}/excel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ excel_logged: excelLogged }),
+  });
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result = await response.json();
+  const index = sessionData.items.findIndex((item) => item.uid === uid);
+  if (index >= 0) {
+    sessionData.items[index] = result.item;
+  }
+
+  renderMainTable();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const excelFilterEl = $("excelFilter");
+  if (excelFilterEl) {
+    excelFilterEl.addEventListener("change", () => {
+      renderMainTable();
+    });
+  }
+});
 
 
 async function toggleCheck(

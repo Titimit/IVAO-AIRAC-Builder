@@ -3510,8 +3510,8 @@ body.split-resizing img {
    EXPLORATEUR DE LA BASE DE RÉFÉRENCE (LECTURE SEULE)
    ========================================================================== */
 .base-explorer-card {
-  width: min(1160px, 94vw);
-  height: min(780px, 88vh);
+  width: min(1280px, 95vw);
+  height: min(840px, 90vh);
   max-width: none;
   display: flex;
   flex-direction: column;
@@ -3739,6 +3739,11 @@ body.split-resizing img {
 
 .base-explorer-table tbody tr {
   cursor: pointer;
+  user-select: none;
+}
+
+.base-explorer-table tbody tr td {
+  cursor: pointer;
 }
 
 .base-explorer-table tbody tr:hover {
@@ -3814,4 +3819,42 @@ body.split-resizing img {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Bouton de suivi Excel dans l'onglet 5. Relevées */
+.btn-excel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  margin-right: 4px;
+  border-radius: 6px;
+  border: 1px solid #16a34a;
+  background: #ffffff;
+  color: #15803d;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-excel:hover {
+  background: #f0fdf4;
+  border-color: #15803d;
+}
+
+.btn-excel.is-logged {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-excel.is-logged:hover {
+  background: #15803d;
+}
+
+tr.is-excel-logged td:not(:last-child) {
+  text-decoration: line-through;
+  opacity: 0.6;
 }
