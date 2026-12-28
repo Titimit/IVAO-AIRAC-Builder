@@ -7505,6 +7505,24 @@ function renderCheckedTable(
                   ${regenButtonHtml(row)}
                   ${compareButtonHtml(row)}
                   <button
+                    class="btn-excel${
+                      row.excel_logged ? " is-logged" : ""
+                    }"
+                    data-excel-toggle="${
+                      row.uid
+                    }"
+                    data-excel-value="${
+                      row.excel_logged ? "0" : "1"
+                    }"
+                    title="${
+                      row.excel_logged
+                        ? "Marquée comme saisie dans Excel (cliquer pour retirer)"
+                        : "Marquer comme saisie dans le fichier Excel de relevé"
+                    }"
+                  >
+                    ${row.excel_logged ? "✓ Excel" : "Excel"}
+                  </button>
+                  <button
                     class="btn-restore"
                     data-uncheck="${
                       row.uid
@@ -7730,6 +7748,24 @@ function attachMainTableEvents() {
           toggleCheck(
             button.dataset.uncheck,
             false
+          );
+        }
+      );
+    });
+
+  document
+    .querySelectorAll(
+      "[data-excel-toggle]"
+    )
+    .forEach((button) => {
+      button.addEventListener(
+        "click",
+        (event) => {
+          event.stopPropagation();
+
+          toggleExcelLogged(
+            button.dataset.excelToggle,
+            button.dataset.excelValue === "1"
           );
         }
       );
@@ -8505,6 +8541,27 @@ function setupTagEvents() {
       closeTagMenu();
     }
   });
+}
+
+
+async function toggleExcelLogged(uid, excelLogged) {
+  const response = await fetch(`/api/item/${uid}/excel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ excel_logged: excelLogged }),
+  });
+
+  if (!response.ok) {
+    return;
+  }
+
+  const result = await response.json();
+  const index = sessionData.items.findIndex((item) => item.uid === uid);
+  if (index >= 0) {
+    sessionData.items[index] = result.item;
+  }
+
+  renderCurrentTab();
 }
 
 

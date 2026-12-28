@@ -3820,3 +3820,36 @@ body.split-resizing img {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Bouton de suivi Excel dans l'onglet 5. Relevées */
+.btn-excel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  margin-right: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-excel:hover {
+  background: rgba(22, 163, 74, 0.1);
+  border-color: rgba(22, 163, 74, 0.45);
+}
+
+.btn-excel.is-logged {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-excel.is-logged:hover {
+  background: #15803d;
+}
