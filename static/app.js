@@ -8904,3 +8904,462 @@ init().catch((error) => {
     `Erreur d’initialisation : ${error.message}`
   );
 });
+/* ==========================================================================
+   EXPLORATEUR DE LA BASE DE RÉFÉRENCE (LECTURE SEULE)
+   ========================================================================== */
+(() => {
+  const byId = (id) => document.getElementById(id);
+
+  const explorerState = {
+    volumeId: "",
+    path: "",
+    parent: null,
+    history: [],
+    entries: [],
+    volumes: [],
+    meta: null,
+    exists: false,
+    filter: "",
+    tabs: [], // { id, volumeId, volumeLabel, path, name, ext, kind, content, url }
+    activeTabId: "browser",
+  };
+
+  function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined) return "";
+    if (bytes < 1024) return `${bytes} o`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return "";
+    return iso.replace("T", " ").replace(/\+00:00|Z$/, "");
+  }
+
+  function fileIcon(entry) {
+    if (entry.type === "dir") return "📁";
+    if (["jpg", "jpeg", "png", "webp"].includes(entry.ext)) return "🖼️";
+    if (entry.ext === "json") return "🧩";
+    if (entry.ext === "txt") return "📄";
+    return "📦";
+  }
+
+  function fileTypeLabel(entry) {
+    if (entry.type === "dir") return "Dossier";
+    if (!entry.ext) return "Fichier";
+    return entry.ext.toUpperCase();
+  }
+
+  function renderTabs() {
+    const bar = byId("baseExplorerTabs");
+    if (!bar) return;
+    bar.innerHTML = "";
+
+    const browserTab = document.createElement("button");
+    browserTab.type = "button";
+    browserTab.className = `base-explorer-tab${explorerState.activeTabId === "browser" ? " is-active" : ""}`;
+    browserTab.textContent = "📂 Explorateur";
+    browserTab.addEventListener("click", () => {
+      explorerState.activeTabId = "browser";
+      renderActivePane();
+      renderTabs();
+    });
+    bar.appendChild(browserTab);
+
+    for (const tab of explorerState.tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `base-explorer-tab${explorerState.activeTabId === tab.id ? " is-active" : ""}`;
+      btn.title = `${tab.volumeLabel} : ${tab.path}`;
+
+      const label = document.createElement("span");
+      label.textContent = tab.name;
+      btn.appendChild(label);
+
+      const close = document.createElement("span");
+      close.className = "base-explorer-tab-close";
+      close.textContent = "×";
+      close.title = "Fermer cet onglet";
+      close.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeTab(tab.id);
+      });
+      btn.appendChild(close);
+
+      btn.addEventListener("click", () => {
+        explorerState.activeTabId = tab.id;
+        renderActivePane();
+        renderTabs();
+      });
+      bar.appendChild(btn);
+    }
+  }
+
+  function closeTab(tabId) {
+    const idx = explorerState.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    explorerState.tabs.splice(idx, 1);
+    if (explorerState.activeTabId === tabId) {
+      explorerState.activeTabId =
+        explorerState.tabs.length > 0
+          ? explorerState.tabs[Math.max(0, idx - 1)].id
+          : "browser";
+    }
+    renderTabs();
+    renderActivePane();
+  }
+
+  function renderActivePane() {
+    const browserPane = byId("baseExplorerBrowserPane");
+    const viewerPane = byId("baseExplorerViewerPane");
+    if (!browserPane || !viewerPane) return;
+
+    if (explorerState.activeTabId === "browser") {
+      browserPane.classList.remove("hidden");
+      viewerPane.classList.add("hidden");
+      return;
+    }
+
+    const tab = explorerState.tabs.find((t) => t.id === explorerState.activeTabId);
+    if (!tab) {
+      explorerState.activeTabId = "browser";
+      browserPane.classList.remove("hidden");
+      viewerPane.classList.add("hidden");
+      return;
+    }
+
+    browserPane.classList.add("hidden");
+    viewerPane.classList.remove("hidden");
+    viewerPane.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "base-explorer-viewer-head";
+    const info = document.createElement("span");
+    info.textContent = `${tab.volumeLabel} / ${tab.path}`;
+    head.appendChild(info);
+
+    const openRaw = document.createElement("a");
+    openRaw.href = tab.url;
+    openRaw.target = "_blank";
+    openRaw.rel = "noopener";
+    openRaw.textContent = "Ouvrir brut ↗";
+    openRaw.className = "btn btn-ghost-soft";
+    head.appendChild(openRaw);
+    viewerPane.appendChild(head);
+
+    if (tab.kind === "image") {
+      const img = document.createElement("img");
+      img.src = tab.url;
+      img.alt = tab.name;
+      viewerPane.appendChild(img);
+    } else if (tab.kind === "loading") {
+      const p = document.createElement("div");
+      p.className = "base-explorer-empty";
+      p.textContent = "Chargement du fichier…";
+      viewerPane.appendChild(p);
+    } else if (tab.kind === "error") {
+      const p = document.createElement("div");
+      p.className = "base-explorer-empty";
+      p.textContent = tab.content || "Impossible de lire ce fichier.";
+      viewerPane.appendChild(p);
+    } else {
+      const pre = document.createElement("pre");
+      pre.textContent = tab.content || "";
+      viewerPane.appendChild(pre);
+    }
+  }
+
+  function renderVolumes() {
+    const host = byId("baseExplorerVolumes");
+    if (!host) return;
+    host.innerHTML = "";
+    for (const v of explorerState.volumes) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `base-explorer-vol-btn${v.id === explorerState.volumeId ? " is-active" : ""}`;
+      const name = document.createElement("span");
+      name.textContent = v.label;
+      btn.appendChild(name);
+      const badge = document.createElement("span");
+      badge.textContent = v.has_base ? "●" : "○";
+      badge.style.opacity = v.has_base ? "0.9" : "0.35";
+      badge.title = v.has_base ? "Base présente" : "Aucune base";
+      btn.appendChild(badge);
+      btn.addEventListener("click", () => {
+        if (v.id === explorerState.volumeId) return;
+        explorerState.history = [];
+        browseTo(v.id, "", false);
+      });
+      host.appendChild(btn);
+    }
+  }
+
+  function renderBreadcrumb() {
+    const host = byId("baseExplorerBreadcrumb");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const rootBtn = document.createElement("button");
+    rootBtn.type = "button";
+    rootBtn.className = "base-explorer-crumb";
+    const volObj = explorerState.volumes.find((v) => v.id === explorerState.volumeId);
+    rootBtn.textContent = volObj ? volObj.label : "Base";
+    rootBtn.addEventListener("click", () => browseTo(explorerState.volumeId, "", true));
+    host.appendChild(rootBtn);
+
+    if (!explorerState.path) return;
+    const parts = explorerState.path.split("/");
+    let acc = "";
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      const sep = document.createElement("span");
+      sep.className = "base-explorer-crumb-sep";
+      sep.textContent = "›";
+      host.appendChild(sep);
+
+      const target = acc;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "base-explorer-crumb";
+      btn.textContent = part;
+      btn.addEventListener("click", () => browseTo(explorerState.volumeId, target, true));
+      host.appendChild(btn);
+    }
+  }
+
+  function renderEntries() {
+    const tbody = byId("baseExplorerList");
+    const empty = byId("baseExplorerEmpty");
+    if (!tbody || !empty) return;
+    tbody.innerHTML = "";
+
+    if (!explorerState.exists) {
+      empty.textContent = "Aucune base de référence chargée pour ce volume.";
+      empty.classList.remove("hidden");
+      return;
+    }
+
+    const q = explorerState.filter.trim().toLowerCase();
+    const visible = q
+      ? explorerState.entries.filter((e) => e.name.toLowerCase().includes(q))
+      : explorerState.entries;
+
+    if (!visible.length) {
+      empty.textContent = q
+        ? `Aucun élément ne correspond à « ${explorerState.filter} ».`
+        : "Dossier vide.";
+      empty.classList.remove("hidden");
+      return;
+    }
+
+    empty.classList.add("hidden");
+    for (const entry of visible) {
+      const tr = document.createElement("tr");
+
+      const tdName = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "base-explorer-name";
+      const icon = document.createElement("span");
+      icon.textContent = fileIcon(entry);
+      const label = document.createElement("span");
+      label.textContent = entry.name;
+      wrap.appendChild(icon);
+      wrap.appendChild(label);
+      tdName.appendChild(wrap);
+      tr.appendChild(tdName);
+
+      const tdType = document.createElement("td");
+      tdType.className = "col-type";
+      tdType.textContent = fileTypeLabel(entry);
+      tr.appendChild(tdType);
+
+      const tdSize = document.createElement("td");
+      tdSize.className = "col-size";
+      tdSize.textContent = formatBytes(entry.size);
+      tr.appendChild(tdSize);
+
+      const tdDate = document.createElement("td");
+      tdDate.className = "col-date";
+      tdDate.textContent = formatDate(entry.modified);
+      tr.appendChild(tdDate);
+
+      tr.addEventListener("click", () => {
+        if (entry.type === "dir") {
+          browseTo(explorerState.volumeId, entry.path, true);
+        } else {
+          openFileTab(entry);
+        }
+      });
+
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function browseTo(volumeId, path, pushHistory) {
+    if (pushHistory && explorerState.volumeId === volumeId && explorerState.path !== path) {
+      explorerState.history.push(explorerState.path);
+    }
+    const qs = new URLSearchParams({ volume_id: volumeId || "", path: path || "" });
+    try {
+      const res = await fetch(`/api/base/browse?${qs.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Erreur HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      explorerState.volumeId = data.volume_id;
+      explorerState.volumes = data.volumes || [];
+      explorerState.exists = Boolean(data.exists);
+      explorerState.meta = data.meta || null;
+      explorerState.path = data.path || "";
+      explorerState.parent = data.parent;
+      explorerState.entries = data.entries || [];
+
+      const metaEl = byId("baseExplorerMeta");
+      if (metaEl) {
+        if (explorerState.meta) {
+          metaEl.textContent = `Cycle ${explorerState.meta.cycle || "?"} — ${explorerState.meta.page_count ?? "?"} pages`;
+        } else {
+          metaEl.textContent = explorerState.exists ? "Métadonnées indisponibles" : "Aucune base";
+        }
+      }
+
+      const backBtn = byId("baseExplorerBackBtn");
+      const upBtn = byId("baseExplorerUpBtn");
+      if (backBtn) backBtn.disabled = explorerState.history.length === 0;
+      if (upBtn) upBtn.disabled = explorerState.parent === null || explorerState.parent === undefined;
+
+      renderVolumes();
+      renderBreadcrumb();
+      renderEntries();
+      renderTabs();
+      renderActivePane();
+    } catch (err) {
+      const empty = byId("baseExplorerEmpty");
+      if (empty) {
+        empty.textContent = err.message || "Erreur lors de la lecture de la base.";
+        empty.classList.remove("hidden");
+      }
+    }
+  }
+
+  async function openFileTab(entry) {
+    const tabId = `${explorerState.volumeId}::${entry.path}`;
+    const existing = explorerState.tabs.find((t) => t.id === tabId);
+    if (existing) {
+      explorerState.activeTabId = tabId;
+      renderTabs();
+      renderActivePane();
+      return;
+    }
+
+    const volObj = explorerState.volumes.find((v) => v.id === explorerState.volumeId);
+    const qs = new URLSearchParams({ volume_id: explorerState.volumeId, path: entry.path });
+    const url = `/api/base/file?${qs.toString()}`;
+    const isImage = ["jpg", "jpeg", "png", "webp"].includes(entry.ext);
+
+    const tab = {
+      id: tabId,
+      volumeId: explorerState.volumeId,
+      volumeLabel: volObj ? volObj.label : explorerState.volumeId,
+      path: entry.path,
+      name: entry.name,
+      ext: entry.ext,
+      kind: isImage ? "image" : "loading",
+      content: "",
+      url,
+    };
+
+    explorerState.tabs.push(tab);
+    explorerState.activeTabId = tabId;
+    renderTabs();
+    renderActivePane();
+
+    if (isImage) return;
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
+      let text = await res.text();
+      if (entry.ext === "json") {
+        try {
+          text = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          // conserve le texte brut si JSON invalide
+        }
+      }
+      tab.kind = "text";
+      tab.content = text;
+    } catch (err) {
+      tab.kind = "error";
+      tab.content = err.message || "Impossible de lire ce fichier.";
+    }
+    if (explorerState.activeTabId === tabId) renderActivePane();
+  }
+
+  function openExplorer() {
+    const backdrop = byId("baseExplorerBackdrop");
+    if (!backdrop) return;
+    const sel = byId("baseVolumeSelect");
+    const volumeId = sel && sel.value ? sel.value : explorerState.volumeId;
+    explorerState.history = [];
+    explorerState.filter = "";
+    const filterEl = byId("baseExplorerFilter");
+    if (filterEl) filterEl.value = "";
+    explorerState.activeTabId = "browser";
+    backdrop.classList.remove("hidden");
+    browseTo(volumeId, "", false);
+  }
+
+  function closeExplorer() {
+    const backdrop = byId("baseExplorerBackdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const openBtn = byId("baseExplorerOpenBtn");
+    const closeBtn = byId("baseExplorerCloseBtn");
+    const backdrop = byId("baseExplorerBackdrop");
+    const backBtn = byId("baseExplorerBackBtn");
+    const upBtn = byId("baseExplorerUpBtn");
+    const refreshBtn = byId("baseExplorerRefreshBtn");
+    const filterEl = byId("baseExplorerFilter");
+
+    if (openBtn) openBtn.addEventListener("click", openExplorer);
+    if (closeBtn) closeBtn.addEventListener("click", closeExplorer);
+    if (backdrop) {
+      backdrop.addEventListener("click", (ev) => {
+        if (ev.target === backdrop) closeExplorer();
+      });
+    }
+    if (backBtn) {
+      backBtn.addEventListener("click", () => {
+        if (!explorerState.history.length) return;
+        const prev = explorerState.history.pop();
+        browseTo(explorerState.volumeId, prev, false);
+      });
+    }
+    if (upBtn) {
+      upBtn.addEventListener("click", () => {
+        if (explorerState.parent === null || explorerState.parent === undefined) return;
+        browseTo(explorerState.volumeId, explorerState.parent, true);
+      });
+    }
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", () => {
+        browseTo(explorerState.volumeId, explorerState.path, false);
+      });
+    }
+    if (filterEl) {
+      filterEl.addEventListener("input", () => {
+        explorerState.filter = filterEl.value || "";
+        renderEntries();
+      });
+    }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && backdrop && !backdrop.classList.contains("hidden")) {
+        closeExplorer();
+      }
+    });
+  });
+})();
