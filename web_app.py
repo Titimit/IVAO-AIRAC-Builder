@@ -1747,12 +1747,19 @@ async def api_base_import(
 
     def worker():
         try:
+            excluded_chapters = load_excluded_chapters(DATA_DIR, volume["id"])
             result = build_base_store(
                 tmp_pdf,
                 base_store,
                 cycle,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 source_name=safe_name,
+                excluded_chapters=excluded_chapters,
+            )
+            excluded_note = (
+                f", {result['excluded']} page(s) de chapitre(s) exclu(s)"
+                if result.get("excluded")
+                else ""
             )
             set_job(
                 running=False,
@@ -1760,7 +1767,8 @@ async def api_base_import(
                 message=(
                     f"Base {volume['label']} importée : "
                     f"{result['pages']} pages "
-                    f"(cycle {result['cycle']}, "
+                    f"(cycle {result['cycle']}"
+                    f"{excluded_note}, "
                     f"{result['skipped']} page(s) sans référence ignorée(s))."
                 ),
             )
