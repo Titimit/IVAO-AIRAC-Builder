@@ -7559,7 +7559,7 @@ function renderCheckedTable(
               colspan="7"
               class="empty-table-message"
             >
-              Aucune modification relevée.
+              Aucune modification relevée ou cochée.
             </td>
           </tr>
         `;
