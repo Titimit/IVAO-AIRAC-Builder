@@ -5291,6 +5291,7 @@ def _scan_page_header(
     page,
     rect,
     font_entries: list[dict],
+    data: dict | None = None,
 ) -> tuple[dict, set[str]]:
     """Scanne l'en-tete d'une page (bandeau superieur) a la recherche
     d'une reference et de sa date, les spans etant decodes selon
@@ -5302,19 +5303,23 @@ def _scan_page_header(
     (comportement d'origine) coutait sur un eAIP complet ~1,9 s/page
     de parsing de polices, meme pour les pages ordinaires.
 
+    Si `data` (dict PyMuPDF du bandeau) est fourni, il est reutilise
+    sans re-interroger la page (essais MT par candidates).
+
     Renvoie (resultat, noms courts des polices des spans d'en-tete) :
     ces noms permettent a l'appelant de decider d'un second passage
     decode sans enumerer les polices de la page.
     """
-    data = page.get_text(
-        "dict",
-        clip=pymupdf.Rect(
-            0,
-            0,
-            rect.width,
-            min(140.0, rect.height * 0.25),
-        ),
-    )
+    if data is None:
+        data = page.get_text(
+            "dict",
+            clip=pymupdf.Rect(
+                0,
+                0,
+                rect.width,
+                min(140.0, rect.height * 0.25),
+            ),
+        )
 
     raw_lines = []
     header_fonts: set[str] = set()
@@ -5537,16 +5542,49 @@ def _scan_page_header(
 
 
 
+def _header_ref_codes(data: dict, rect) -> set[int]:
+    """Codes de caracteres des spans en police Gen_ dans la zone
+    reference (haut-droite du bandeau) — sert a prefiltrer les
+    maps MT candidates sans enumerer toutes les combinaisons."""
+    codes: set[int] = set()
+
+    for block in data.get("blocks", []):
+        for line in block.get("lines", []):
+            bbox = line["bbox"]
+            if bbox[3] > 52.0 or bbox[2] < rect.width * 0.72:
+                continue
+
+            for span in line.get("spans", []):
+                short = span.get("font", "").split("+", 1)[-1]
+                if not short.startswith("Gen_"):
+                    continue
+                for ch in span.get("text", ""):
+                    codes.add(ord(ch))
+
+    return codes
+
+
 def _extract_page_reference_core(
     page,
     mt_cache: dict | None = None,
 ) -> dict:
     rect = page.rect
+    data = page.get_text(
+        "dict",
+        clip=pymupdf.Rect(
+            0,
+            0,
+            rect.width,
+            min(140.0, rect.height * 0.25),
+        ),
+    )
 
     # Premier passage en texte clair : les pages ordinaires (majorite)
     # ont une reference lisible sans decodage — aucun parsing de
     # polices MT n'est alors necessaire.
-    result, header_fonts = _scan_page_header(page, rect, [])
+    result, header_fonts = _scan_page_header(
+        page, rect, [], data=data
+    )
 
     if result["ok"]:
         return result
@@ -5579,10 +5617,36 @@ def _extract_page_reference_core(
         font_entries = []
 
     if font_entries:
-        result_mt, _ = _scan_page_header(page, rect, font_entries)
+        result_mt, _ = _scan_page_header(
+            page, rect, font_entries, data=data
+        )
 
         if result_mt["ok"]:
             return result_mt
+
+        # Repli par candidates : sur un eAIP complet, une page carte
+        # (ex. LFBF ADC 01) peut declarer plus d'un millier de subsets
+        # Gen_Helvetica-LT-Narrow distincts ; le score heuristique de
+        # decode_span_text peut noyer la bonne map dans la masse.
+        # On essaie chaque map couvrant les codes de la zone reference
+        # et on garde la premiere qui produit une reference valide.
+        ref_codes = _header_ref_codes(data, rect)
+        candidates = (
+            [
+                entry
+                for entry in font_entries
+                if ref_codes.issubset(entry["map"])
+            ]
+            if ref_codes
+            else font_entries
+        )
+
+        for entry in candidates:
+            result_cand, _ = _scan_page_header(
+                page, rect, [entry], data=data
+            )
+            if result_cand["ok"]:
+                return result_cand
 
     return result
 
@@ -5733,12 +5797,14 @@ def _store_base_page(
     source_name: str,
     new_page_num: int | None = None,
     mt_cache: dict | None = None,
+    excluded_chapters: list[tuple[str, str]] | None = None,
 ) -> str | None:
     """Écrit une page dans la base (JPEG + texte) et met à jour son index.
 
-    Renvoie « added », « updated » ou None (page sans référence exploitable).
-    En remplacement, les chemins de fichiers existants sont conservés
-    (identité stable de la page dans la base).
+    Renvoie « added », « updated », « excluded » (chapitre exclu) ou None
+    (page sans référence exploitable). En remplacement, les chemins de
+    fichiers existants sont conservés (identité stable de la page dans
+    la base).
     """
     page = doc[page_index]
 
@@ -5748,6 +5814,13 @@ def _store_base_page(
         return None
 
     reference = ref_info["ref"]
+
+    if excluded_chapters:
+        normalized_ref = norm_ref(reference)
+        for prefix, _ in excluded_chapters:
+            if matches_chapter_prefix(normalized_ref, prefix):
+                return "excluded"
+
     key = base_ref_key(reference)
     existing = index.get(key)
 
@@ -5845,12 +5918,19 @@ def build_base_store(
     ]
     | None = None,
     source_name: str = "",
+    excluded_chapters: list[tuple[str, str]] | None = None,
 ) -> dict:
     """Import initial : découpe tout le PDF en pages stockées dans la base.
 
     Remplace intégralement une base existante (index + base.json). Chaque
     page stockée comprend une image JPEG et son texte extrait, triés par
     catégorie et indexés par référence normalisée.
+
+    Si `excluded_chapters` est fourni (format `load_excluded_chapters`),
+    les pages dont la référence correspond à un chapitre exclu ne sont
+    pas importées et sont comptabilisées dans `excluded`. Les pages sans
+    référence exploitable sont comptabilisées dans `skipped` et listées
+    dans `no_ref_pages` (numéros de pages 1-based).
     """
     cycle_label, cycle_num = normalize_cycle(cycle)
 
@@ -5875,7 +5955,9 @@ def build_base_store(
 
     index: dict = {}
     stored = 0
+    excluded = 0
     skipped = 0
+    no_ref_pages: list[int] = []
 
     doc = pymupdf.open(pdf_path)
     mt_cache: dict = {}
@@ -5892,12 +5974,16 @@ def build_base_store(
                 tmp_dir,
                 source_name,
                 mt_cache=mt_cache,
+                excluded_chapters=excluded_chapters,
             )
 
-            if status:
+            if status == "excluded":
+                excluded += 1
+            elif status:
                 stored += 1
             else:
                 skipped += 1
+                no_ref_pages.append(page_index + 1)
 
             if on_progress and (
                 page_index % 10 == 0
@@ -5949,12 +6035,17 @@ def build_base_store(
         "created_at": now,
         "updated_at": now,
         "page_count": len(index),
+        "excluded_count": excluded,
+        "no_ref_pages": no_ref_pages,
         "source_name": source_name,
         "ops": [
             {
                 "type": "import",
                 "cycle": cycle_label,
                 "pages": stored,
+                "excluded": excluded,
+                "skipped": skipped,
+                "no_ref_pages": no_ref_pages,
                 "at": now,
                 "source": source_name,
             }
@@ -5996,7 +6087,9 @@ def build_base_store(
 
     return {
         "stored": stored,
+        "excluded": excluded,
         "skipped": skipped,
+        "no_ref_pages": no_ref_pages,
         "pages": len(index),
         "cycle": cycle_label,
         "cycle_num": cycle_num,

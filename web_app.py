@@ -1747,12 +1747,19 @@ async def api_base_import(
 
     def worker():
         try:
+            excluded_chapters = load_excluded_chapters(DATA_DIR, volume["id"])
             result = build_base_store(
                 tmp_pdf,
                 base_store,
                 cycle,
                 on_progress=lambda p, m: set_job(progress=p, message=m),
                 source_name=safe_name,
+                excluded_chapters=excluded_chapters,
+            )
+            excluded_note = (
+                f", {result['excluded']} page(s) de chapitre(s) exclu(s)"
+                if result.get("excluded")
+                else ""
             )
             set_job(
                 running=False,
@@ -1760,7 +1767,8 @@ async def api_base_import(
                 message=(
                     f"Base {volume['label']} importée : "
                     f"{result['pages']} pages "
-                    f"(cycle {result['cycle']}, "
+                    f"(cycle {result['cycle']}"
+                    f"{excluded_note}, "
                     f"{result['skipped']} page(s) sans référence ignorée(s))."
                 ),
             )
@@ -2031,6 +2039,156 @@ def api_base_image(
     return Response(
         content=image_path.read_bytes(),
         media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _resolve_safe_base_path(base_store: Path, rel_path: str) -> Path:
+    """Résout un chemin relatif à l'intérieur de la base (lecture seule).
+
+    Rejette tout chemin absolu ou tentative de remontée hors du dossier
+    de base (path traversal).
+    """
+    raw = (rel_path or "").replace("\\", "/").strip("/")
+    if not raw:
+        return base_store.resolve()
+
+    if "\x00" in raw:
+        raise HTTPException(status_code=400, detail="Chemin invalide.")
+
+    root = base_store.resolve()
+    target = (root / raw).resolve()
+
+    try:
+        target.relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Accès hors de la base refusé.")
+
+    return target
+
+
+@app.get("/api/base/browse")
+def api_base_browse(
+    volume_id: str | None = Query(None),
+    path: str = Query(""),
+):
+    """Exploration en lecture seule des dossiers/fichiers d'une base de volume."""
+    volume = resolve_volume_strict(volume_id)
+    base_store = base_store_for_volume(volume)
+    meta = load_base_meta(base_store) if base_store.exists() else None
+    all_volumes = [
+        {
+            "id": v["id"],
+            "label": v["label"],
+            "has_base": base_store_for_volume(v).exists()
+            and (base_store_for_volume(v) / "base.json").exists(),
+        }
+        for v in load_volumes(DATA_DIR)
+    ]
+
+    if not base_store.exists():
+        return {
+            "volume_id": volume["id"],
+            "volume_label": volume["label"],
+            "volumes": all_volumes,
+            "exists": False,
+            "meta": None,
+            "path": "",
+            "parent": None,
+            "entries": [],
+        }
+
+    target = _resolve_safe_base_path(base_store, path)
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Dossier introuvable dans la base.")
+    if not target.is_dir():
+        raise HTTPException(status_code=400, detail="Le chemin demandé n'est pas un dossier.")
+
+    root = base_store.resolve()
+    rel_current = "" if target == root else target.relative_to(root).as_posix()
+    parent_rel = (
+        None
+        if target == root
+        else ("" if target.parent == root else target.parent.relative_to(root).as_posix())
+    )
+
+    dirs: list[dict] = []
+    files: list[dict] = []
+
+    for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if child.name.startswith("."):
+            continue
+        try:
+            stat = child.stat()
+        except OSError:
+            continue
+        child_rel = child.relative_to(root).as_posix()
+        modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        if child.is_dir():
+            dirs.append(
+                {
+                    "name": child.name,
+                    "path": child_rel,
+                    "type": "dir",
+                    "size": None,
+                    "ext": "",
+                    "modified": modified,
+                }
+            )
+        elif child.is_file():
+            files.append(
+                {
+                    "name": child.name,
+                    "path": child_rel,
+                    "type": "file",
+                    "size": stat.st_size,
+                    "ext": child.suffix.lower().lstrip("."),
+                    "modified": modified,
+                }
+            )
+
+    return {
+        "volume_id": volume["id"],
+        "volume_label": volume["label"],
+        "volumes": all_volumes,
+        "exists": True,
+        "meta": meta,
+        "path": rel_current,
+        "parent": parent_rel,
+        "entries": dirs + files,
+    }
+
+
+@app.get("/api/base/file")
+def api_base_file(
+    volume_id: str | None = Query(None),
+    path: str = Query(...),
+):
+    """Lecture seule d'un fichier de la base (image, texte ou JSON)."""
+    base_store = base_store_for_id(volume_id)
+    if not base_store.exists():
+        raise HTTPException(status_code=404, detail="Base introuvable.")
+
+    target = _resolve_safe_base_path(base_store, path)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Fichier introuvable dans la base.")
+
+    ext = target.suffix.lower()
+    media_types = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".txt": "text/plain; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+    }
+    media_type = media_types.get(ext, "application/octet-stream")
+
+    return Response(
+        content=target.read_bytes(),
+        media_type=media_type,
         headers={"Cache-Control": "no-store"},
     )
 

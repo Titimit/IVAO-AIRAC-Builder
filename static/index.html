@@ -506,6 +506,14 @@
           >
             Supprimer la Base
           </button>
+
+          <button
+            id="baseExplorerOpenBtn"
+            class="btn btn-ghost-soft"
+            type="button"
+          >
+            Explorer la base
+          </button>
         </div>
 
         <div
@@ -1765,6 +1773,103 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=vol1-15"></script>
+  <!-- ===============================================================
+       EXPLORATEUR DE LA BASE DE RÉFÉRENCE (LECTURE SEULE)
+       =============================================================== -->
+  <div
+    id="baseExplorerBackdrop"
+    class="dialog-backdrop hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="baseExplorerTitle"
+  >
+    <div class="dialog-card base-explorer-card">
+      <div class="base-explorer-head">
+        <div class="base-explorer-title-wrap">
+          <h2 id="baseExplorerTitle">Explorateur de la base</h2>
+          <span id="baseExplorerMeta" class="base-explorer-meta"></span>
+        </div>
+
+        <button
+          id="baseExplorerCloseBtn"
+          class="btn btn-ghost-soft"
+          type="button"
+          title="Fermer l'explorateur (Échap)"
+        >
+          Fermer
+        </button>
+      </div>
+
+      <div id="baseExplorerTabs" class="base-explorer-tabs" role="tablist"></div>
+
+      <div id="baseExplorerBody" class="base-explorer-body">
+        <div id="baseExplorerBrowserPane" class="base-explorer-pane">
+          <div class="base-explorer-toolbar">
+            <button
+              id="baseExplorerBackBtn"
+              class="btn btn-ghost-soft base-explorer-nav-btn"
+              type="button"
+              title="Retour"
+              disabled
+            >
+              ←
+            </button>
+            <button
+              id="baseExplorerUpBtn"
+              class="btn btn-ghost-soft base-explorer-nav-btn"
+              type="button"
+              title="Dossier parent"
+              disabled
+            >
+              ↑
+            </button>
+            <button
+              id="baseExplorerRefreshBtn"
+              class="btn btn-ghost-soft base-explorer-nav-btn"
+              type="button"
+              title="Actualiser"
+            >
+              ↻
+            </button>
+            <div id="baseExplorerBreadcrumb" class="base-explorer-breadcrumb"></div>
+            <input
+              id="baseExplorerFilter"
+              class="base-explorer-filter"
+              type="search"
+              placeholder="Filtrer ce dossier… (ex. LFBF, ADC)"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="base-explorer-split">
+            <aside class="base-explorer-sidebar">
+              <div class="base-explorer-sidebar-label">Volumes</div>
+              <div id="baseExplorerVolumes" class="base-explorer-volumes"></div>
+            </aside>
+
+            <div class="base-explorer-list-wrap">
+              <table class="data-table base-explorer-table">
+                <thead>
+                  <tr>
+                    <th>Nom</th>
+                    <th class="col-type">Type</th>
+                    <th class="col-size">Taille</th>
+                    <th class="col-date">Modifié</th>
+                  </tr>
+                </thead>
+                <tbody id="baseExplorerList"></tbody>
+              </table>
+              <div id="baseExplorerEmpty" class="base-explorer-empty hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="baseExplorerViewerPane" class="base-explorer-viewer hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=vol1-16"></script>
 </body>
 </html>
