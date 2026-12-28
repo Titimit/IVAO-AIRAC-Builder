@@ -7464,7 +7464,9 @@ function renderCheckedTable(
             (row) => `
               <tr
                 data-uid="${row.uid}"
-                class="${rowClasses(row)}"
+                class="${rowClasses(row)}${
+                  row.excel_logged ? " is-excel-logged" : ""
+                }"
               >
                 <td>
                   ${
