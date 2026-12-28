@@ -8563,7 +8563,7 @@ async function toggleExcelLogged(uid, excelLogged) {
     sessionData.items[index] = result.item;
   }
 
-  renderCurrentTab();
+  renderMainTable();
 }
 
 
