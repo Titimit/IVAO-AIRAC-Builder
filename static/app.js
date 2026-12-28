@@ -4777,6 +4777,14 @@ function switchTab(tab) {
       !workTab
     );
 
+  const excelFilterEl = $("excelFilter");
+  if (excelFilterEl) {
+    excelFilterEl.classList.toggle(
+      "hidden",
+      tab !== "checked"
+    );
+  }
+
   if (tab === "enroute") {
     const categories = [
       ...new Set(
@@ -7430,11 +7438,19 @@ function renderCheckedTable(
   group,
   tagFilter
 ) {
+  const excelFilterEl = $("excelFilter");
+  const excelMode = excelFilterEl ? excelFilterEl.value : "";
+
   visibleRows =
     sessionData.items.filter(
       (row) =>
         !row.excluded &&
         row.checked &&
+        (excelMode === "logged"
+          ? Boolean(row.excel_logged)
+          : excelMode === "pending"
+            ? !row.excel_logged
+            : true) &&
         matchesMainFilters(
           row,
           query,
@@ -8572,6 +8588,15 @@ async function toggleExcelLogged(uid, excelLogged) {
 
   renderMainTable();
 }
+
+document.addEventListener("DOMContentLoaded", () => {
+  const excelFilterEl = $("excelFilter");
+  if (excelFilterEl) {
+    excelFilterEl.addEventListener("change", () => {
+      renderMainTable();
+    });
+  }
+});
 
 
 async function toggleCheck(
