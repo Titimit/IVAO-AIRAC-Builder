@@ -3510,8 +3510,8 @@ body.split-resizing img {
    EXPLORATEUR DE LA BASE DE RÉFÉRENCE (LECTURE SEULE)
    ========================================================================== */
 .base-explorer-card {
-  width: min(1160px, 94vw);
-  height: min(780px, 88vh);
+  width: min(1280px, 95vw);
+  height: min(840px, 90vh);
   max-width: none;
   display: flex;
   flex-direction: column;
@@ -3738,6 +3738,11 @@ body.split-resizing img {
 }
 
 .base-explorer-table tbody tr {
+  cursor: pointer;
+  user-select: none;
+}
+
+.base-explorer-table tbody tr td {
   cursor: pointer;
 }
 
