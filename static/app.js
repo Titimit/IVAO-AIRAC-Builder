@@ -7538,7 +7538,7 @@ function renderCheckedTable(
                         : "Marquer comme saisie dans le fichier Excel de relevé"
                     }"
                   >
-                    ${row.excel_logged ? "✓ Excel" : "Excel"}
+                    Excel
                   </button>
                   <button
                     class="btn-restore"
