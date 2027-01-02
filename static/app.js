@@ -75,6 +75,55 @@ function clamp(value, minimum, maximum) {
 }
 
 
+/* --------------------------------------------------------------------------
+   SÉLECTION DE TEXTE
+   Le contenu des lignes et de l'aperçu doit pouvoir être sélectionné puis
+   copié (coordonnées, fréquences, références…) sans que l'interface réagisse :
+   sans ces garde-fous, le clic qui termine une sélection rechargerait
+   l'aperçu, et les raccourcis d'une lettre (x, v, e…) agiraient pendant la
+   copie.
+   -------------------------------------------------------------------------- */
+
+function hasActiveTextSelection() {
+  const selection = window.getSelection?.();
+
+  if (
+    !selection ||
+    selection.isCollapsed ||
+    !selection.rangeCount
+  ) {
+    return false;
+  }
+
+  return String(selection).trim().length > 0;
+}
+
+
+function selectionInsideElement(element) {
+  if (!element || !hasActiveTextSelection()) {
+    return false;
+  }
+
+  const anchor =
+    window.getSelection().anchorNode;
+
+  if (!anchor) {
+    return false;
+  }
+
+  /* Ancre sur un nœud texte : on remonte à son élément porteur. */
+  const anchorElement =
+    anchor.nodeType === 1
+      ? anchor
+      : anchor.parentElement;
+
+  return Boolean(
+    anchorElement &&
+    element.contains(anchorElement)
+  );
+}
+
+
 function addListener(
   elementId,
   eventName,
@@ -7676,6 +7725,17 @@ function attachMainTableEvents() {
             return;
           }
 
+          /* Fin d'un glissé de sélection : ne pas changer de ligne, sinon
+             l'aperçu se recharge et la sélection copiée est perdue. */
+          if (
+            selectionInsideElement(
+              rowElement.closest("table") ||
+                rowElement
+            )
+          ) {
+            return;
+          }
+
           const row =
             visibleRows.find(
               (candidate) =>
@@ -8398,6 +8458,13 @@ function handleShortcutKeys(event) {
       isTypingElement(document.activeElement) ||
       isTypingElement(event.target)
     ) {
+      return;
+    }
+
+    /* Une sélection de texte en cours (copie de coordonnées) neutralise
+       aussi les touches simples : sinon « x » écarterait la ligne qu'on
+       est en train de copier. Les combinaisons mod+… restent actives. */
+    if (hasActiveTextSelection()) {
       return;
     }
   }

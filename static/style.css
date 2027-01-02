@@ -1649,6 +1649,16 @@ body.split-resizing img {
   line-height: 1.4;
 }
 
+/* Le contenu des cellules reste sélectionnable et copiable (coordonnées,
+   fréquences, références) : pywebview injecte « user-select: none » sur
+   tout le document quand text_select=False, et les lignes cliquables
+   doivent redevenir du texte normal. Le curseur reste celui d'un clic. */
+.data-table th,
+.data-table td {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .data-table.clickable tbody tr {
   cursor: pointer;
 }

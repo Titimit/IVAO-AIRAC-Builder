@@ -140,6 +140,11 @@ def main() -> int:
         width=1400,
         height=900,
         min_size=(1024, 640),
+        # pywebview injecte « user-select: none » sur tout le document quand
+        # text_select=False (défaut) : sans cette option, impossible de
+        # sélectionner ni de copier un texte dans l'app packagée, alors que
+        # la même page ouverte dans un navigateur reste sélectionnable.
+        text_select=True,
     )
     try:
         webview.start()

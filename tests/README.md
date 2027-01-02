@@ -37,4 +37,15 @@ node smoke5.mjs         # smoke complet de l'interface (session réelle)
 node splash.mjs         # écran de lancement (clic pour passer, disparition auto)
 node global_search_focus.mjs # barre de recherche globale : blur après résultat, clic pour rouvrir
 node shortcuts.mjs          # raccourcis clavier : défauts, capture, conflit, garde-fous
+node selection.mjs          # sélection de texte : clic de fin de sélection, raccourcis neutralisés
 ```
+
+> **Ordre d'exécution** : `smoke5.mjs` suppose que l'analyse du cycle **13/2026**
+> (`airac.pdf`) est l'analyse active. `aurora_ui.mjs` ouvre, lui, la première
+> analyse trouvée dans `.sessions/analyses/` — s'il s'agit de `airac2.pdf`
+> (12/2026), `smoke5.mjs` échoue sur le badge de merge. Réouvrir `airac.pdf`
+> avant de relancer `smoke5.mjs` :
+>
+> ```bash
+> curl -X POST http://127.0.0.1:8000/api/analyses/<id_airac.pdf>/open
+> ```

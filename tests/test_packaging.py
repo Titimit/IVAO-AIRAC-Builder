@@ -117,6 +117,22 @@ check(
     and not app_window._is_reusable_instance({}),
 )
 
+# --- sélection de texte dans la fenêtre native ---
+# pywebview injecte « user-select: none » sur le document quand
+# text_select=False : la fenêtre packagée doit l'activer explicitement,
+# sinon aucun texte n'est sélectionnable (contrairement au serveur web).
+app_window_src = (ROOT / "app_window.py").read_text(encoding="utf-8")
+check(
+    "create_window active text_select",
+    "text_select=True" in app_window_src,
+    app_window_src[-600:],
+)
+style_css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+check(
+    "cellules de tableau sélectionnables (user-select: text)",
+    ".data-table th,\n.data-table td {\n  -webkit-user-select: text;\n  user-select: text;\n}" in style_css,
+)
+
 # --- écran de lancement (splash) ---
 check(
     "logo du splash présent dans static/",
